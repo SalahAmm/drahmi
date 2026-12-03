@@ -1,4 +1,11 @@
-import { createContext, useContext, useMemo, type ReactNode } from 'react'
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react'
 
 import type { Language } from '@/domain/types'
 import { setCurrencyLabels } from '@/domain/money'
@@ -884,17 +891,30 @@ const fallbackI18n: I18nContextValue = {
 const I18nContext = createContext<I18nContextValue>(fallbackI18n)
 
 export function I18nProvider({ language, children }: { language: Language; children: ReactNode }) {
-  const value = useMemo<I18nContextValue>(() => {
+  // `setCurrencyLabels` is module-level state used by the pure formatting
+  // helpers. Never mutate it during render: set it before paint, then bump a
+  // version so every consumer re-renders with the new currency labels.
+  const [labelsVersion, setLabelsVersion] = useState(0)
+
+  useLayoutEffect(() => {
     setCurrencyLabels({
       da: language === 'ar' ? 'دج' : 'DA',
       m: language === 'ar' ? 'م' : 'M',
     })
-    return {
+    setLabelsVersion((current) => current + 1)
+  }, [language])
+
+  const value = useMemo<I18nContextValue>(
+    () => ({
       lang: language,
       dir: language === 'ar' ? 'rtl' : 'ltr',
       t: (key, vars) => translate(language, key, vars),
-    }
-  }, [language])
+    }),
+    // The version is intentionally part of the dependency list: it forces
+    // formatters to re-render after the labels are installed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [language, labelsVersion],
+  )
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>
 }

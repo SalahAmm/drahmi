@@ -8,6 +8,8 @@ import { SellScreen } from '@/features/sell/SellScreen'
 import { useI18n, type I18nKey } from '@/i18n'
 import { cn } from '@/lib/utils'
 
+import { ErrorBoundary } from './ErrorBoundary'
+
 const LazyJournal = lazy(() =>
   import('@/features/journal/JournalScreen').then((module) => ({ default: module.JournalScreen })),
 )
@@ -172,7 +174,9 @@ export function AppShell() {
             className="fixed inset-0 z-50 bg-background"
           >
             <Suspense fallback={<TabSkeleton />}>
-              <LazySettings onClose={() => setSettingsOpen(false)} />
+              <ErrorBoundary>
+                <LazySettings onClose={() => setSettingsOpen(false)} />
+              </ErrorBoundary>
             </Suspense>
           </motion.div>
         )}

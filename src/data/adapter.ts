@@ -10,6 +10,22 @@ import type {
   Variant,
 } from '@/domain/types'
 
+/** Bounded client wait: a dead network must never freeze the UI. */
+const REQUEST_TIMEOUT_MS = 12_000
+
+async function fetchWithTimeout(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+): Promise<Response> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+  try {
+    return await fetch(input, { ...init, signal: controller.signal })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export const DEV_PIN = '123456'
 
 /**
@@ -309,7 +325,7 @@ export class SupabaseAdapter implements BackendAdapter {
   async verifyPin(pin: string): Promise<boolean> {
     let response: Response
     try {
-      response = await fetch('/api/verify-pin', {
+      response = await fetchWithTimeout('/api/verify-pin', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ pin }),
@@ -351,7 +367,7 @@ export class SupabaseAdapter implements BackendAdapter {
   async changePin(currentPin: string, newPin: string): Promise<ChangePinResult> {
     let response: Response
     try {
-      response = await fetch('/api/change-pin', {
+      response = await fetchWithTimeout('/api/change-pin', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ currentPin, newPin }),
@@ -380,14 +396,17 @@ export class SupabaseAdapter implements BackendAdapter {
     if (current.expires_at * 1000 > Date.now() + 60_000) return current
 
     try {
-      const response = await fetch(`${this.url}/auth/v1/token?grant_type=refresh_token`, {
-        method: 'POST',
-        headers: {
-          apikey: import.meta.env.VITE_SUPABASE_ANON_KEY ?? '',
-          'content-type': 'application/json',
+      const response = await fetchWithTimeout(
+        `${this.url}/auth/v1/token?grant_type=refresh_token`,
+        {
+          method: 'POST',
+          headers: {
+            apikey: import.meta.env.VITE_SUPABASE_ANON_KEY ?? '',
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({ refresh_token: current.refresh_token }),
         },
-        body: JSON.stringify({ refresh_token: current.refresh_token }),
-      })
+      )
       if (!response.ok) return null
       const data = (await response.json()) as {
         access_token?: string
@@ -415,7 +434,7 @@ export class SupabaseAdapter implements BackendAdapter {
     init: RequestInit,
     session: RemoteSession,
   ): Promise<Response> {
-    return fetch(`${this.url}${path}`, {
+    return fetchWithTimeout(`${this.url}${path}`, {
       ...init,
       headers: {
         apikey: import.meta.env.VITE_SUPABASE_ANON_KEY ?? '',
@@ -533,9 +552,12 @@ export class SupabaseAdapter implements BackendAdapter {
     options: { paginated?: boolean } = {},
   ): Promise<RemoteRow[]> {
     if (options.paginated === false) {
-      const response = await fetch(`${this.url}/rest/v1/${table}?select=*&limit=${PAGE_SIZE}`, {
-        headers: this.readHeaders(session),
-      })
+      const response = await fetchWithTimeout(
+        `${this.url}/rest/v1/${table}?select=*&limit=${PAGE_SIZE}`,
+        {
+          headers: this.readHeaders(session),
+        },
+      )
       if (!response.ok) throw new Error(`Lecture ${table} impossible (${response.status})`)
       const rows = (await response.json()) as unknown
       if (!Array.isArray(rows)) throw new Error(`Réponse ${table} invalide`)
@@ -546,7 +568,9 @@ export class SupabaseAdapter implements BackendAdapter {
     for (let page = 0; page < MAX_PAGES; page += 1) {
       const offset = page * PAGE_SIZE
       const path = `/rest/v1/${table}?select=*&limit=${PAGE_SIZE}&offset=${offset}&order=id.asc`
-      const response = await fetch(`${this.url}${path}`, { headers: this.readHeaders(session) })
+      const response = await fetchWithTimeout(`${this.url}${path}`, {
+        headers: this.readHeaders(session),
+      })
       if (!response.ok) throw new Error(`Lecture ${table} impossible (${response.status})`)
       const batch = (await response.json()) as unknown
       if (!Array.isArray(batch)) throw new Error(`Réponse ${table} invalide`)

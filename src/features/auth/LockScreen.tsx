@@ -100,7 +100,9 @@ export function LockScreen() {
             </p>
           )}
           {error && lockedFor === 0 && (
-            <p className="text-caption font-semibold text-perte">{t('auth.wrong')}</p>
+            <p role="alert" className="text-caption font-semibold text-perte">
+              {t('auth.wrong')}
+            </p>
           )}
         </div>
 

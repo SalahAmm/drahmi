@@ -33,7 +33,7 @@
 | Typographie     | Plus Jakarta Sans (latin) + Alexandria (arabe), `tabular-nums` partout                         |
 | Données locales | IndexedDB via `idb`, repository + adaptateur local, outbox UUIDv4                              |
 | Cloud (actif)   | Supabase Postgres + Auth + RLS (intégration Vercel), API `/api/verify-pin` + `/api/change-pin` |
-| Tests           | Vitest + Testing Library (108 tests), Playwright (QA visuelle iPhone clair/sombre/arabe)       |
+| Tests           | Vitest + Testing Library (109 tests), Playwright (QA visuelle iPhone clair/sombre/arabe)       |
 
 ## En ligne
 

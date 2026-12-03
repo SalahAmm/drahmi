@@ -46,10 +46,20 @@ const EMBLEMS: Emblem[] = [
 ]
 
 export function SettingsScreen({ onClose }: { onClose: () => void }) {
-  const [admin, setAdmin] = useState(() => useAppStore.getState().isAdmin())
+  const adminUntil = useAppStore((state) => state.adminUntil)
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (adminUntil == null) return
+    const remaining = Math.max(0, adminUntil - Date.now())
+    const timer = window.setTimeout(() => setNow(Date.now()), remaining + 50)
+    return () => window.clearTimeout(timer)
+  }, [adminUntil])
+
+  const admin = adminUntil != null && adminUntil > now
 
   if (!admin) {
-    return <PinGate onSuccess={() => setAdmin(true)} onClose={onClose} />
+    return <PinGate onSuccess={() => setNow(Date.now())} onClose={onClose} />
   }
 
   return <SettingsContent onClose={onClose} />
@@ -134,7 +144,7 @@ function PinGate({ onSuccess, onClose }: { onSuccess: () => void; onClose: () =>
             />
           ))}
         </motion.div>
-        <div className="h-4 text-caption font-semibold text-perte">
+        <div role="status" aria-live="polite" className="h-4 text-caption font-semibold text-perte">
           {lockedFor > 0 ? t('auth.locked', { s: lockedFor }) : error ? t('auth.wrong') : ''}
         </div>
         <PinPad
@@ -247,6 +257,7 @@ function SettingsContent({ onClose }: { onClose: () => void }) {
             <Field label={t('settings.shopName')}>
               <input
                 value={shopName}
+                aria-label={t('settings.shopName')}
                 onChange={(event) => setShopName(event.target.value)}
                 onBlur={() =>
                   void updateSettings({ shopName: shopName.trim() || 'Literie & Lits' })
@@ -262,6 +273,7 @@ function SettingsContent({ onClose }: { onClose: () => void }) {
             <Field label={t('settings.float')}>
               <input
                 value={floatInput}
+                aria-label={t('settings.float')}
                 onChange={(event) => setFloatInput(event.target.value.replace(/\D/g, ''))}
                 onBlur={() =>
                   void updateSettings({
@@ -936,6 +948,7 @@ function ProductEditor({
           <Field label={t('settings.productNameFr')}>
             <input
               value={nameFr}
+              aria-label={t('settings.productNameFr')}
               onChange={(event) => setNameFr(event.target.value)}
               className="h-11 rounded-xl bg-secondary px-3 text-body outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
@@ -943,6 +956,7 @@ function ProductEditor({
           <Field label={t('settings.productNameAr')}>
             <input
               value={nameAr}
+              aria-label={t('settings.productNameAr')}
               onChange={(event) => setNameAr(event.target.value)}
               dir="rtl"
               className="h-11 rounded-xl bg-secondary px-3 text-body font-arabic outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -989,6 +1003,7 @@ function ProductEditor({
                   <div className="flex items-center gap-2">
                     <input
                       value={variant.sizeLabel}
+                      aria-label={`${t('settings.variants')} ${index + 1}`}
                       dir="ltr"
                       onChange={(event) =>
                         setDrafts((current) =>
@@ -1042,6 +1057,7 @@ function ProductEditor({
                       </span>
                       <input
                         value={variant.sellPriceDa || ''}
+                        aria-label={`${t('settings.sellPrice')} ${variant.sizeLabel}`}
                         onChange={(event) =>
                           setDrafts((current) =>
                             current.map((item, itemIndex) =>
@@ -1065,6 +1081,7 @@ function ProductEditor({
                       </span>
                       <input
                         value={variant.costPriceDa ?? ''}
+                        aria-label={`${t('settings.costPrice')} ${variant.sizeLabel}`}
                         placeholder={t('settings.costToDefine')}
                         onChange={(event) =>
                           setDrafts((current) =>
