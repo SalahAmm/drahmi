@@ -184,7 +184,7 @@ export function InsightsScreen() {
 
         {metrics.pendingCostCount > 0 && (
           <p className="mt-2 inline-flex items-center rounded-full bg-capital-soft px-3 py-1 text-[0.6875rem] font-semibold text-capital">
-            {t('insights.pendingToConfirm', { amount: formatDa(metrics.pendingCostValue) })}
+            {t('insights.pendingSales', { n: metrics.pendingCostCount })}
           </p>
         )}
 
