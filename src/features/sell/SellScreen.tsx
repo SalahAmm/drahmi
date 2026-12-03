@@ -29,6 +29,7 @@ export function SellScreen() {
   const delta = variationPct(metrics.faydaNette, previous.faydaNette)
   const allCostsPending =
     metrics.pendingCostCount > 0 && metrics.rasElMal === 0 && metrics.faydaNette === 0
+  const noSales = metrics.nbVentes === 0 && metrics.encaisse === 0
   const mLabel = t('money.m')
 
   const visibleProducts = useMemo(() => {
@@ -64,7 +65,11 @@ export function SellScreen() {
                 {t('sell.fayda')}
               </p>
               <div className="mt-2 flex items-baseline gap-2">
-                {allCostsPending ? (
+                {noSales ? (
+                  <span className="text-h3 font-semibold text-muted-foreground">
+                    {t('sell.firstSale')}
+                  </span>
+                ) : allCostsPending ? (
                   <span className="text-h3 font-semibold text-capital">—</span>
                 ) : (
                   <>
@@ -78,12 +83,14 @@ export function SellScreen() {
                 )}
               </div>
               <p className="mt-1 text-caption font-medium tabular-nums text-muted-foreground">
-                {allCostsPending
-                  ? t('sell.faydaPending')
-                  : formatDual(metrics.faydaNette, settings.currency, {
-                      da: t('money.da'),
-                      m: mLabel,
-                    }).secondary}
+                {noSales
+                  ? t('sell.firstSaleHint')
+                  : allCostsPending
+                    ? t('sell.faydaPending')
+                    : formatDual(metrics.faydaNette, settings.currency, {
+                        da: t('money.da'),
+                        m: mLabel,
+                      }).secondary}
               </p>
               {allCostsPending && (
                 <p className="mt-1 text-[0.6875rem] leading-snug text-faint-foreground">
@@ -92,9 +99,13 @@ export function SellScreen() {
               )}
             </div>
             <div className="flex flex-col items-end gap-1.5">
-              {!allCostsPending && <DeltaPill value={delta} />}
+              {!allCostsPending && !noSales && <DeltaPill value={delta} />}
               <span className="text-[0.6875rem] font-medium text-faint-foreground">
-                {allCostsPending ? t('settings.costTitle') : t('insights.compare')}
+                {allCostsPending
+                  ? t('settings.costTitle')
+                  : noSales
+                    ? t('sell.catalog')
+                    : t('insights.compare')}
               </span>
             </div>
           </div>
@@ -173,16 +184,18 @@ export function SellScreen() {
           </div>
 
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <span
-              className={cn(
-                'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[0.625rem] font-semibold',
-                metrics.marginPct >= 10
-                  ? 'bg-fayda-soft text-fayda'
-                  : 'bg-capital-soft text-capital',
-              )}
-            >
-              {t('insights.margin')} {formatPct(metrics.marginPct)}
-            </span>
+            {!noSales && (
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[0.625rem] font-semibold',
+                  metrics.marginPct >= 10
+                    ? 'bg-fayda-soft text-fayda'
+                    : 'bg-capital-soft text-capital',
+                )}
+              >
+                {t('insights.margin')} {formatPct(metrics.marginPct)}
+              </span>
+            )}
             {metrics.pendingCostCount > 0 && (
               <span className="inline-flex items-center gap-1 rounded-full bg-capital-soft px-2.5 py-1 text-[0.625rem] font-semibold text-capital">
                 {t('sell.pendingCost', { n: metrics.pendingCostCount })}
