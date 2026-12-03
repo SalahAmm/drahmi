@@ -67,7 +67,9 @@ try {
   await wait(1_200)
   check(await isHome(), 'home / catalogue visible')
 
-  const status = page.getByText(/Synchronisé|متزامن|En attente de synchro|في انتظار المزامنة|Erreur de synchro|خطأ في المزامنة/)
+  const status = page.getByText(
+    /Synchronisé|متزامن|En attente de synchro|في انتظار المزامنة|Erreur de synchro|خطأ في المزامنة/,
+  )
   check((await status.count()) >= 0, 'sync status rendered')
 
   await page.getByRole('button', { name: PRODUCTS }).filter({ visible: true }).first().click()
@@ -86,7 +88,12 @@ try {
   // Reload: local-first data must survive.
   await page.reload({ waitUntil: 'networkidle' })
   await wait(2_000)
-  if (await page.getByText('Entrez votre code').isVisible().catch(() => false)) {
+  if (
+    await page
+      .getByText('Entrez votre code')
+      .isVisible()
+      .catch(() => false)
+  ) {
     for (const digit of pin) {
       await page.getByRole('button', { name: digit, exact: true }).click()
       await wait(60)
@@ -113,7 +120,10 @@ try {
     await arabic.click()
     await wait(1_200)
   }
-  check(await page.getByText('الحسابات').filter({ visible: true }).isVisible(), 'Arabic UI available')
+  check(
+    await page.getByText('الحسابات').filter({ visible: true }).isVisible(),
+    'Arabic UI available',
+  )
   await page.screenshot({ path: '.qa-screenshots/staging-03-arabic.png' })
 } catch (error) {
   failures.push(String(error))

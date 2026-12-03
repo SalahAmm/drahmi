@@ -346,14 +346,24 @@ describe('automatic pull gating', () => {
     expect(useAppStore.getState().settings.shopName).toBe('Ma Boutique')
   })
 
-  it('never pulls the cloud when unlocking', async () => {
+  it('imports the cloud snapshot on a pristine first online unlock', async () => {
+    adapterMocks.verifyPin.mockResolvedValue(true)
+    adapterMocks.fetchAll.mockResolvedValue(remoteSnapshot())
+
+    await useAppStore.getState().unlock(PIN)
+
+    expect(adapterMocks.fetchAll).toHaveBeenCalled()
+    expect(useAppStore.getState().products.length).toBeGreaterThan(0)
+  })
+
+  it('never pulls the cloud over a local sale on unlock', async () => {
+    await createSale(saleInput(), { ...DEFAULT_SETTINGS, dayStartHour: 0 })
     adapterMocks.verifyPin.mockResolvedValue(true)
     adapterMocks.fetchAll.mockResolvedValue(remoteSnapshot())
 
     await useAppStore.getState().unlock(PIN)
 
     expect(adapterMocks.fetchAll).not.toHaveBeenCalled()
-    expect(useAppStore.getState().products).toHaveLength(0)
   })
 })
 

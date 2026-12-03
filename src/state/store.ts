@@ -241,6 +241,18 @@ export const useAppStore = create<AppState>()((set, get) => {
       // verifier, so a PIN changed online invalidates the previous one.
       const stored = await storePinVerifier(pin)
       if (!stored) clearPinVerifier()
+
+      // A fresh phone has no cloud session during `init`, so the first online
+      // unlock is the safe moment to import a pristine device's cloud snapshot.
+      // The same guard as `init` applies: never overwrite local writes.
+      const snapshot = await repo.loadSnapshot()
+      if (canAutoImportRemote(snapshot)) {
+        const remote = await adapter.fetchAll().catch(() => null)
+        if (remote && remote.products.length > 0) {
+          await applyRemoteSnapshot(remote)
+          await reload()
+        }
+      }
     }
   }
 
