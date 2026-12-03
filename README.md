@@ -20,20 +20,20 @@
 - **Vendre** — cockpit du jour (_Fayda nette_, _Caisse encaissée_, _Ras El Mal_), catalogue **My Life Mattress** (12 modèles × 5 tailles), feuille de vente avec tailles en un tap, steppers de négociation, marge en direct, garde-fou _Perte_, paiement comptant ou _Avance / Sur Commande_, annulation immédiate.
 - **Journal** — _Caisse Attendue_ du tiroir, _À encaisser_ (avances et restes), _Sorties Caisse_ en deux taps, clôture avec comptage et écart, détail de vente, coût à saisir, échange de taille, remboursement, livraison.
 - **Bilans** — phrase claire « Aujourd'hui, vous avez gagné … », pont Ventes/Encaissé/Ras El Mal/Sorties, graphique lisible Caisse vs Fayda par jour, archive **Chaque article vendu** (toutes les lignes, même hors catalogue ou produit supprimé), classements.
-- **Réglages** — catalogue complet (familles, tailles, prix, _Ras El Mal_), langue 🇫🇷/🇸🇦, thème clair/sombre/système, devise principale DA/MLAYEN, fond de caisse, sauvegarde JSON, inspecteur de synchronisation.
+- **Réglages** — catalogue complet (familles, tailles, prix, _Ras El Mal_), **changement du code d’accès**, langue 🇫🇷/🇸🇦, thème clair/sombre/système, devise principale DA/MLAYEN, fond de caisse, sauvegarde JSON, inspecteur de synchronisation.
 - **Hors-ligne d'abord** — chaque écriture est persistée dans IndexedDB en quelques millisecondes puis poussée par une outbox idempotente. Le réseau n'est jamais dans le chemin d'une vente.
 - **Bilingue** — interface française simple + arabe complet en RTL, avec les termes du comptoir algérien : _Fayda_, _Ras El Mal_, _El Baki_, _Avance_, _Sur Commande_, _Masrouf_, _Sortie Caisse_.
 
 ## Stack
 
-| Couche          | Choix                                                                                   |
-| --------------- | --------------------------------------------------------------------------------------- |
-| Application     | React 19 + TypeScript strict (`noUncheckedIndexedAccess`), Vite 8                       |
-| Design          | Tailwind CSS v4, shadcn/ui sur **Base UI**, composants **coss ui**, Motion, Lucide      |
-| Typographie     | Plus Jakarta Sans (latin) + Alexandria (arabe), `tabular-nums` partout                  |
-| Données locales | IndexedDB via `idb`, repository + adaptateur local, outbox UUIDv4                       |
-| Cloud (actif)   | Supabase Postgres + Auth + RLS (intégration Vercel), API `/api/verify-pin` (PBKDF2)     |
-| Tests           | Vitest + Testing Library (82 tests), Playwright (QA visuelle iPhone clair/sombre/arabe) |
+| Couche          | Choix                                                                                          |
+| --------------- | ---------------------------------------------------------------------------------------------- |
+| Application     | React 19 + TypeScript strict (`noUncheckedIndexedAccess`), Vite 8                              |
+| Design          | Tailwind CSS v4, shadcn/ui sur **Base UI**, composants **coss ui**, Motion, Lucide             |
+| Typographie     | Plus Jakarta Sans (latin) + Alexandria (arabe), `tabular-nums` partout                         |
+| Données locales | IndexedDB via `idb`, repository + adaptateur local, outbox UUIDv4                              |
+| Cloud (actif)   | Supabase Postgres + Auth + RLS (intégration Vercel), API `/api/verify-pin` + `/api/change-pin` |
+| Tests           | Vitest + Testing Library (108 tests), Playwright (QA visuelle iPhone clair/sombre/arabe)       |
 
 ## En ligne
 
@@ -71,7 +71,7 @@ src/
 ├── features/       # auth, install, onboarding, sell, journal, insights, settings
 ├── i18n/           # dictionnaire FR/AR typé
 └── state/          # store zustand + hooks de sélection
-api/                # /api/verify-pin (Edge: PBKDF2 + rate limit) et /api/health
+api/                # /api/verify-pin, /api/change-pin (PBKDF2 + rate limit) et /api/health
 supabase/           # migrations + seed + RLS
 scripts/            # icônes PWA, hash du code, QA Playwright
 docs/adr/           # décisions d'architecture

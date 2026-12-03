@@ -11,5 +11,5 @@
     "noEmit": true,
     "moduleDetection": "force"
   },
-  "include": ["api/**/*.ts"]
+  "include": ["api/**/*.ts", "tests/api/**/*.ts"]
 }

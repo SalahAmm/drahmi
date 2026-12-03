@@ -2,6 +2,7 @@ import { motion } from 'motion/react'
 import {
   ChevronRightIcon,
   DownloadIcon,
+  KeyRoundIcon,
   LockIcon,
   RefreshCwIcon,
   UploadIcon,
@@ -254,6 +255,8 @@ function SettingsContent({ onClose }: { onClose: () => void }) {
               />
             </Field>
           </Card>
+
+          <PinChangeCard />
 
           <Card title={t('settings.cash')}>
             <Field label={t('settings.float')}>
@@ -655,6 +658,149 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
       <span className="text-[0.625rem] font-semibold text-muted-foreground">{label}</span>
       {children}
     </div>
+  )
+}
+
+function PinChangeCard() {
+  const { t } = useI18n()
+  const adapterKind = useAppStore((state) => state.adapterKind)
+  const changePin = useAppStore((state) => state.changePin)
+  const [open, setOpen] = useState(false)
+  const [currentPin, setCurrentPin] = useState('')
+  const [newPin, setNewPin] = useState('')
+  const [confirmPin, setConfirmPin] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  // The PIN is a cloud secret; the local demo adapter cannot change it.
+  if (adapterKind !== 'supabase') return null
+
+  const digits = (value: string) => value.replace(/\D/g, '').slice(0, 6)
+  const complete = currentPin.length === 6 && newPin.length === 6 && confirmPin.length === 6
+
+  const close = () => {
+    setOpen(false)
+    setCurrentPin('')
+    setNewPin('')
+    setConfirmPin('')
+    setError(null)
+  }
+
+  const submit = async () => {
+    if (!complete || saving) return
+    if (newPin !== confirmPin) {
+      setError(t('settings.pinMismatch'))
+      return
+    }
+    if (newPin === currentPin) {
+      setError(t('settings.pinUnchanged'))
+      return
+    }
+    setSaving(true)
+    setError(null)
+    const result = await changePin(currentPin, newPin)
+    setSaving(false)
+    if (result.ok) {
+      toastManager.add({ title: t('settings.pinChanged'), type: 'success' })
+      close()
+      return
+    }
+    const message =
+      result.reason === 'invalid_code'
+        ? t('settings.pinWrong')
+        : result.reason === 'invalid_new_code'
+          ? t('settings.pinWeak')
+          : result.reason === 'rate_limited'
+            ? t('settings.pinRateLimited')
+            : result.reason === 'offline'
+              ? t('settings.pinOffline')
+              : t('settings.pinError')
+    setError(message)
+  }
+
+  return (
+    <Card title={t('settings.pinCode')}>
+      {!open ? (
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-col">
+            <span className="text-caption font-semibold">{t('settings.security')}</span>
+            <span className="text-[0.6875rem] leading-snug text-muted-foreground">
+              {t('settings.pinHint')}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-secondary px-3 text-caption font-semibold"
+          >
+            <KeyRoundIcon className="size-4" aria-hidden="true" />
+            {t('settings.changePin')}
+          </button>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-3">
+          <Field label={t('settings.currentPin')}>
+            <input
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              maxLength={6}
+              value={currentPin}
+              aria-label={t('settings.currentPin')}
+              onChange={(event) => setCurrentPin(digits(event.target.value))}
+              className="h-11 w-full rounded-xl bg-secondary px-3 text-body tracking-[0.3em] outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          </Field>
+          <Field label={t('settings.newPin')}>
+            <input
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              maxLength={6}
+              value={newPin}
+              aria-label={t('settings.newPin')}
+              onChange={(event) => setNewPin(digits(event.target.value))}
+              className="h-11 w-full rounded-xl bg-secondary px-3 text-body tracking-[0.3em] outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          </Field>
+          <Field label={t('settings.confirmPin')}>
+            <input
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              maxLength={6}
+              value={confirmPin}
+              aria-label={t('settings.confirmPin')}
+              onChange={(event) => setConfirmPin(digits(event.target.value))}
+              className="h-11 w-full rounded-xl bg-secondary px-3 text-body tracking-[0.3em] outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          </Field>
+          {error && (
+            <p role="alert" className="text-[0.6875rem] font-medium text-perte">
+              {error}
+            </p>
+          )}
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={close}
+              disabled={saving}
+              className="h-11 flex-1 rounded-xl bg-secondary text-caption font-semibold"
+            >
+              {t('common.cancel')}
+            </button>
+            <button
+              type="button"
+              onClick={() => void submit()}
+              disabled={!complete || saving}
+              className="h-11 flex-1 rounded-xl bg-fayda text-caption font-semibold text-white disabled:opacity-40"
+            >
+              {saving ? '…' : t('settings.pinSave')}
+            </button>
+          </div>
+        </div>
+      )}
+    </Card>
   )
 }
 

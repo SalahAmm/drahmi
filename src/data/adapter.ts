@@ -48,10 +48,22 @@ export interface PushResult {
   failures: PushFailure[]
 }
 
+export type ChangePinReason =
+  | 'invalid_code'
+  | 'invalid_new_code'
+  | 'unchanged'
+  | 'rate_limited'
+  | 'offline'
+  | 'cloud_required'
+  | 'server_error'
+
+export type ChangePinResult = { ok: true } | { ok: false; reason: ChangePinReason }
+
 export interface BackendAdapter {
   kind: 'local' | 'supabase'
   label: string
   verifyPin(pin: string): Promise<boolean>
+  changePin(currentPin: string, newPin: string): Promise<ChangePinResult>
   pushOutbox(items: OutboxItem[]): Promise<PushResult>
   fetchAll(): Promise<RemoteSnapshot | null>
 }
@@ -104,6 +116,10 @@ export class LocalDevAdapter implements BackendAdapter {
 
   async verifyPin(pin: string): Promise<boolean> {
     return pin === DEV_PIN
+  }
+
+  async changePin(): Promise<ChangePinResult> {
+    return { ok: false, reason: 'cloud_required' }
   }
 
   async pushOutbox(items: OutboxItem[]): Promise<PushResult> {
@@ -330,6 +346,32 @@ export class SupabaseAdapter implements BackendAdapter {
       user: { id: data.user.id },
     })
     return true
+  }
+
+  async changePin(currentPin: string, newPin: string): Promise<ChangePinResult> {
+    let response: Response
+    try {
+      response = await fetch('/api/change-pin', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ currentPin, newPin }),
+      })
+    } catch {
+      return { ok: false, reason: 'offline' }
+    }
+
+    if (response.ok) return { ok: true }
+    let reason: ChangePinReason = 'server_error'
+    try {
+      const body = (await response.json()) as { error?: string }
+      if (body.error === 'invalid_code') reason = 'invalid_code'
+      else if (body.error === 'invalid_new_code') reason = 'invalid_new_code'
+      else if (body.error === 'rate_limited') reason = 'rate_limited'
+      else if (body.error === 'unchanged') reason = 'unchanged'
+    } catch {
+      // keep generic
+    }
+    return { ok: false, reason }
   }
 
   private async session(): Promise<RemoteSession | null> {
@@ -637,6 +679,10 @@ export class UnconfiguredAdapter implements BackendAdapter {
 
   async verifyPin(): Promise<boolean> {
     return false
+  }
+
+  async changePin(): Promise<ChangePinResult> {
+    return { ok: false, reason: 'cloud_required' }
   }
 
   async pushOutbox(): Promise<PushResult> {

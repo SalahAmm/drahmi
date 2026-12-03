@@ -1,6 +1,11 @@
 import { create } from 'zustand'
 
-import { adapter, isOfflineUnlockError, type RemoteSnapshot } from '@/data/adapter'
+import {
+  adapter,
+  isOfflineUnlockError,
+  type ChangePinResult,
+  type RemoteSnapshot,
+} from '@/data/adapter'
 import { getDb } from '@/data/db'
 import { clearPinVerifier, storePinVerifier, verifyPinLocally } from '@/data/pin-verifier'
 import * as repo from '@/data/repo'
@@ -134,6 +139,7 @@ export interface AppState {
   init: () => Promise<void>
   refresh: () => Promise<void>
   unlock: (pin: string) => Promise<boolean>
+  changePin: (currentPin: string, newPin: string) => Promise<ChangePinResult>
   lockNow: () => void
   unlockAdmin: (pin: string) => Promise<boolean>
   lockAdmin: () => void
@@ -320,6 +326,17 @@ export const useAppStore = create<AppState>()((set, get) => {
       }
       await acceptPin(pin, outcome)
       return true
+    },
+
+    changePin: async (currentPin, newPin) => {
+      const result = await adapter.changePin(currentPin, newPin)
+      if (!result.ok) return result
+      // The server now accepts the new code; keep offline unlock in sync.
+      const stored = await storePinVerifier(newPin)
+      if (!stored) clearPinVerifier()
+      set({ lock: { attempts: 0, until: 0 } })
+      writeLock({ attempts: 0, until: 0 })
+      return result
     },
 
     lockNow: () => {

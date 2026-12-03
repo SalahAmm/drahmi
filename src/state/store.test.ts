@@ -14,6 +14,8 @@ const adapterMocks = vi.hoisted(() => ({
   verifyPin: vi.fn<(pin: string) => Promise<boolean>>(),
   pushOutbox: vi.fn<(items: OutboxItem[]) => Promise<PushResult>>(),
   fetchAll: vi.fn<() => Promise<RemoteSnapshot | null>>(),
+  changePin:
+    vi.fn<(currentPin: string, newPin: string) => Promise<{ ok: boolean; reason?: string }>>(),
 }))
 
 vi.mock('@/data/adapter', async (importOriginal) => {
@@ -26,6 +28,7 @@ vi.mock('@/data/adapter', async (importOriginal) => {
       verifyPin: adapterMocks.verifyPin,
       pushOutbox: adapterMocks.pushOutbox,
       fetchAll: adapterMocks.fetchAll,
+      changePin: adapterMocks.changePin,
     },
   }
 })
@@ -364,6 +367,37 @@ describe('automatic pull gating', () => {
     await useAppStore.getState().unlock(PIN)
 
     expect(adapterMocks.fetchAll).not.toHaveBeenCalled()
+  })
+})
+
+describe('changePin', () => {
+  it('updates the offline verifier only after the server accepts the new code', async () => {
+    adapterMocks.verifyPin.mockResolvedValue(true)
+    await useAppStore.getState().unlock(PIN)
+    expect(hasPinVerifier()).toBe(true)
+
+    adapterMocks.changePin.mockResolvedValue({ ok: true })
+    const result = await useAppStore.getState().changePin(PIN, '654321')
+    expect(result.ok).toBe(true)
+
+    adapterMocks.verifyPin.mockRejectedValue(new OfflineUnlockError())
+    await useAppStore.getState().lockNow()
+    await expect(useAppStore.getState().unlock(PIN)).resolves.toBe(false)
+    await expect(useAppStore.getState().unlock('654321')).resolves.toBe(true)
+  })
+
+  it('keeps the old offline verifier when the server rejects the change', async () => {
+    adapterMocks.verifyPin.mockResolvedValue(true)
+    await useAppStore.getState().unlock(PIN)
+
+    adapterMocks.changePin.mockResolvedValue({ ok: false, reason: 'invalid_code' })
+    const result = await useAppStore.getState().changePin(PIN, '654321')
+    expect(result.ok).toBe(false)
+
+    adapterMocks.verifyPin.mockRejectedValue(new OfflineUnlockError())
+    await useAppStore.getState().lockNow()
+    await expect(useAppStore.getState().unlock(PIN)).resolves.toBe(true)
+    await expect(useAppStore.getState().unlock('654321')).resolves.toBe(false)
   })
 })
 

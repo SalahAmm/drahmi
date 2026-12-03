@@ -60,17 +60,20 @@ Git (« couldn't find a Git account for the commit author »).
    restaurer dans un projet Supabase vide (migrations + seed + copie des lignes
    avec `shop_id` d'origine), puis pointer l'app dessus. Tester sur Preview avant.
 
-## Rotation du code d'accès
+## Changer le code d’accès
+
+Le propriétaire le change lui-même dans **Réglages → Code d’accès → Changer le code** (6 chiffres, connexion requise). Le hash est écrit dans `public.shop_credentials` ; l’ancien code cesse immédiatement de fonctionner en ligne.
+
+- `ACCESS_CODE_HASH` n’est qu’un **code de démarrage** : dès qu’une ligne `shop_credentials` existe, c’est elle qui fait foi. Ne pas compter sur l’ancienne variable après le premier changement.
+- Le nouvel hash est PBKDF2-SHA256, sel aléatoire, jamais de code en clair.
+- Après le changement, le vérificateur hors-ligne du téléphone est remis à jour. Sur un autre appareil, verrouiller/déverrouiller en ligne une fois.
+- **Code perdu / récupération** : avec l’accès Supabase, générer un hash puis mettre à jour la ligne (ne pas la supprimer, sinon le code de démarrage redevient actif) :
 
 ```powershell
 node scripts/hash-pin.mjs <6 chiffres>
-vercel env add ACCESS_CODE_HASH production --force --sensitive --value "<hash>"
-vercel deploy --prod
+# puis, côté serveur uniquement :
+# upsert shop_credentials(shop_email, pin_hash, updated_at)
 ```
-
-Le code n'est jamais stocké en clair côté serveur. Après rotation, l'ancien code
-reste accepté **hors-ligne** sur un appareil qui possède encore son vérificateur
-local ; verrouiller puis déverrouiller en ligne une fois pour le remplacer.
 
 ## Incident
 

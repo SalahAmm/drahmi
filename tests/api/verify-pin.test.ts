@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import handler, { hashIp, verifyCode } from './verify-pin'
+import handler, { hashIp, verifyCode } from '../../api/verify-pin'
+import { hashPin } from '../../api/_lib/pin'
 
 // Generated with scripts/hash-pin.mjs style output: PIN 123456, fixed salt.
 const CORRECT_PIN = '123456'
@@ -46,6 +47,9 @@ interface FetchScenario {
   check?: unknown
   failure?: unknown
   success?: unknown
+  credential?: { pin_hash: string } | null
+  credentialUnavailable?: boolean
+  credentialStatus?: number
   signIn?: { status: number; body: unknown }
   rateUnavailable?: boolean
   authUnavailable?: boolean
@@ -64,7 +68,19 @@ function installFetch(scenario: FetchScenario = {}): { calls: LoggedCall[] } {
     const url =
       typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
     calls.push({ url, init })
+    const method = (init.method ?? 'GET').toUpperCase()
 
+    if (url.includes('/rest/v1/shop_credentials')) {
+      if (scenario.credentialUnavailable) throw new Error('credential store unavailable')
+      if (scenario.credentialStatus !== undefined) {
+        return new Response(JSON.stringify({ message: 'unavailable' }), {
+          status: scenario.credentialStatus,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      if (method === 'GET') return reply(scenario.credential ? [scenario.credential] : [])
+      return reply({})
+    }
     if (url.endsWith('/rest/v1/rpc/pin_rate_check')) {
       if (scenario.rateUnavailable) throw new Error('rate service unavailable')
       return reply(scenario.check ?? { allowed: true, retry_after: 0 })
@@ -295,7 +311,9 @@ describe('POST /api/verify-pin', () => {
 
     expect(response.status).toBe(401)
     expect(await readJson(response)).toEqual({ error: 'invalid_code' })
-    expect(calls).toHaveLength(0)
+    // The bootstrap hash is missing and there is no credential row, so the
+    // function must not be able to verify anything: it never signs in.
+    expect(calls.some((call) => call.url.includes('/auth/v1/token'))).toBe(false)
   })
 
   it('returns a generic auth_failed body without leaking session details', async () => {
@@ -343,5 +361,62 @@ describe('POST /api/verify-pin', () => {
     expect(response.headers.get('allow')).toBe('POST')
     expect(response.headers.get('access-control-allow-origin')).toBeNull()
     expect(await readJson(response)).toEqual({ error: 'method_not_allowed' })
+  })
+
+  it('verifies against the shop_credentials row and ignores ACCESS_CODE_HASH', async () => {
+    const envHash = await hashPin('999999')
+    stubEnv({ ACCESS_CODE_HASH: envHash })
+    installFetch({ credential: { pin_hash: CORRECT_HASH } })
+
+    const response = await post({ pin: CORRECT_PIN })
+    expect(response.status).toBe(200)
+    expect(await readJson(response)).toEqual({ ok: true, ...SIGN_IN_BODY })
+
+    // Even though the environment hash is a valid hash for another PIN, the
+    // database row wins: "999999" is rejected.
+    const rejected = await post({ pin: '999999' })
+    expect(rejected.status).toBe(401)
+    expect(await readJson(rejected)).toEqual({ error: 'invalid_code' })
+  })
+
+  it('bootstraps from ACCESS_CODE_HASH while no credential row exists', async () => {
+    const { calls } = installFetch({ credential: null })
+    const response = await post({ pin: CORRECT_PIN })
+
+    expect(response.status).toBe(200)
+    const credentialRead = calls.find((call) => call.url.includes('/rest/v1/shop_credentials'))
+    expect(credentialRead).toBeDefined()
+    const headers = new Headers(credentialRead?.init.headers)
+    expect(headers.get('apikey')).toBe('service-role-key')
+    expect(headers.get('authorization')).toBe('Bearer service-role-key')
+  })
+
+  it('uses the credential row even when ACCESS_CODE_HASH is absent', async () => {
+    stubEnv({ ACCESS_CODE_HASH: '' })
+    installFetch({ credential: { pin_hash: CORRECT_HASH } })
+
+    const response = await post({ pin: CORRECT_PIN })
+    expect(response.status).toBe(200)
+    expect(await readJson(response)).toEqual({ ok: true, ...SIGN_IN_BODY })
+  })
+
+  it('returns 503 and never falls back to ACCESS_CODE_HASH when the credential store fails', async () => {
+    const { calls } = installFetch({ credentialUnavailable: true })
+    const response = await post({ pin: CORRECT_PIN })
+
+    expect(response.status).toBe(503)
+    expect(await readJson(response)).toEqual({ ok: false, error: 'service_unavailable' })
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(response.headers.get('access-control-allow-origin')).toBeNull()
+    expect(calls.some((call) => call.url.includes('/auth/v1/token'))).toBe(false)
+    expect(calls.some((call) => call.url.endsWith('/pin_rate_success'))).toBe(false)
+  })
+
+  it('returns 503 when the credential row is unreadable', async () => {
+    installFetch({ credential: { pin_hash: '' } })
+    const response = await post({ pin: CORRECT_PIN })
+
+    expect(response.status).toBe(503)
+    expect(await readJson(response)).toEqual({ ok: false, error: 'service_unavailable' })
   })
 })
