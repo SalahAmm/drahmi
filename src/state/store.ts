@@ -438,7 +438,10 @@ export const useAppStore = create<AppState>()((set, get) => {
       }
       set({ syncing: false })
       try {
-        await reload()
+        // The pushed rows are already in memory; do not reload every table
+        // after each upload. Only the lightweight queue state changed.
+        const meta = await repo.loadOutboxMeta()
+        set(meta)
       } catch {
         // Keep the last known state; the next refresh will reload.
       }

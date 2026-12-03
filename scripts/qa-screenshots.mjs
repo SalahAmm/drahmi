@@ -136,14 +136,6 @@ async function openProduct(page, name) {
   await page.waitForTimeout(500)
 }
 
-async function closeSheet(page) {
-  await page
-    .getByRole('button', { name: /^(Fermer|إغلاق)$/ })
-    .first()
-    .click()
-  await page.waitForTimeout(400)
-}
-
 async function runPass(browser, options) {
   const { width, height, theme, lang = 'fr', canonical } = options
   const context = await browser.newContext({

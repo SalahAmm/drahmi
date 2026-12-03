@@ -367,6 +367,22 @@ export async function markOutboxFailed(ids: string[], error: string): Promise<vo
   await markOutboxFailures(ids.map((id) => ({ id, error })))
 }
 
+/** Cheap sync status read: avoids reloading the whole shop after an upload. */
+export async function loadOutboxMeta(): Promise<{
+  outboxPending: number
+  lastSyncedAt: string | null
+}> {
+  const db = await getDb()
+  const items = await db.getAll('outbox')
+  let outboxPending = 0
+  let lastSyncedAt: string | null = null
+  for (const item of items) {
+    if (item.syncedAt == null) outboxPending += 1
+    else if (!lastSyncedAt || item.syncedAt > lastSyncedAt) lastSyncedAt = item.syncedAt
+  }
+  return { outboxPending, lastSyncedAt }
+}
+
 /**
  * Records one failure per outbox row, leaving rows that were never attempted
  * untouched. Only failed rows get an extra attempt and a `lastError`; rows

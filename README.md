@@ -92,6 +92,7 @@ Toutes les sommes sont des **entiers de dinars**. Le coût est **snapshoté** su
 - [docs/adr/](./docs/adr/README.md) — décisions structurantes
 - [DEPLOY_CHECKLIST.md](./DEPLOY_CHECKLIST.md) — Supabase + Vercel + iPhone
 - [docs/runbook.md](./docs/runbook.md) — exploitation, sauvegardes, rollback, incidents
+- [docs/PERFORMANCE.md](./docs/PERFORMANCE.md) — mesures de fluidité iPhone/Android et budgets
 - [docs/GUIDE-FRERE.md](./docs/GUIDE-FRERE.md) — guide simple du frère (vente, coûts, synchronisation)
 
 Dépôt privé, sans licence publique.

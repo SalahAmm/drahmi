@@ -20,15 +20,27 @@ export function sizeText(value: string): string {
   return `\u200e${value}`
 }
 
-function group(value: number): string {
-  return new Intl.NumberFormat(NUMBER_LOCALE).format(Math.round(value)).replace(/\u202f/g, '\u00a0')
-}
+const numberFormatter = new Intl.NumberFormat(NUMBER_LOCALE)
+const decimalFormatters = new Map<number, Intl.NumberFormat>()
+const percentFormatters = new Map<string, Intl.NumberFormat>()
 
-function groupDecimal(value: number, maximumFractionDigits: number): string {
-  return new Intl.NumberFormat(NUMBER_LOCALE, {
+function decimalFormatter(maximumFractionDigits: number): Intl.NumberFormat {
+  const cached = decimalFormatters.get(maximumFractionDigits)
+  if (cached) return cached
+  const formatter = new Intl.NumberFormat(NUMBER_LOCALE, {
     maximumFractionDigits,
     minimumFractionDigits: 0,
   })
+  decimalFormatters.set(maximumFractionDigits, formatter)
+  return formatter
+}
+
+function group(value: number): string {
+  return numberFormatter.format(Math.round(value)).replace(/\u202f/g, '\u00a0')
+}
+
+function groupDecimal(value: number, maximumFractionDigits: number): string {
+  return decimalFormatter(maximumFractionDigits)
     .format(value)
     .replace(/\u202f/g, '\u00a0')
 }
@@ -70,10 +82,17 @@ export function formatShortDa(amountDa: number): string {
 }
 
 export function formatPct(value: number): string {
-  const formatted = new Intl.NumberFormat(NUMBER_LOCALE, {
-    minimumFractionDigits: value < 10 && value > 0 ? 1 : 0,
-    maximumFractionDigits: 1,
-  }).format(value)
+  const minimumFractionDigits = value < 10 && value > 0 ? 1 : 0
+  const key = `${minimumFractionDigits}`
+  let formatter = percentFormatters.get(key)
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(NUMBER_LOCALE, {
+      minimumFractionDigits,
+      maximumFractionDigits: 1,
+    })
+    percentFormatters.set(key, formatter)
+  }
+  const formatted = formatter.format(value)
   return isolateMoney(`${formatted} %`)
 }
 

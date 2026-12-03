@@ -1,15 +1,32 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { ChartColumnBigIcon, ReceiptTextIcon, Settings2Icon, ShoppingBagIcon } from 'lucide-react'
-import { useState, type ComponentType } from 'react'
+import { lazy, memo, Suspense, useEffect, useState, type ComponentType } from 'react'
 
 import { StatusPill } from '@/components/controls'
 import { Wordmark } from '@/components/brand'
-import { InsightsScreen } from '@/features/insights/InsightsScreen'
-import { JournalScreen } from '@/features/journal/JournalScreen'
 import { SellScreen } from '@/features/sell/SellScreen'
-import { SettingsScreen } from '@/features/settings/SettingsScreen'
 import { useI18n, type I18nKey } from '@/i18n'
 import { cn } from '@/lib/utils'
+
+const LazyJournal = lazy(() =>
+  import('@/features/journal/JournalScreen').then((module) => ({ default: module.JournalScreen })),
+)
+const LazyInsights = lazy(() =>
+  import('@/features/insights/InsightsScreen').then((module) => ({
+    default: module.InsightsScreen,
+  })),
+)
+const LazySettings = lazy(() =>
+  import('@/features/settings/SettingsScreen').then((module) => ({
+    default: module.SettingsScreen,
+  })),
+)
+
+// Memoized tab roots: switching tabs only toggles visibility, it does not
+// re-render an entire screen and its metrics/charts.
+const SellTab = memo(SellScreen)
+const JournalTab = memo(LazyJournal)
+const InsightsTab = memo(LazyInsights)
 
 type Tab = 'sell' | 'journal' | 'insights'
 
@@ -23,10 +40,41 @@ const TABS: {
   { id: 'insights', icon: ChartColumnBigIcon, key: 'nav.insights' },
 ]
 
+function TabSkeleton() {
+  return (
+    <div className="flex flex-col gap-3 px-4 pt-4" aria-hidden="true">
+      <div className="h-10 animate-pulse rounded-2xl bg-secondary" />
+      <div className="h-44 animate-pulse rounded-[1.5rem] bg-secondary" />
+      <div className="h-28 animate-pulse rounded-[1.5rem] bg-secondary" />
+    </div>
+  )
+}
+
 export function AppShell() {
   const { t } = useI18n()
   const [tab, setTab] = useState<Tab>('sell')
+  const [mounted, setMounted] = useState<Record<Tab, boolean>>({
+    sell: true,
+    journal: false,
+    insights: false,
+  })
   const [settingsOpen, setSettingsOpen] = useState(false)
+
+  const selectTab = (next: Tab) => {
+    setTab(next)
+    setMounted((current) => (current[next] ? current : { ...current, [next]: true }))
+    window.scrollTo({ top: 0 })
+  }
+
+  useEffect(() => {
+    // Warm the other tabs after the shop is interactive, without blocking it.
+    const timeout = window.setTimeout(() => {
+      void import('@/features/journal/JournalScreen')
+      void import('@/features/insights/InsightsScreen')
+      void import('@/features/settings/SettingsScreen')
+    }, 1500)
+    return () => window.clearTimeout(timeout)
+  }, [])
 
   return (
     <div className="min-h-svh bg-background">
@@ -49,14 +97,22 @@ export function AppShell() {
 
       <main className="pb-dock">
         <div hidden={tab !== 'sell'}>
-          <SellScreen />
+          <SellTab />
         </div>
-        <div hidden={tab !== 'journal'}>
-          <JournalScreen />
-        </div>
-        <div hidden={tab !== 'insights'}>
-          <InsightsScreen />
-        </div>
+        {mounted.journal && (
+          <div hidden={tab !== 'journal'}>
+            <Suspense fallback={<TabSkeleton />}>
+              <JournalTab />
+            </Suspense>
+          </div>
+        )}
+        {mounted.insights && (
+          <div hidden={tab !== 'insights'}>
+            <Suspense fallback={<TabSkeleton />}>
+              <InsightsTab />
+            </Suspense>
+          </div>
+        )}
       </main>
 
       <nav
@@ -71,10 +127,7 @@ export function AppShell() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => {
-                  setTab(item.id)
-                  window.scrollTo({ top: 0 })
-                }}
+                onClick={() => selectTab(item.id)}
                 aria-current={active ? 'page' : undefined}
                 className="relative flex min-h-12 flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl"
               >
@@ -118,7 +171,9 @@ export function AppShell() {
             transition={{ duration: 0.2 }}
             className="fixed inset-0 z-50 bg-background"
           >
-            <SettingsScreen onClose={() => setSettingsOpen(false)} />
+            <Suspense fallback={<TabSkeleton />}>
+              <LazySettings onClose={() => setSettingsOpen(false)} />
+            </Suspense>
           </motion.div>
         )}
       </AnimatePresence>

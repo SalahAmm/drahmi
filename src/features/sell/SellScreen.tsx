@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { PlusIcon, RulerIcon } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { memo, useCallback, useMemo, useState } from 'react'
 
 import { MoneyDual, SectionLabel } from '@/components/controls'
 import { DeltaPill, FilterTabs } from '@/components/controls'
@@ -25,6 +25,9 @@ export function SellScreen() {
   const { metrics, previous } = usePeriodMetrics(period)
   const [family, setFamily] = useState<FamilyFilter>('all')
   const [sheet, setSheet] = useState<{ productId: string | null; custom: boolean } | null>(null)
+  const openProduct = useCallback((productId: string) => {
+    setSheet({ productId, custom: false })
+  }, [])
 
   const delta = variationPct(metrics.faydaNette, previous.faydaNette)
   const allCostsPending =
@@ -237,12 +240,7 @@ export function SellScreen() {
         <div className="grid grid-cols-2 gap-3">
           <AnimatePresence initial={false}>
             {visibleProducts.map((product, index) => (
-              <ProductCard
-                key={product.id}
-                product={product}
-                index={index}
-                onOpen={() => setSheet({ productId: product.id, custom: false })}
-              />
+              <ProductCard key={product.id} product={product} index={index} onOpen={openProduct} />
             ))}
           </AnimatePresence>
         </div>
@@ -278,14 +276,14 @@ export function SellScreen() {
   )
 }
 
-function ProductCard({
+const ProductCard = memo(function ProductCard({
   product,
   index,
   onOpen,
 }: {
   product: Product
   index: number
-  onOpen: () => void
+  onOpen: (productId: string) => void
 }) {
   const { t, lang } = useI18n()
   const variants = useAppStore((state) => state.variants)
@@ -301,7 +299,7 @@ function ProductCard({
   return (
     <motion.button
       type="button"
-      onClick={onOpen}
+      onClick={() => onOpen(product.id)}
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0 }}
@@ -341,4 +339,4 @@ function ProductCard({
       </div>
     </motion.button>
   )
-}
+})
