@@ -70,7 +70,13 @@ try {
   const status = page.getByText(
     /Synchronisé|متزامن|En attente de synchro|في انتظار المزامنة|Erreur de synchro|خطأ في المزامنة/,
   )
-  check((await status.count()) >= 0, 'sync status rendered')
+  check(
+    await status
+      .first()
+      .isVisible()
+      .catch(() => false),
+    'sync status rendered',
+  )
 
   await page.getByRole('button', { name: PRODUCTS }).filter({ visible: true }).first().click()
   await wait(700)

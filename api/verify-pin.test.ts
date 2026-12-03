@@ -190,7 +190,7 @@ describe('POST /api/verify-pin', () => {
     const rpcNames = calls
       .filter((call) => call.url.includes('/rest/v1/rpc/'))
       .map((call) => call.url.split('/').pop())
-    expect(rpcNames).toEqual(['pin_rate_check', 'pin_rate_success'])
+    expect(rpcNames).toEqual(['pin_rate_failure', 'pin_rate_success'])
     expect(calls.some((call) => call.url.includes('/auth/v1/token?grant_type=password'))).toBe(true)
 
     const expectedHash = await hashIp(DEFAULT_IP, CORRECT_HASH)
@@ -241,7 +241,7 @@ describe('POST /api/verify-pin', () => {
   })
 
   it('returns 429 with retry-after when the durable check blocks', async () => {
-    const { calls } = installFetch({ check: { allowed: false, retry_after: 42 } })
+    const { calls } = installFetch({ failure: { allowed: false, retry_after: 42 } })
     const response = await post({ pin: CORRECT_PIN })
 
     expect(response.status).toBe(429)
@@ -249,14 +249,14 @@ describe('POST /api/verify-pin', () => {
     expect(response.headers.get('cache-control')).toBe('no-store')
     expect(await readJson(response)).toEqual({ error: 'rate_limited' })
     expect(calls).toHaveLength(1)
-    expect(calls[0]?.url).toContain('/pin_rate_check')
+    expect(calls[0]?.url).toContain('/pin_rate_failure')
   })
 
   it('falls back to the in-memory limiter when the rate RPC is unavailable', async () => {
     const { calls } = installFetch({ rateUnavailable: true })
     const ip = '198.51.100.23'
 
-    for (let index = 0; index < 6; index += 1) {
+    for (let index = 0; index < 5; index += 1) {
       const response = await post({ pin: '0000000' }, { ip })
       expect(response.status).toBe(401)
     }

@@ -304,7 +304,13 @@ export class SupabaseAdapter implements BackendAdapter {
       throw new OfflineUnlockError()
     }
 
-    if (!response.ok) return false
+    if (!response.ok) {
+      // A degraded cloud is not a wrong PIN. 5xx/408 mean "we could not get an
+      // answer"; the store may then verify the locally cached hash. 401/429
+      // remain real rejections so a rate limit cannot be bypassed offline.
+      if (response.status >= 500 || response.status === 408) throw new OfflineUnlockError()
+      return false
+    }
 
     let data: (Partial<RemoteSession> & { ok?: boolean }) | null = null
     try {
@@ -312,7 +318,11 @@ export class SupabaseAdapter implements BackendAdapter {
     } catch {
       data = null
     }
-    if (!data?.access_token || !data.refresh_token || !data.user?.id) return false
+    if (!data?.access_token || !data.refresh_token || !data.user?.id) {
+      // A 200 without a usable session means the auth proxy is broken, not
+      // that the PIN is wrong: allow the offline verifier path.
+      throw new OfflineUnlockError()
+    }
     writeSession({
       access_token: data.access_token,
       refresh_token: data.refresh_token,
@@ -382,10 +392,17 @@ export class SupabaseAdapter implements BackendAdapter {
     // Parents must reach Postgres before their children (FK constraints), and
     // only the latest state of each row may be pushed (create→cancel offline).
     const ordered = coalesceOutboxItems(items)
+    const idsByKey = new Map<string, string[]>()
+    for (const item of items) {
+      const key = `${item.entity}:${item.entityId}`
+      const ids = idsByKey.get(key) ?? []
+      ids.push(item.id)
+      idsByKey.set(key, ids)
+    }
 
     const session = await this.session().catch(() => null)
     if (!session) {
-      result.failures = ordered.map((item) => ({
+      result.failures = items.map((item) => ({
         id: item.id,
         error: 'Session cloud introuvable',
       }))
@@ -394,16 +411,16 @@ export class SupabaseAdapter implements BackendAdapter {
 
     // Isolate every row: one bad payload or constraint must never block the
     // rest of the queue, and a partial result lets the store mark exactly what
-    // succeeded.
+    // succeeded. Superseded rows of a coalesced entity are acknowledged too:
+    // leaving them pending would push the older state after the successful one.
     for (const item of ordered) {
+      const groupIds = idsByKey.get(`${item.entity}:${item.entityId}`) ?? [item.id]
       try {
         await this.pushItem(item, session)
-        result.syncedIds.push(item.id)
+        result.syncedIds.push(...groupIds)
       } catch (error) {
-        result.failures.push({
-          id: item.id,
-          error: error instanceof Error ? error.message : 'Envoi impossible',
-        })
+        const message = error instanceof Error ? error.message : 'Envoi impossible'
+        for (const id of groupIds) result.failures.push({ id, error: message })
       }
     }
     return result
@@ -613,11 +630,34 @@ export class SupabaseAdapter implements BackendAdapter {
   }
 }
 
+/** Fails closed when a production build was shipped without cloud config. */
+export class UnconfiguredAdapter implements BackendAdapter {
+  kind = 'local' as const
+  label = 'Non configuré'
+
+  async verifyPin(): Promise<boolean> {
+    return false
+  }
+
+  async pushOutbox(): Promise<PushResult> {
+    return { syncedIds: [], failures: [] }
+  }
+
+  async fetchAll(): Promise<RemoteSnapshot | null> {
+    return null
+  }
+}
+
 function createAdapter(): BackendAdapter {
   const url = import.meta.env.VITE_SUPABASE_URL
   const key = import.meta.env.VITE_SUPABASE_ANON_KEY
   if (url && key) return new SupabaseAdapter(url)
-  return new LocalDevAdapter()
+  // The test PIN must never be accepted by a production build. Dev mode and
+  // an explicit local-QA build flag are the only ways to get LocalDevAdapter.
+  if (import.meta.env.DEV || import.meta.env.VITE_ALLOW_LOCAL === '1') {
+    return new LocalDevAdapter()
+  }
+  return new UnconfiguredAdapter()
 }
 
 export const adapter: BackendAdapter = createAdapter()

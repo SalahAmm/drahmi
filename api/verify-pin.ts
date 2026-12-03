@@ -206,18 +206,20 @@ async function callRateRpc(name: RateRpcName, ipHash: string): Promise<RateDecis
   }
 }
 
-async function checkRateLimit(ipHash: string): Promise<RateDecision> {
-  const durable = await callRateRpc('pin_rate_check', ipHash)
+/**
+ * Atomically counts the attempt BEFORE the expensive PBKDF2 work. Concurrent
+ * requests therefore serialize on the Postgres row: at most six guesses get a
+ * PBKDF2 call per window, not six per request that reached the check.
+ * Success clears the counter. Returns false when the attempt is blocked.
+ */
+async function consumeAttempt(ipHash: string): Promise<RateDecision> {
+  const durable = await callRateRpc('pin_rate_failure', ipHash)
   if (durable) return durable
+  memoryRegisterFailure(ipHash)
   if (memoryRateLimited(ipHash)) {
     return { allowed: false, retryAfter: Math.max(1, memoryRetryAfter(ipHash)) }
   }
   return { allowed: true, retryAfter: 0 }
-}
-
-async function registerFailure(ipHash: string): Promise<void> {
-  const durable = await callRateRpc('pin_rate_failure', ipHash)
-  if (!durable) memoryRegisterFailure(ipHash)
 }
 
 async function clearFailures(ipHash: string): Promise<void> {
@@ -424,32 +426,31 @@ async function handleRequest(request: Request): Promise<Response> {
   // The raw IP only exists in this scope; everything downstream uses ipHash.
   const ipHash = await hashIp(clientIp(request), ipHashSecret())
 
-  const decision = await checkRateLimit(ipHash)
-  if (!decision.allowed) {
+  // Count before parsing/PBKDF2 so every request costs one atomic attempt and
+  // concurrent requests cannot multiply the guess budget.
+  const attempt = await consumeAttempt(ipHash)
+  if (!attempt.allowed) {
     return jsonResponse(
       429,
       { error: 'rate_limited' },
-      { 'retry-after': String(Math.max(1, decision.retryAfter)) },
+      { 'retry-after': String(Math.max(1, attempt.retryAfter)) },
     )
   }
 
   const parsed = await readPin(request)
   if (!parsed.ok) {
-    await registerFailure(ipHash)
     return jsonResponse(parsed.reason === 'too_large' ? 413 : 400, { error: 'invalid_request' })
   }
 
   if (parsed.pin.length !== 7 || !PIN_PATTERN.test(parsed.pin)) {
-    await registerFailure(ipHash)
     return jsonResponse(401, { error: 'invalid_code' })
   }
 
+  // Count before PBKDF2 so concurrent requests cannot multiply the guess
+  // budget. The RPC row lock serializes the increment across Edge instances.
   const stored = process.env.ACCESS_CODE_HASH ?? ''
   const valid = stored ? await verifyCode(parsed.pin, stored) : false
-  if (!valid) {
-    await registerFailure(ipHash)
-    return jsonResponse(401, { error: 'invalid_code' })
-  }
+  if (!valid) return jsonResponse(401, { error: 'invalid_code' })
 
   await clearFailures(ipHash)
   return signIn()

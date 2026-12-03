@@ -38,8 +38,14 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck
+      - name: Typecheck application
         run: npm run typecheck
+
+      - name: Typecheck Edge functions
+        run: npm run typecheck:api
+
+      - name: Format check
+        run: npm run format:check
 
       - name: Lint
         run: npm run lint

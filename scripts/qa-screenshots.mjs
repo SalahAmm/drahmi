@@ -7,7 +7,7 @@
  * to `.qa-screenshots/` (gitignored).
  */
 import { spawn } from 'node:child_process'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 import { chromium } from '@playwright/test'
@@ -38,6 +38,7 @@ function buildLocal() {
         ...process.env,
         VITE_SUPABASE_URL: '',
         VITE_SUPABASE_ANON_KEY: '',
+        VITE_ALLOW_LOCAL: '1',
       },
     })
     child.on('exit', (code) => {
@@ -333,6 +334,8 @@ async function installGateShot(browser) {
 }
 
 async function main() {
+  // A QA run owns this folder: stale screenshots must not survive a passing run.
+  await rm(OUT, { recursive: true, force: true })
   await mkdir(OUT, { recursive: true })
   await buildLocal()
   const preview = startPreview()

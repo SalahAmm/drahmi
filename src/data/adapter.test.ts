@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+﻿import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { OutboxItem } from '@/domain/types'
 
@@ -90,7 +90,7 @@ function productPayload(id: string, nameFr = 'Matelas Ortho Confort'): Record<st
   return {
     id,
     nameFr,
-    nameAr: 'مرتبة طبية مريحة',
+    nameAr: 'Ù…Ø±ØªØ¨Ø© Ø·Ø¨ÙŠØ© Ù…Ø±ÙŠØ­Ø©',
     family: 'matelas',
     emblem: 'ortho',
     pinned: false,
@@ -104,7 +104,7 @@ function variantPayload(productId: string): Record<string, unknown> {
   return {
     id: 'variant-1',
     productId,
-    sizeLabel: '160×190',
+    sizeLabel: '160Ã—190',
     sellPriceDa: 38_000,
     costPriceDa: 28_000,
     availability: 'stock',
@@ -137,9 +137,9 @@ function linePayload(saleId: string): Record<string, unknown> {
     productId: 'product-1',
     variantId: 'variant-1',
     nameFr: 'Matelas Ortho Confort',
-    nameAr: 'مرتبة طبية مريحة',
+    nameAr: 'Ù…Ø±ØªØ¨Ø© Ø·Ø¨ÙŠØ© Ù…Ø±ÙŠØ­Ø©',
     emblem: 'ortho',
-    sizeLabel: '160×190',
+    sizeLabel: '160Ã—190',
     unitPriceDa: 38_000,
     discountDa: 0,
     costDa: 28_000,
@@ -163,7 +163,7 @@ describe('SupabaseAdapter.fetchAll pagination', () => {
     const products = Array.from({ length: 2505 }, (_, index) => ({
       id: `product-${index}`,
       name_fr: `Matelas ${index}`,
-      name_ar: 'مرتبة',
+      name_ar: 'Ù…Ø±ØªØ¨Ø©',
       family: 'matelas',
       emblem: 'ortho',
       pinned: false,
@@ -217,7 +217,7 @@ describe('SupabaseAdapter.fetchAll pagination', () => {
     const variants = Array.from({ length: 1000 }, (_, index) => ({
       id: `variant-${index}`,
       product_id: 'product-1',
-      size_label: '160×190',
+      size_label: '160Ã—190',
       sell_price_da: 38_000,
       cost_price_da: 28_000,
       availability: 'stock',
@@ -395,7 +395,7 @@ describe('SupabaseAdapter.pushOutbox', () => {
     const result = await new SupabaseAdapter(SUPABASE_URL).pushOutbox([sale, newer, older])
 
     expect(result.failures).toEqual([])
-    expect(result.syncedIds).toHaveLength(2)
+    expect(result.syncedIds).toHaveLength(3)
     expect(posts.map((post) => post.table)).toEqual(['products', 'sales'])
     const productBody = posts[0]?.body as { name_fr: string }[]
     expect(productBody).toHaveLength(1)

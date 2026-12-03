@@ -144,7 +144,7 @@ const fr = {
   'motif.autre': 'Autre',
 
   'toast.saleSaved': 'Vente enregistrée',
-  'toast.undo': 'Annuler',
+  'toast.undo': 'Annuler la vente',
   'toast.undone': 'Vente annulée',
   'toast.paymentSaved': 'Encaissement enregistré',
   'toast.movementSaved': 'Sortie enregistrée',
@@ -545,7 +545,7 @@ const ar: Record<CopyKey, string> = {
   'motif.autre': 'أخرى',
 
   'toast.saleSaved': 'تم تسجيل البيع',
-  'toast.undo': 'تراجع',
+  'toast.undo': 'إلغاء البيع',
   'toast.undone': 'تم إلغاء البيع',
   'toast.paymentSaved': 'تم تسجيل الدفع',
   'toast.movementSaved': 'تم تسجيل المصروف',

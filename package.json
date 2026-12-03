@@ -2,11 +2,11 @@
   "name": "drahmi",
   "private": true,
   "version": "0.1.0",
-  "description": "Drahmi â€” PWA iPhone local-first pour la boutique Literie \u0026 Lits (AlgÃ©rie).",
+  "description": "Drahmi â€” PWA iPhone local-first pour la boutique Literie & Lits (AlgÃ©rie).",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b \u0026\u0026 vite build",
+    "build": "tsc -b && vite build",
     "preview": "vite preview",
     "typecheck": "tsc -b --force",
     "lint": "oxlint",
@@ -15,7 +15,8 @@
     "qa": "node scripts/qa-screenshots.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "smoke:staging": "node scripts/staging-smoke.mjs"
+    "smoke:staging": "node scripts/staging-smoke.mjs",
+    "typecheck:api": "tsc -p tsconfig.api.json --noEmit"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
