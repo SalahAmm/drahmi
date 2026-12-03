@@ -4,22 +4,14 @@ Chaque décision structurante de Drahmi est enregistrée ici, une décision par 
 
 ## Format
 
-Une décision se raconte en une à trois phrases :
+Une décision se raconte en une à trois phrases : le contexte, le choix, le pourquoi. Sections optionnelles (`## Options considérées`, `## Conséquences`) seulement quand elles ajoutent quelque chose.
 
-```md
-# Titre court de la décision
-
-Le contexte, ce qui a été décidé, et pourquoi.
-```
-
-Sections optionnelles uniquement quand elles apportent quelque chose : `## Considered Options`, `## Consequences`.
-
-Une décision est enregistrée seulement si elle est **difficile à inverser**, **surprenante sans contexte** et **le résultat d'un vrai arbitrage**. Sinon, elle vit simplement dans le code.
+Une décision est enregistrée seulement si elle est **difficile à inverser**, **surprenante sans contexte** et **le résultat d'un vrai arbitrage**.
 
 ## Journal
 
-Aucune décision enregistrée pour l'instant. Les premières sont attendues après la phase de cadrage (`/grill-with-docs`) :
-
-- stockage local-first et outbox ;
-- argent en entiers de dinars et snapshot du coût ;
-- authentification par code à 7 chiffres et mode cloud différé.
+- [0001 — Local-first : IndexedDB + outbox](./0001-local-first-indexeddb-outbox.md)
+- [0002 — Argent en entiers de dinars, coût snapshoté](./0002-integer-dinars-and-cost-snapshots.md)
+- [0003 — Code à 7 chiffres → session Supabase mono-boutique](./0003-pin-to-supabase-session.md)
+- [0004 — Bilingue FR/AR complet, français simple](./0004-bilingual-fr-ar-simple-french.md)
+- [0005 — Graphiques SVG sur mesure](./0005-bespoke-svg-charts.md)

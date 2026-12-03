@@ -1,0 +1,496 @@
+import { businessDateOf } from '@/domain/dates'
+import type {
+  Closing,
+  Movement,
+  MovementCategory,
+  NewSaleInput,
+  OutboxItem,
+  Payment,
+  PaymentKind,
+  Product,
+  Sale,
+  SaleLine,
+  Settings,
+  Variant,
+} from '@/domain/types'
+
+import { getDb, SETTINGS_KEY } from './db'
+import { DEFAULT_SETTINGS } from './seed'
+import { seedCatalog } from './seed-runner'
+
+export interface Snapshot {
+  settings: Settings
+  products: Product[]
+  variants: Variant[]
+  sales: Sale[]
+  lines: SaleLine[]
+  payments: Payment[]
+  movements: Movement[]
+  closings: Closing[]
+  outboxPending: number
+}
+
+function outboxItem(
+  entity: string,
+  entityId: string,
+  op: 'upsert' | 'delete',
+  payload: unknown,
+): OutboxItem {
+  return {
+    id: crypto.randomUUID(),
+    entity,
+    entityId,
+    op,
+    payload,
+    createdAt: new Date().toISOString(),
+    attempts: 0,
+    lastError: null,
+    syncedAt: null,
+  }
+}
+
+export async function loadSnapshot(): Promise<Snapshot> {
+  const db = await getDb()
+  const [settings, products, variants, sales, lines, payments, movements, closings, outbox] =
+    await Promise.all([
+      db.get('settings', SETTINGS_KEY),
+      db.getAll('products'),
+      db.getAll('variants'),
+      db.getAll('sales'),
+      db.getAll('lines'),
+      db.getAll('payments'),
+      db.getAll('movements'),
+      db.getAll('closings'),
+      db.getAll('outbox'),
+    ])
+
+  return {
+    settings: settings ?? DEFAULT_SETTINGS,
+    products,
+    variants,
+    sales,
+    lines,
+    payments,
+    movements,
+    closings,
+    outboxPending: outbox.filter((item) => item.syncedAt == null).length,
+  }
+}
+
+export async function createSale(input: NewSaleInput, settings: Settings): Promise<string> {
+  const db = await getDb()
+  const now = new Date()
+  const iso = now.toISOString()
+  const saleId = crypto.randomUUID()
+  const businessDate = businessDateOf(now, settings.dayStartHour)
+
+  const sale: Sale = {
+    id: saleId,
+    createdAt: iso,
+    businessDate,
+    clientName: input.clientName,
+    clientPhone: input.clientPhone,
+    note: input.note,
+    orderState: input.orderState,
+    deliveryDate: input.deliveryDate,
+    canceledAt: null,
+    cancelReason: null,
+    updatedAt: iso,
+  }
+
+  const lines: SaleLine[] = input.lines.map((line) => ({
+    id: crypto.randomUUID(),
+    saleId,
+    productId: line.productId,
+    variantId: line.variantId,
+    nameFr: line.nameFr,
+    nameAr: line.nameAr,
+    emblem: line.emblem,
+    sizeLabel: line.sizeLabel,
+    unitPriceDa: line.unitPriceDa,
+    discountDa: line.discountDa,
+    costDa: line.costDa,
+    qty: line.qty,
+  }))
+
+  const payments: Payment[] = []
+  if (input.paymentDa > 0) {
+    payments.push({
+      id: crypto.randomUUID(),
+      saleId,
+      amountDa: input.paymentDa,
+      paidAt: iso,
+      businessDate,
+      kind: input.paymentKind,
+      note: null,
+    })
+  }
+
+  const tx = db.transaction(['sales', 'lines', 'payments', 'outbox'], 'readwrite')
+  tx.objectStore('sales').put(sale)
+  tx.objectStore('outbox').put(outboxItem('sale', saleId, 'upsert', sale))
+  for (const line of lines) {
+    tx.objectStore('lines').put(line)
+    tx.objectStore('outbox').put(outboxItem('sale_line', line.id, 'upsert', line))
+  }
+  for (const payment of payments) {
+    tx.objectStore('payments').put(payment)
+    tx.objectStore('outbox').put(outboxItem('payment', payment.id, 'upsert', payment))
+  }
+  await tx.done
+  return saleId
+}
+
+export async function addPayment(
+  saleId: string,
+  amountDa: number,
+  kind: PaymentKind,
+  settings: Settings,
+  note: string | null = null,
+): Promise<void> {
+  const db = await getDb()
+  const now = new Date()
+  const payment: Payment = {
+    id: crypto.randomUUID(),
+    saleId,
+    amountDa,
+    paidAt: now.toISOString(),
+    businessDate: businessDateOf(now, settings.dayStartHour),
+    kind,
+    note,
+  }
+  const tx = db.transaction(['payments', 'outbox'], 'readwrite')
+  tx.objectStore('payments').put(payment)
+  tx.objectStore('outbox').put(outboxItem('payment', payment.id, 'upsert', payment))
+  await tx.done
+}
+
+export async function addMovement(
+  input: {
+    category: MovementCategory
+    amountDa: number
+    note: string | null
+    saleId?: string | null
+    marginDeltaDa?: number | null
+  },
+  settings: Settings,
+): Promise<void> {
+  const db = await getDb()
+  const now = new Date()
+  const movement: Movement = {
+    id: crypto.randomUUID(),
+    category: input.category,
+    amountDa: input.amountDa,
+    createdAt: now.toISOString(),
+    businessDate: businessDateOf(now, settings.dayStartHour),
+    note: input.note,
+    saleId: input.saleId ?? null,
+    marginDeltaDa: input.marginDeltaDa ?? null,
+  }
+  const tx = db.transaction(['movements', 'outbox'], 'readwrite')
+  tx.objectStore('movements').put(movement)
+  tx.objectStore('outbox').put(outboxItem('movement', movement.id, 'upsert', movement))
+  await tx.done
+}
+
+export async function cancelSale(
+  saleId: string,
+  refundDa: number,
+  note: string,
+  settings: Settings,
+): Promise<void> {
+  const db = await getDb()
+  const now = new Date()
+  const iso = now.toISOString()
+  const businessDate = businessDateOf(now, settings.dayStartHour)
+  const tx = db.transaction(['sales', 'movements', 'outbox'], 'readwrite')
+  const sale = await tx.objectStore('sales').get(saleId)
+  if (!sale) throw new Error('Vente introuvable')
+
+  const canceled: Sale = {
+    ...sale,
+    canceledAt: iso,
+    cancelReason: note,
+    updatedAt: iso,
+  }
+  tx.objectStore('sales').put(canceled)
+  tx.objectStore('outbox').put(outboxItem('sale', saleId, 'upsert', canceled))
+
+  if (refundDa > 0) {
+    const movement: Movement = {
+      id: crypto.randomUUID(),
+      category: 'remboursement',
+      amountDa: refundDa,
+      createdAt: iso,
+      businessDate,
+      note,
+      saleId,
+      // The canceled sale is excluded from Fayda, so the cash refund must not
+      // reverse the margin a second time.
+      marginDeltaDa: null,
+    }
+    tx.objectStore('movements').put(movement)
+    tx.objectStore('outbox').put(outboxItem('movement', movement.id, 'upsert', movement))
+  }
+
+  await tx.done
+}
+
+export async function updateSale(saleId: string, patch: Partial<Sale>): Promise<void> {
+  const db = await getDb()
+  const tx = db.transaction(['sales', 'outbox'], 'readwrite')
+  const sale = await tx.objectStore('sales').get(saleId)
+  if (!sale) throw new Error('Vente introuvable')
+  const updated: Sale = { ...sale, ...patch, updatedAt: new Date().toISOString() }
+  tx.objectStore('sales').put(updated)
+  tx.objectStore('outbox').put(outboxItem('sale', saleId, 'upsert', updated))
+  await tx.done
+}
+
+export async function setLineCost(lineId: string, costDa: number | null): Promise<void> {
+  const db = await getDb()
+  const tx = db.transaction(['lines', 'outbox'], 'readwrite')
+  const line = await tx.objectStore('lines').get(lineId)
+  if (!line) throw new Error('Ligne introuvable')
+  const updated: SaleLine = { ...line, costDa }
+  tx.objectStore('lines').put(updated)
+  tx.objectStore('outbox').put(outboxItem('sale_line', lineId, 'upsert', updated))
+  await tx.done
+}
+
+export async function updateLine(
+  lineId: string,
+  patch: Partial<Pick<SaleLine, 'sizeLabel' | 'unitPriceDa' | 'costDa' | 'qty' | 'discountDa'>>,
+): Promise<void> {
+  const db = await getDb()
+  const tx = db.transaction(['lines', 'outbox'], 'readwrite')
+  const line = await tx.objectStore('lines').get(lineId)
+  if (!line) throw new Error('Ligne introuvable')
+  const updated: SaleLine = { ...line, ...patch }
+  tx.objectStore('lines').put(updated)
+  tx.objectStore('outbox').put(outboxItem('sale_line', lineId, 'upsert', updated))
+  await tx.done
+}
+
+export async function addClosing(input: {
+  businessDate: string
+  countedDa: number
+  expectedDa: number
+  note: string | null
+}): Promise<void> {
+  const db = await getDb()
+  const closing: Closing = {
+    id: crypto.randomUUID(),
+    businessDate: input.businessDate,
+    countedDa: input.countedDa,
+    expectedDa: input.expectedDa,
+    ecartDa: input.countedDa - input.expectedDa,
+    note: input.note,
+    createdAt: new Date().toISOString(),
+  }
+  const tx = db.transaction(['closings', 'outbox'], 'readwrite')
+  tx.objectStore('closings').put(closing)
+  tx.objectStore('outbox').put(outboxItem('closing', closing.id, 'upsert', closing))
+  await tx.done
+}
+
+export async function saveProduct(product: Product, variants: Variant[]): Promise<void> {
+  const db = await getDb()
+  const tx = db.transaction(['products', 'variants', 'outbox'], 'readwrite')
+  tx.objectStore('products').put(product)
+  tx.objectStore('outbox').put(outboxItem('product', product.id, 'upsert', product))
+
+  const existing = await tx.objectStore('variants').index('by-product').getAllKeys(product.id)
+  const keep = new Set(variants.map((variant) => variant.id))
+  for (const key of existing) {
+    if (!keep.has(String(key))) {
+      await tx.objectStore('variants').delete(key)
+      tx.objectStore('outbox').put(outboxItem('variant', String(key), 'delete', { id: key }))
+    }
+  }
+  for (const variant of variants) {
+    tx.objectStore('variants').put(variant)
+    tx.objectStore('outbox').put(outboxItem('variant', variant.id, 'upsert', variant))
+  }
+  await tx.done
+}
+
+export async function deleteProduct(productId: string): Promise<void> {
+  const db = await getDb()
+  const tx = db.transaction(['products', 'variants', 'outbox'], 'readwrite')
+  tx.objectStore('products').delete(productId)
+  tx.objectStore('outbox').put(outboxItem('product', productId, 'delete', { id: productId }))
+  const variantKeys = await tx.objectStore('variants').index('by-product').getAllKeys(productId)
+  for (const key of variantKeys) {
+    tx.objectStore('variants').delete(key)
+    tx.objectStore('outbox').put(outboxItem('variant', String(key), 'delete', { id: key }))
+  }
+  await tx.done
+}
+
+export async function saveSettings(settings: Settings): Promise<void> {
+  const db = await getDb()
+  const tx = db.transaction(['settings', 'outbox'], 'readwrite')
+  tx.objectStore('settings').put(settings, SETTINGS_KEY)
+  tx.objectStore('outbox').put(outboxItem('settings', SETTINGS_KEY, 'upsert', settings))
+  await tx.done
+}
+
+export async function markOutboxSynced(ids: string[]): Promise<void> {
+  const db = await getDb()
+  const tx = db.transaction('outbox', 'readwrite')
+  const syncedAt = new Date().toISOString()
+  for (const id of ids) {
+    const item = await tx.store.get(id)
+    if (item) tx.store.put({ ...item, syncedAt, attempts: item.attempts + 1, lastError: null })
+  }
+  await tx.done
+}
+
+export async function markOutboxFailed(ids: string[], error: string): Promise<void> {
+  const db = await getDb()
+  const tx = db.transaction('outbox', 'readwrite')
+  const message = error.slice(0, 280)
+  for (const id of ids) {
+    const item = await tx.store.get(id)
+    if (item) {
+      tx.store.put({ ...item, attempts: item.attempts + 1, lastError: message })
+    }
+  }
+  await tx.done
+}
+
+export async function exportBackup(): Promise<string> {
+  const snapshot = await loadSnapshot()
+  return JSON.stringify(
+    {
+      app: 'drahmi',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      settings: snapshot.settings,
+      products: snapshot.products,
+      variants: snapshot.variants,
+      sales: snapshot.sales,
+      lines: snapshot.lines,
+      payments: snapshot.payments,
+      movements: snapshot.movements,
+      closings: snapshot.closings,
+    },
+    null,
+    2,
+  )
+}
+
+export async function importBackup(raw: string): Promise<void> {
+  const parsed = JSON.parse(raw) as Partial<Snapshot> & { app?: string }
+  if (parsed.app !== 'drahmi') throw new Error('Format inconnu')
+  const db = await getDb()
+  const tx = db.transaction(
+    [
+      'settings',
+      'products',
+      'variants',
+      'sales',
+      'lines',
+      'payments',
+      'movements',
+      'closings',
+      'outbox',
+    ],
+    'readwrite',
+  )
+  await Promise.all([
+    tx.objectStore('settings').clear(),
+    tx.objectStore('products').clear(),
+    tx.objectStore('variants').clear(),
+    tx.objectStore('sales').clear(),
+    tx.objectStore('lines').clear(),
+    tx.objectStore('payments').clear(),
+    tx.objectStore('movements').clear(),
+    tx.objectStore('closings').clear(),
+    tx.objectStore('outbox').clear(),
+  ])
+  if (parsed.settings) tx.objectStore('settings').put(parsed.settings, SETTINGS_KEY)
+  for (const product of parsed.products ?? []) tx.objectStore('products').put(product)
+  for (const variant of parsed.variants ?? []) tx.objectStore('variants').put(variant)
+  for (const sale of parsed.sales ?? []) tx.objectStore('sales').put(sale)
+  for (const line of parsed.lines ?? []) tx.objectStore('lines').put(line)
+  for (const payment of parsed.payments ?? []) tx.objectStore('payments').put(payment)
+  for (const movement of parsed.movements ?? []) tx.objectStore('movements').put(movement)
+  for (const closing of parsed.closings ?? []) tx.objectStore('closings').put(closing)
+  await tx.done
+  await requeueAllLocalRecords()
+}
+
+/** After a restore, every record must reach the cloud again. */
+async function requeueAllLocalRecords(): Promise<void> {
+  const db = await getDb()
+  const [settings, products, variants, sales, lines, payments, movements, closings] =
+    await Promise.all([
+      db.get('settings', SETTINGS_KEY),
+      db.getAll('products'),
+      db.getAll('variants'),
+      db.getAll('sales'),
+      db.getAll('lines'),
+      db.getAll('payments'),
+      db.getAll('movements'),
+      db.getAll('closings'),
+    ])
+
+  const tx = db.transaction('outbox', 'readwrite')
+  if (settings) tx.store.put(outboxItem('settings', SETTINGS_KEY, 'upsert', settings))
+  for (const product of products) tx.store.put(outboxItem('product', product.id, 'upsert', product))
+  for (const variant of variants) tx.store.put(outboxItem('variant', variant.id, 'upsert', variant))
+  for (const sale of sales) tx.store.put(outboxItem('sale', sale.id, 'upsert', sale))
+  for (const line of lines) tx.store.put(outboxItem('sale_line', line.id, 'upsert', line))
+  for (const payment of payments) tx.store.put(outboxItem('payment', payment.id, 'upsert', payment))
+  for (const movement of movements) {
+    tx.store.put(outboxItem('movement', movement.id, 'upsert', movement))
+  }
+  for (const closing of closings) tx.store.put(outboxItem('closing', closing.id, 'upsert', closing))
+  await tx.done
+}
+
+export async function resetEverything(settings: Settings): Promise<void> {
+  const db = await getDb()
+  const tx = db.transaction(
+    [
+      'products',
+      'variants',
+      'sales',
+      'lines',
+      'payments',
+      'movements',
+      'closings',
+      'outbox',
+      'settings',
+    ],
+    'readwrite',
+  )
+  await Promise.all([
+    tx.objectStore('products').clear(),
+    tx.objectStore('variants').clear(),
+    tx.objectStore('sales').clear(),
+    tx.objectStore('lines').clear(),
+    tx.objectStore('payments').clear(),
+    tx.objectStore('movements').clear(),
+    tx.objectStore('closings').clear(),
+    tx.objectStore('outbox').clear(),
+  ])
+  tx.objectStore('settings').put(
+    {
+      ...DEFAULT_SETTINGS,
+      language: settings.language,
+      theme: settings.theme,
+      currency: settings.currency,
+      shopName: settings.shopName,
+      dayStartHour: settings.dayStartHour,
+      floatDa: settings.floatDa,
+      onboarded: true,
+      createdAt: new Date().toISOString(),
+    },
+    SETTINGS_KEY,
+  )
+  await tx.done
+  await seedCatalog()
+}

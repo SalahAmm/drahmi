@@ -1,0 +1,193 @@
+import { describe, expect, it } from 'vitest'
+
+import { buildSaleViews, computeMetrics, computeTop, expectedDrawer } from './metrics'
+import type { Movement, Payment, Sale, SaleLine, Settings } from './types'
+
+const settings: Settings = {
+  shopName: 'Literie & Lits',
+  language: 'fr',
+  theme: 'light',
+  currency: 'da',
+  dayStartHour: 0,
+  floatDa: 5_000,
+  onboarded: true,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  version: 1,
+}
+
+function sale(partial: Partial<Sale> & Pick<Sale, 'id' | 'businessDate'>): Sale {
+  return {
+    createdAt: `${partial.businessDate}T10:00:00.000Z`,
+    clientName: null,
+    clientPhone: null,
+    note: null,
+    orderState: null,
+    deliveryDate: null,
+    canceledAt: null,
+    cancelReason: null,
+    updatedAt: `${partial.businessDate}T10:00:00.000Z`,
+    ...partial,
+  }
+}
+
+function line(
+  saleId: string,
+  unitPriceDa: number,
+  costDa: number | null,
+  id = `${saleId}-line`,
+): SaleLine {
+  return {
+    id,
+    saleId,
+    productId: 'p1',
+    variantId: 'v1',
+    nameFr: 'Matelas Ortho',
+    nameAr: 'Ù…Ø±ØªØ¨Ø©',
+    emblem: 'ortho',
+    sizeLabel: '160×190',
+    unitPriceDa,
+    discountDa: 0,
+    costDa,
+    qty: 1,
+  }
+}
+
+function payment(
+  saleId: string,
+  amountDa: number,
+  businessDate: string,
+  id = `${saleId}-${amountDa}`,
+): Payment {
+  return {
+    id,
+    saleId,
+    amountDa,
+    paidAt: `${businessDate}T10:00:00.000Z`,
+    businessDate,
+    kind: 'total',
+    note: null,
+  }
+}
+
+const TODAY = '2026-12-03'
+const YESTERDAY = '2026-12-02'
+
+const sales: Sale[] = [
+  sale({ id: 's1', businessDate: TODAY }),
+  sale({ id: 's2', businessDate: YESTERDAY, orderState: 'ordered' }),
+  sale({ id: 's3', businessDate: TODAY }),
+  sale({ id: 's4', businessDate: TODAY, canceledAt: '2026-12-03T11:00:00.000Z' }),
+]
+
+const lines: SaleLine[] = [
+  line('s1', 38_000, 28_000),
+  line('s2', 65_000, 48_000),
+  line('s3', 50_000, null, 's3-line'),
+  line('s4', 20_000, 15_000, 's4-line'),
+]
+
+const payments: Payment[] = [
+  payment('s1', 38_000, TODAY, 'p1'),
+  payment('s2', 20_000, YESTERDAY, 'p2'),
+  payment('s2', 10_000, TODAY, 'p3'),
+  payment('s4', 20_000, TODAY, 'p4'),
+]
+
+const movements: Movement[] = [
+  {
+    id: 'm1',
+    category: 'masrouf',
+    amountDa: 2_000,
+    createdAt: `${TODAY}T12:00:00.000Z`,
+    businessDate: TODAY,
+    note: null,
+    saleId: null,
+    marginDeltaDa: null,
+  },
+  {
+    id: 'm2',
+    category: 'fournisseur',
+    amountDa: 30_000,
+    createdAt: `${TODAY}T12:00:00.000Z`,
+    businessDate: TODAY,
+    note: null,
+    saleId: null,
+    marginDeltaDa: null,
+  },
+  {
+    id: 'm3',
+    category: 'retrait',
+    amountDa: 5_000,
+    createdAt: `${TODAY}T12:00:00.000Z`,
+    businessDate: TODAY,
+    note: null,
+    saleId: null,
+    marginDeltaDa: null,
+  },
+]
+
+describe('sale views', () => {
+  it('derives totals, reste and margin from snapshots', () => {
+    const views = buildSaleViews(sales, lines, payments)
+    const view = views.find((item) => item.sale.id === 's2')
+
+    expect(view?.totalDa).toBe(65_000)
+    expect(view?.paidDa).toBe(30_000)
+    expect(view?.resteDa).toBe(35_000)
+    expect(view?.marginDa).toBe(17_000)
+    expect(view?.costPending).toBe(false)
+
+    const pending = views.find((item) => item.sale.id === 's3')
+    expect(pending?.costPending).toBe(true)
+    expect(pending?.marginDa).toBe(0)
+  })
+})
+
+describe('period metrics', () => {
+  it('computes Fayda, Ras El Mal, caisse and receivable without double counting', () => {
+    const views = buildSaleViews(sales, lines, payments)
+    const metrics = computeMetrics(views, payments, movements, settings, TODAY, TODAY)
+
+    expect(metrics.ca).toBe(88_000) // s1 + s3, canceled s4 excluded
+    expect(metrics.rasElMal).toBe(28_000) // unknown cost excluded
+    expect(metrics.pendingCostCount).toBe(1)
+    expect(metrics.pendingCostValue).toBe(50_000)
+    expect(metrics.encaisse).toBe(68_000) // 38k + 10k reste + 20k encaissé sur vente annulée
+    expect(metrics.sorties).toBe(37_000)
+    expect(metrics.caisseAttendue).toBe(36_000) // float 5k + 68k - 37k
+    expect(metrics.charges).toBe(2_000) // masrouf only; supplier & withdrawal are not charges
+    expect(metrics.faydaNette).toBe(8_000) // 10k margin - 2k charges
+    expect(metrics.nbVentes).toBe(2)
+    expect(metrics.panierMoyen).toBe(44_000)
+    expect(metrics.resteEnAttente).toBe(50_000)
+  })
+
+  it('applies refunded margin as a negative adjustment', () => {
+    const views = buildSaleViews(sales, lines, payments)
+    const refund: Movement = {
+      id: 'm4',
+      category: 'remboursement',
+      amountDa: 10_000,
+      createdAt: `${TODAY}T13:00:00.000Z`,
+      businessDate: TODAY,
+      note: null,
+      saleId: 's1',
+      marginDeltaDa: -3_000,
+    }
+    const metrics = computeMetrics(views, payments, [...movements, refund], settings, TODAY, TODAY)
+    expect(metrics.faydaNette).toBe(5_000)
+  })
+
+  it('ranks top products by revenue share', () => {
+    const views = buildSaleViews(sales, lines, payments)
+    const top = computeTop(views, TODAY, TODAY, 'product')
+    expect(top.length).toBeGreaterThan(0)
+    expect(top[0]?.revenueDa).toBeGreaterThan(0)
+    expect(top.reduce((sum, entry) => sum + entry.sharePct, 0)).toBeCloseTo(100, 0)
+  })
+
+  it('keeps the drawer expectation consistent with openings', () => {
+    const expected = expectedDrawer(payments, movements, settings, TODAY)
+    expect(expected).toBe(36_000)
+  })
+})

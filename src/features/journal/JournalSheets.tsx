@@ -1,0 +1,822 @@
+import { AnimatePresence, motion } from 'motion/react'
+import { XIcon } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+
+import { Numpad, SectionLabel } from '@/components/controls'
+import { ProductEmblem } from '@/components/brand'
+import {
+  Drawer,
+  DrawerClose,
+  DrawerFooter,
+  DrawerHeader,
+  DrawerPanel,
+  DrawerPopup,
+  DrawerTitle,
+} from '@/components/ui/drawer'
+import { toastManager } from '@/components/ui/toast'
+import { formatTime, todayKey } from '@/domain/dates'
+import { buildSaleViews } from '@/domain/metrics'
+import { digitsToAmount, formatDa, formatPct, sizeText } from '@/domain/money'
+import type { MovementCategory, SaleView } from '@/domain/types'
+import { useI18n } from '@/i18n'
+import { cn } from '@/lib/utils'
+import { useAppStore } from '@/state/store'
+
+const CATEGORIES: {
+  id: MovementCategory
+  key:
+    | 'journal.masrouf'
+    | 'journal.livraison'
+    | 'journal.fournisseur'
+    | 'journal.retrait'
+    | 'journal.atelier'
+    | 'journal.autre'
+}[] = [
+  { id: 'masrouf', key: 'journal.masrouf' },
+  { id: 'livraison', key: 'journal.livraison' },
+  { id: 'fournisseur', key: 'journal.fournisseur' },
+  { id: 'retrait', key: 'journal.retrait' },
+  { id: 'atelier', key: 'journal.atelier' },
+  { id: 'autre', key: 'journal.autre' },
+]
+
+const REFUND_REASONS: {
+  id: string
+  key:
+    | 'journal.reasonDimension'
+    | 'journal.reasonDefaut'
+    | 'journal.reasonAvis'
+    | 'journal.reasonErreur'
+    | 'journal.reasonAutre'
+}[] = [
+  { id: 'dimension', key: 'journal.reasonDimension' },
+  { id: 'defaut', key: 'journal.reasonDefaut' },
+  { id: 'avis', key: 'journal.reasonAvis' },
+  { id: 'erreur', key: 'journal.reasonErreur' },
+  { id: 'autre', key: 'journal.reasonAutre' },
+]
+
+export function SortieSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { t } = useI18n()
+  const addMovement = useAppStore((state) => state.addMovement)
+  const [category, setCategory] = useState<MovementCategory>('masrouf')
+  const [digits, setDigits] = useState('')
+  const [note, setNote] = useState('')
+  const amount = digitsToAmount(digits)
+
+  useEffect(() => {
+    if (open) {
+      setCategory('masrouf')
+      setDigits('')
+      setNote('')
+    }
+  }, [open])
+
+  const submit = async () => {
+    if (amount <= 0) return
+    await addMovement({ category, amountDa: amount, note: note.trim() || null })
+    toastManager.add({ title: t('toast.movementSaved'), type: 'success' })
+    onClose()
+  }
+
+  return (
+    <Drawer open={open} onOpenChange={(next) => !next && onClose()}>
+      <DrawerPopup showBar>
+        <DrawerHeader className="px-5 pb-2 pt-1">
+          <div className="flex items-start justify-between gap-4">
+            <DrawerTitle className="text-h3">− {t('journal.sortie')}</DrawerTitle>
+            <DrawerClose
+              className="grid size-11 place-items-center rounded-full bg-secondary text-muted-foreground"
+              aria-label={t('common.close')}
+            >
+              <XIcon className="size-4.5" aria-hidden="true" />
+            </DrawerClose>
+          </div>
+        </DrawerHeader>
+        <DrawerPanel className="flex flex-col gap-4 px-5 pb-2 pt-0">
+          <div className="flex flex-wrap gap-2">
+            {CATEGORIES.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setCategory(item.id)}
+                aria-pressed={category === item.id}
+                className={cn(
+                  'min-h-11 rounded-full px-3.5 text-caption font-semibold transition-colors',
+                  category === item.id
+                    ? 'bg-foreground text-background'
+                    : 'bg-secondary text-foreground',
+                )}
+              >
+                {t(item.key)}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-baseline justify-between rounded-xl bg-secondary/60 px-4 py-3">
+            <span className="text-caption font-medium text-muted-foreground">
+              {t('common.amount')}
+            </span>
+            <span className="text-[1.75rem] font-bold tabular-nums text-perte">
+              {formatDa(amount)}
+            </span>
+          </div>
+
+          <Numpad
+            onDigit={(digit) => setDigits((current) => (current === '0' ? digit : current + digit))}
+            onBackspace={() => setDigits((current) => current.slice(0, -1))}
+          />
+
+          <label className="flex flex-col gap-1">
+            <span className="text-[0.625rem] font-semibold text-muted-foreground">
+              {t('common.note')} · {t('common.optional')}
+            </span>
+            <input
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+              className="h-11 rounded-xl bg-secondary px-3 text-body outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          </label>
+        </DrawerPanel>
+        <DrawerFooter className="px-5 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
+          <button
+            type="button"
+            disabled={amount <= 0}
+            onClick={() => void submit()}
+            className="h-14 w-full rounded-2xl bg-perte text-body-lg font-semibold text-white transition-colors disabled:bg-secondary disabled:text-muted-foreground"
+          >
+            {t('journal.sortie')} · {formatDa(amount)}
+          </button>
+        </DrawerFooter>
+      </DrawerPopup>
+    </Drawer>
+  )
+}
+
+export function ClosingSheet({
+  open,
+  expectedDa,
+  businessDate,
+  onClose,
+}: {
+  open: boolean
+  expectedDa: number
+  businessDate: string
+  onClose: () => void
+}) {
+  const { t } = useI18n()
+  const closeDay = useAppStore((state) => state.closeDay)
+  const [digits, setDigits] = useState('')
+  const [note, setNote] = useState('')
+  const counted = digitsToAmount(digits)
+  const ecart = counted - expectedDa
+
+  useEffect(() => {
+    if (open) {
+      setDigits(String(Math.max(0, expectedDa)))
+      setNote('')
+    }
+  }, [open, expectedDa])
+
+  const submit = async () => {
+    if (ecart !== 0 && !note.trim()) return
+    await closeDay({
+      businessDate,
+      countedDa: counted,
+      expectedDa,
+      note: note.trim() || null,
+    })
+    toastManager.add({ title: t('journal.dayClosed'), type: 'success' })
+    onClose()
+  }
+
+  return (
+    <Drawer open={open} onOpenChange={(next) => !next && onClose()}>
+      <DrawerPopup showBar>
+        <DrawerHeader className="px-5 pb-2 pt-1">
+          <div className="flex items-start justify-between gap-4">
+            <DrawerTitle className="text-h3">{t('journal.closeDay')}</DrawerTitle>
+            <DrawerClose
+              className="grid size-11 place-items-center rounded-full bg-secondary text-muted-foreground"
+              aria-label={t('common.close')}
+            >
+              <XIcon className="size-4.5" aria-hidden="true" />
+            </DrawerClose>
+          </div>
+        </DrawerHeader>
+        <DrawerPanel className="flex flex-col gap-4 px-5 pb-2 pt-0">
+          <div className="flex items-center justify-between rounded-xl bg-secondary/60 px-4 py-3">
+            <span className="text-caption font-medium text-muted-foreground">
+              {t('journal.expected')}
+            </span>
+            <span className="text-h3 tabular-nums">{formatDa(expectedDa)}</span>
+          </div>
+
+          <div className="flex items-baseline justify-between rounded-xl bg-secondary/60 px-4 py-3">
+            <span className="text-caption font-medium text-muted-foreground">
+              {t('journal.counted')}
+            </span>
+            <span className="text-[1.75rem] font-bold tabular-nums">{formatDa(counted)}</span>
+          </div>
+
+          <div
+            className={cn(
+              'flex items-center justify-between rounded-xl px-4 py-3',
+              ecart === 0
+                ? 'bg-fayda-soft text-fayda'
+                : ecart > 0
+                  ? 'bg-capital-soft text-capital'
+                  : 'bg-perte-soft text-perte',
+            )}
+          >
+            <span className="text-caption font-semibold">{t('journal.ecart')}</span>
+            <span className="text-h3 tabular-nums">
+              {ecart > 0 ? '+' : ''}
+              {formatDa(ecart)}
+            </span>
+          </div>
+
+          <Numpad
+            onDigit={(digit) => setDigits((current) => (current === '0' ? digit : current + digit))}
+            onBackspace={() => setDigits((current) => current.slice(0, -1))}
+          />
+
+          {ecart !== 0 && (
+            <label className="flex flex-col gap-1">
+              <span className="text-[0.625rem] font-semibold text-perte">
+                {t('journal.noteRequired')}
+              </span>
+              <input
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+                className="h-11 rounded-xl bg-secondary px-3 text-body outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
+            </label>
+          )}
+        </DrawerPanel>
+        <DrawerFooter className="px-5 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
+          <button
+            type="button"
+            disabled={ecart !== 0 && !note.trim()}
+            onClick={() => void submit()}
+            className="h-14 w-full rounded-2xl bg-primary text-body-lg font-semibold text-primary-foreground transition-colors disabled:bg-secondary disabled:text-muted-foreground"
+          >
+            {t('journal.closeDay')}
+          </button>
+        </DrawerFooter>
+      </DrawerPopup>
+    </Drawer>
+  )
+}
+
+export function SaleDetailSheet({
+  open,
+  saleId,
+  onClose,
+}: {
+  open: boolean
+  saleId: string | null
+  onClose: () => void
+}) {
+  const { t, lang } = useI18n()
+  const sales = useAppStore((state) => state.sales)
+  const lines = useAppStore((state) => state.lines)
+  const payments = useAppStore((state) => state.payments)
+  const variants = useAppStore((state) => state.variants)
+  const addPayment = useAppStore((state) => state.addPayment)
+  const addMovement = useAppStore((state) => state.addMovement)
+  const setLineCost = useAppStore((state) => state.setLineCost)
+  const updateLine = useAppStore((state) => state.updateLine)
+  const updateSale = useAppStore((state) => state.updateSale)
+  const cancelSale = useAppStore((state) => state.cancelSale)
+  const settings = useAppStore((state) => state.settings)
+
+  const view = useMemo<SaleView | undefined>(() => {
+    if (!saleId) return undefined
+    const sale = sales.find((item) => item.id === saleId)
+    if (!sale) return undefined
+    return buildSaleViews(
+      [sale],
+      lines.filter((line) => line.saleId === saleId),
+      payments.filter((payment) => payment.saleId === saleId),
+    )[0]
+  }, [saleId, sales, lines, payments])
+
+  const [panel, setPanel] = useState<'collect' | 'exchange' | 'refund' | 'cost' | null>(null)
+  const [collectDigits, setCollectDigits] = useState('')
+  const [costDigits, setCostDigits] = useState('')
+  const [costLineId, setCostLineId] = useState<string | null>(null)
+  const [exchangeVariantId, setExchangeVariantId] = useState<string | null>(null)
+  const [reason, setReason] = useState<string | null>(null)
+  const [refundNote, setRefundNote] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (open) {
+      setPanel(null)
+      setReason(null)
+      setRefundNote('')
+      setExchangeVariantId(null)
+      setCostLineId(null)
+      setBusy(false)
+    }
+  }, [open, saleId])
+
+  if (!view) {
+    return (
+      <Drawer open={open} onOpenChange={(next) => !next && onClose()}>
+        <DrawerPopup showBar>
+          <DrawerHeader>
+            <DrawerTitle>{t('journal.detail')}</DrawerTitle>
+          </DrawerHeader>
+        </DrawerPopup>
+      </Drawer>
+    )
+  }
+
+  const firstLine = view.lines[0]
+  const title = firstLine
+    ? lang === 'ar'
+      ? firstLine.nameAr
+      : firstLine.nameFr
+    : t('journal.sale')
+  const productVariants = firstLine?.productId
+    ? variants
+        .filter((variant) => variant.productId === firstLine.productId)
+        .sort((a, b) => a.sortOrder - b.sortOrder)
+    : []
+  const exchangeVariant = productVariants.find((variant) => variant.id === exchangeVariantId)
+  const oldNet = firstLine ? firstLine.unitPriceDa * firstLine.qty - firstLine.discountDa : 0
+
+  const collect = async () => {
+    const amount = digitsToAmount(collectDigits)
+    if (amount <= 0 || !view) return
+    setBusy(true)
+    await addPayment(view.sale.id, Math.min(amount, view.resteDa), 'reste')
+    toastManager.add({ title: t('toast.paymentSaved'), type: 'success' })
+    setBusy(false)
+    setPanel(null)
+    setCollectDigits('')
+  }
+
+  const saveCost = async () => {
+    if (!costLineId) return
+    const value = costDigits.trim() ? digitsToAmount(costDigits) : null
+    await setLineCost(costLineId, value)
+    toastManager.add({ title: t('journal.costSaved'), type: 'success' })
+    setCostLineId(null)
+    setCostDigits('')
+    setPanel(null)
+  }
+
+  const applyExchange = async () => {
+    if (!view || !firstLine || !exchangeVariant) return
+    setBusy(true)
+    const newUnit = exchangeVariant.sellPriceDa
+    const newTotal = view.totalDa - oldNet + newUnit
+    const wasFullyPaid = view.paidDa >= view.totalDa
+    await updateLine(firstLine.id, {
+      sizeLabel: exchangeVariant.sizeLabel,
+      unitPriceDa: newUnit,
+      discountDa: 0,
+      costDa: exchangeVariant.costPriceDa,
+    })
+    if (wasFullyPaid && newTotal > view.totalDa) {
+      await addPayment(view.sale.id, newTotal - view.totalDa, 'reste')
+    }
+    if (newTotal < view.paidDa) {
+      await addMovement({
+        category: 'remboursement',
+        amountDa: view.paidDa - newTotal,
+        note: t('journal.exchange'),
+        saleId: view.sale.id,
+        marginDeltaDa: null,
+      })
+    }
+    const trace = `Échange ${firstLine.sizeLabel} → ${exchangeVariant.sizeLabel}`
+    await updateSale(view.sale.id, {
+      note: [view.sale.note, trace].filter(Boolean).join(' · '),
+    })
+    toastManager.add({ title: t('journal.exchangeDone'), type: 'success' })
+    setBusy(false)
+    setPanel(null)
+    setExchangeVariantId(null)
+  }
+
+  const refund = async () => {
+    if (!view || !reason) return
+    setBusy(true)
+    const reasonLabel = t(
+      REFUND_REASONS.find((item) => item.id === reason)?.key ?? 'journal.reasonAutre',
+    )
+    await cancelSale(view.sale.id, view.paidDa, refundNote.trim() || reasonLabel)
+    toastManager.add({ title: t('journal.canceled'), type: 'info' })
+    setBusy(false)
+    onClose()
+  }
+
+  return (
+    <Drawer open={open} onOpenChange={(next) => !next && onClose()}>
+      <DrawerPopup showBar className="max-h-[94svh]">
+        <DrawerHeader className="px-5 pb-2 pt-1">
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex min-w-0 items-start gap-3">
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-secondary">
+                <ProductEmblem emblem={firstLine?.emblem ?? 'custom'} className="size-8" />
+              </span>
+              <div className="min-w-0">
+                <DrawerTitle className="truncate text-h3">{title}</DrawerTitle>
+                <p className="text-caption text-muted-foreground">
+                  {formatTime(view.sale.createdAt, lang)}
+                  {view.sale.clientName ? ` · ${view.sale.clientName}` : ''}
+                </p>
+              </div>
+            </div>
+            <DrawerClose
+              className="grid size-11 shrink-0 place-items-center rounded-full bg-secondary text-muted-foreground"
+              aria-label={t('common.close')}
+            >
+              <XIcon className="size-4.5" aria-hidden="true" />
+            </DrawerClose>
+          </div>
+        </DrawerHeader>
+
+        <DrawerPanel className="flex flex-col gap-4 px-5 pb-2 pt-0">
+          <div className="flex flex-wrap gap-2">
+            {view.sale.orderState && (
+              <StatusChip
+                label={t(
+                  view.sale.orderState === 'delivered' ? 'journal.delivered' : 'journal.order',
+                )}
+                tone="neutral"
+              />
+            )}
+            {view.canceled && <StatusChip label={t('journal.canceled')} tone="danger" />}
+            {view.costPending && <StatusChip label={t('sheet.costPending')} tone="warning" />}
+            {!view.canceled && view.resteDa === 0 && (
+              <StatusChip label={t('journal.paid')} tone="success" />
+            )}
+            {!view.canceled && view.resteDa > 0 && (
+              <StatusChip
+                label={`${t('journal.reste')} ${formatDa(view.resteDa)}`}
+                tone="warning"
+              />
+            )}
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <SectionLabel>{t('journal.lines')}</SectionLabel>
+            {view.lines.map((line) => (
+              <div
+                key={line.id}
+                className="flex items-start gap-3 rounded-xl bg-secondary/60 px-3 py-2.5"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-caption font-semibold">
+                    {lang === 'ar' ? line.nameAr : line.nameFr}
+                  </p>
+                  <p className="text-[0.625rem] text-muted-foreground">
+                    {sizeText(line.sizeLabel)} · {line.qty} × {formatDa(line.unitPriceDa)}
+                    {line.discountDa > 0 ? ` · −${formatDa(line.discountDa)}` : ''}
+                  </p>
+                  {line.costDa == null ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCostLineId(line.id)
+                        setCostDigits('')
+                        setPanel('cost')
+                      }}
+                      className="mt-1 text-[0.625rem] font-semibold text-capital underline underline-offset-2"
+                    >
+                      {t('journal.resolveCost')}
+                    </button>
+                  ) : (
+                    <p className="mt-0.5 text-[0.625rem] text-faint-foreground">
+                      {t('journal.costHint')} {formatDa(line.costDa)}
+                    </p>
+                  )}
+                </div>
+                <span className="text-caption font-semibold tabular-nums">
+                  {formatDa(line.unitPriceDa * line.qty - line.discountDa)}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex flex-col gap-1 rounded-2xl bg-card p-4 shadow-card">
+            <Row label={t('common.total')} value={formatDa(view.totalDa)} strong />
+            <Row label={t('common.paid')} value={formatDa(view.paidDa)} />
+            <Row
+              label={t('journal.reste')}
+              value={formatDa(view.resteDa)}
+              tone={view.resteDa > 0 ? 'warning' : 'default'}
+            />
+            <div className="my-1 h-px bg-hairline" />
+            <Row
+              label={t('sheet.margin')}
+              value={
+                view.costPending
+                  ? t('sheet.costPending')
+                  : `${view.marginDa >= 0 ? '+' : '−'}${formatDa(Math.abs(view.marginDa))} (${formatPct(view.marginPct)})`
+              }
+              tone={view.costPending ? 'warning' : view.marginDa < 0 ? 'danger' : 'success'}
+              strong
+            />
+          </div>
+
+          {view.payments.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <SectionLabel>{t('journal.payments')}</SectionLabel>
+              {view.payments.map((payment) => (
+                <div
+                  key={payment.id}
+                  className="flex items-center justify-between rounded-xl bg-secondary/60 px-3 py-2 text-caption"
+                >
+                  <span className="text-muted-foreground">
+                    {formatTime(payment.paidAt, lang)} ·{' '}
+                    {t(
+                      payment.kind === 'avance'
+                        ? 'journal.avance'
+                        : payment.kind === 'reste'
+                          ? 'journal.reste'
+                          : 'journal.paid',
+                    )}
+                  </span>
+                  <span className="font-semibold tabular-nums">{formatDa(payment.amountDa)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {!view.canceled && (
+            <div className="flex flex-col gap-2">
+              {view.resteDa > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPanel(panel === 'collect' ? null : 'collect')
+                    setCollectDigits(String(view.resteDa))
+                  }}
+                  className="h-12 w-full rounded-xl bg-primary text-caption font-semibold text-primary-foreground"
+                >
+                  {t('journal.collectReste')} · {formatDa(view.resteDa)}
+                </button>
+              )}
+
+              <AnimatePresence initial={false}>
+                {panel === 'collect' && (
+                  <AnimatePresencePanel>
+                    <div className="flex items-baseline justify-between rounded-xl bg-secondary/60 px-4 py-2.5">
+                      <span className="text-caption text-muted-foreground">
+                        {t('journal.collectAmount')}
+                      </span>
+                      <span className="text-h3 tabular-nums">
+                        {formatDa(digitsToAmount(collectDigits))}
+                      </span>
+                    </div>
+                    <Numpad
+                      onDigit={(digit) =>
+                        setCollectDigits((current) => (current === '0' ? digit : current + digit))
+                      }
+                      onBackspace={() => setCollectDigits((current) => current.slice(0, -1))}
+                    />
+                    <button
+                      type="button"
+                      disabled={busy || digitsToAmount(collectDigits) <= 0}
+                      onClick={() => void collect()}
+                      className="h-12 w-full rounded-xl bg-primary text-caption font-semibold text-primary-foreground disabled:opacity-40"
+                    >
+                      {t('common.confirm')}
+                    </button>
+                  </AnimatePresencePanel>
+                )}
+              </AnimatePresence>
+
+              {view.sale.orderState && view.sale.orderState !== 'delivered' && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void updateSale(view.sale.id, {
+                      orderState: 'delivered',
+                      deliveryDate: todayKey(settings.dayStartHour),
+                    })
+                  }
+                  className="h-12 w-full rounded-xl bg-secondary text-caption font-semibold text-foreground"
+                >
+                  {t('journal.markDelivered')}
+                </button>
+              )}
+
+              {productVariants.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setPanel(panel === 'exchange' ? null : 'exchange')}
+                  className="h-12 w-full rounded-xl bg-secondary text-caption font-semibold text-foreground"
+                >
+                  {t('journal.exchange')}
+                </button>
+              )}
+
+              <AnimatePresence initial={false}>
+                {panel === 'exchange' && (
+                  <AnimatePresencePanel>
+                    <p className="text-caption font-semibold">{t('sheet.newSize')}</p>
+                    <div className="flex flex-wrap gap-2">
+                      {productVariants.map((variant) => (
+                        <button
+                          key={variant.id}
+                          type="button"
+                          onClick={() => setExchangeVariantId(variant.id)}
+                          aria-pressed={exchangeVariantId === variant.id}
+                          className={cn(
+                            'min-h-11 rounded-full px-3 text-caption font-semibold tabular-nums',
+                            exchangeVariantId === variant.id
+                              ? 'bg-foreground text-background'
+                              : 'bg-card text-foreground',
+                          )}
+                        >
+                          {sizeText(variant.sizeLabel)} · {formatDa(variant.sellPriceDa)}
+                        </button>
+                      ))}
+                    </div>
+                    {exchangeVariant && (
+                      <div className="flex items-center justify-between rounded-xl bg-card px-3 py-2 text-caption">
+                        <span className="text-muted-foreground">{t('journal.reste')}</span>
+                        <span className="font-semibold tabular-nums">
+                          {exchangeVariant.sellPriceDa - oldNet >= 0 ? '+' : '−'}
+                          {formatDa(Math.abs(exchangeVariant.sellPriceDa - oldNet))}
+                        </span>
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busy || !exchangeVariant}
+                      onClick={() => void applyExchange()}
+                      className="h-11 w-full rounded-xl bg-foreground text-caption font-semibold text-background disabled:opacity-40"
+                    >
+                      {t('common.confirm')}
+                    </button>
+                  </AnimatePresencePanel>
+                )}
+              </AnimatePresence>
+
+              <button
+                type="button"
+                onClick={() => setPanel(panel === 'refund' ? null : 'refund')}
+                className="h-12 w-full rounded-xl bg-perte-soft text-caption font-semibold text-perte"
+              >
+                {t('journal.refund')}
+              </button>
+
+              <AnimatePresence initial={false}>
+                {panel === 'refund' && (
+                  <AnimatePresencePanel>
+                    <p className="text-caption font-semibold">{t('journal.refundReason')}</p>
+                    <div className="flex flex-wrap gap-2">
+                      {REFUND_REASONS.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setReason(item.id)}
+                          aria-pressed={reason === item.id}
+                          className={cn(
+                            'min-h-9 rounded-full px-3 text-caption font-semibold',
+                            reason === item.id ? 'bg-perte text-white' : 'bg-card text-foreground',
+                          )}
+                        >
+                          {t(item.key)}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      value={refundNote}
+                      onChange={(event) => setRefundNote(event.target.value)}
+                      placeholder={t('journal.refundNote')}
+                      className="h-11 rounded-xl bg-card px-3 text-body outline-none"
+                    />
+                    <p className="text-[0.625rem] text-muted-foreground">
+                      {t('sheet.settleNow', { amount: formatDa(view.paidDa) })}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={busy || !reason}
+                      onClick={() => void refund()}
+                      className="h-11 w-full rounded-xl bg-perte text-caption font-semibold text-white disabled:opacity-40"
+                    >
+                      {t('journal.refundAndCancel')}
+                    </button>
+                  </AnimatePresencePanel>
+                )}
+              </AnimatePresence>
+            </div>
+          )}
+
+          <AnimatePresence initial={false}>
+            {panel === 'cost' && (
+              <AnimatePresencePanel>
+                <p className="text-caption font-semibold">{t('journal.costHint')}</p>
+                <div className="flex items-baseline justify-between rounded-xl bg-secondary/60 px-4 py-2.5">
+                  <span className="text-caption text-muted-foreground">{t('sheet.cost')}</span>
+                  <span className="text-h3 tabular-nums">
+                    {formatDa(digitsToAmount(costDigits))}
+                  </span>
+                </div>
+                <Numpad
+                  onDigit={(digit) =>
+                    setCostDigits((current) => (current === '0' ? digit : current + digit))
+                  }
+                  onBackspace={() => setCostDigits((current) => current.slice(0, -1))}
+                />
+                <button
+                  type="button"
+                  onClick={() => void saveCost()}
+                  className="h-11 w-full rounded-xl bg-primary text-caption font-semibold text-primary-foreground"
+                >
+                  {t('common.save')}
+                </button>
+              </AnimatePresencePanel>
+            )}
+          </AnimatePresence>
+        </DrawerPanel>
+      </DrawerPopup>
+    </Drawer>
+  )
+}
+
+function AnimatePresencePanel({ children }: { children: React.ReactNode }) {
+  return (
+    <motion.div
+      initial={{ opacity: 0, height: 0 }}
+      animate={{ opacity: 1, height: 'auto' }}
+      exit={{ opacity: 0, height: 0 }}
+      transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+      className="flex flex-col gap-2 overflow-hidden rounded-2xl bg-secondary/50 p-3"
+    >
+      {children}
+    </motion.div>
+  )
+}
+
+function Row({
+  label,
+  value,
+  tone = 'default',
+  strong = false,
+}: {
+  label: string
+  value: string
+  tone?: 'default' | 'success' | 'warning' | 'danger'
+  strong?: boolean
+}) {
+  const color =
+    tone === 'success'
+      ? 'text-fayda'
+      : tone === 'warning'
+        ? 'text-capital'
+        : tone === 'danger'
+          ? 'text-perte'
+          : 'text-foreground'
+
+  return (
+    <div className="flex items-center justify-between gap-3 py-0.5">
+      <span className={cn('text-caption', strong ? 'font-semibold' : 'text-muted-foreground')}>
+        {label}
+      </span>
+      <span
+        className={cn('text-caption tabular-nums', strong ? 'font-bold' : 'font-semibold', color)}
+      >
+        {value}
+      </span>
+    </div>
+  )
+}
+
+function StatusChip({
+  label,
+  tone,
+}: {
+  label: string
+  tone: 'neutral' | 'success' | 'warning' | 'danger'
+}) {
+  const styles =
+    tone === 'success'
+      ? 'bg-fayda-soft text-fayda'
+      : tone === 'warning'
+        ? 'bg-capital-soft text-capital'
+        : tone === 'danger'
+          ? 'bg-perte-soft text-perte'
+          : 'bg-secondary text-muted-foreground'
+
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[0.625rem] font-bold uppercase tracking-[0.04em]',
+        styles,
+      )}
+    >
+      <span className="size-1.5 rounded-full bg-current opacity-70" aria-hidden="true" />
+      {label}
+    </span>
+  )
+}

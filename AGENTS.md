@@ -6,9 +6,17 @@ Le niveau de finition attendu est celui d'une application commerciale phare (Sho
 
 ## État du projet
 
-**Phase 0 — cadrage en cours.** Le dépôt est amorcé (Vite, React, TypeScript strict, PWA, Vitest, conventions agents). Les 30 questions de cadrage sont dans `.scratch/0001-grill-questions/questions.md` (local, non versionné).
+**v1 construite et vérifiée.** L'application locale-first est complète : 3 onglets, feuille de vente, journal, bilans, réglages admin, bilingue FR/AR, PWA installable, tests et QA visuelle. Le cloud Supabase/Vercel est **prêt mais non branché** : les artefacts sont dans `supabase/`, `api/`, `vercel.json`, et la procédure dans `DEPLOY_CHECKLIST.md`. Le mode local (`1234567`) reste le mode par défaut tant que les variables `VITE_SUPABASE_*` sont absentes.
 
-**Ne pas écrire de spec, de tickets, d'écrans ni de modèle de données métier** tant que l'utilisateur n'a pas répondu et confirmé l'ensemble des 30 questions. Après confirmation : `/to-spec`, `/to-tickets`, puis implémentation.
+Avant toute modification : lire `README.md`, `DESIGN_SYSTEM.md`, `GLOSSARY.md` et les ADR concernés. Ne pas réécrire l'application depuis zéro ; étendre les primitives et les modules existants.
+
+### Ce qui est déjà livré
+
+- `src/domain/` : argent entier, dates métier, métriques pures.
+- `src/data/` : IndexedDB, seed algérien, repository, outbox, adaptateurs local et Supabase.
+- `src/features/` : installation iOS, verrouillage 7 chiffres, onboarding bilingue, Vendre, Journal, Bilans, Réglages/catalogue.
+- `src/components/ui/` : primitives coss (button, drawer, toast, scroll-area, spinner) sur Base UI.
+- `supabase/migrations/001_initial_schema.sql`, `supabase/seed.sql`, `api/verify-pin.ts`, `scripts/qa-screenshots.mjs`.
 
 ## Commandes
 
@@ -20,6 +28,7 @@ Le niveau de finition attendu est celui d'une application commerciale phare (Sho
 | `npm run test`         | Vitest                                      |
 | `npm run build`        | Typecheck + build Vite + service worker PWA |
 | `npm run preview`      | Sert le build de production                 |
+| `npm run qa`           | QA visuelle Playwright → `.qa-screenshots/` |
 | `npm run format`       | Prettier (écrit)                            |
 | `npm run format:check` | Prettier (vérifie)                          |
 
@@ -30,7 +39,7 @@ Le niveau de finition attendu est celui d'une application commerciale phare (Sho
 3. **Local-first d'abord.** Toute écriture (produit, vente, paiement, sortie caisse) est persistée dans IndexedDB en moins de 16 ms, puis poussée par une outbox idempotente. L'application ne attend jamais le réseau.
 4. **Aucun mode furtif.** Pas de flou, pas de masquage des montants : _Fayda_, _Ras El Mal_ et _Caisse_ sont visibles et assumés. L'application est privée parce qu'elle est sur son iPhone, pas parce qu'elle cache.
 5. **Une vente ne se bloque jamais.** Coût inconnu, article hors catalogue, avance partielle : il existe toujours un chemin en un tap pour terminer la vente.
-6. **Français UI + termes métier algériens.** `VENDU`, `Fayda`, `Ras El Mal`, `Avance`, `Reste / El Baki`, `Sur Commande`, `Sortie Caisse`, `DA`, `Mlayen`. Aucun texte anglais visible.
+6. **Français simple + arabe complet.** L'interface est en français simple (phrases courtes, zéro jargon) et intégralement traduite en arabe RTL, avec les termes du comptoir algérien (`VENDU`, `Fayda`, `Ras El Mal`, `Avance`, `Reste / El Baki`, `Sur Commande`, `Sortie Caisse`, `DA`, `Mlayen`). Aucun texte anglais visible, aucune clé de traduction manquante.
 7. **Prix doubles.** Toute somme affichée montre les DA en premier (ou Mlayen selon le réglage) et la conversion en Mlayen en dessous, avec `tabular-nums` sur tous les chiffres.
 8. **Couleurs sémantiques.** Émeraude = _Fayda_ / succès ; ambre = _Ras El Mal_ / avance en attente ; cramoisi réservé aux ventes sous le coût (`Perte !`) et aux sorties de caisse.
 9. **Mobile iPhone uniquement d'abord.** 390 × 844 est le viewport de référence. Pas de débordement horizontal, boutons principaux ≥ 48 px (`VENDU` ≥ 56 px), zones de sécurité iOS respectées, pas d'occlusion par la barre d'onglets.

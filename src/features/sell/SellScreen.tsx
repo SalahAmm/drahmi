@@ -1,0 +1,318 @@
+import { AnimatePresence, motion } from 'motion/react'
+import { PlusIcon, RulerIcon } from 'lucide-react'
+import { useMemo, useState } from 'react'
+
+import { MoneyDual, SectionLabel } from '@/components/controls'
+import { DeltaPill, FilterTabs } from '@/components/controls'
+import { ProductEmblem } from '@/components/brand'
+import { formatDual, formatNumber, formatPct, sizeText } from '@/domain/money'
+import { variationPct } from '@/domain/metrics'
+import type { Family, Product } from '@/domain/types'
+import { useI18n } from '@/i18n'
+import { cn } from '@/lib/utils'
+import { usePeriodMetrics } from '@/state/hooks'
+import { useAppStore } from '@/state/store'
+
+import { SaleSheet } from './SaleSheet'
+
+type FamilyFilter = 'all' | Family
+
+export function SellScreen() {
+  const { t, lang } = useI18n()
+  const products = useAppStore((state) => state.products)
+  const settings = useAppStore((state) => state.settings)
+  const [period, setPeriod] = useState<'today' | 'month'>('today')
+  const { metrics, previous } = usePeriodMetrics(period)
+  const [family, setFamily] = useState<FamilyFilter>('all')
+  const [sheet, setSheet] = useState<{ productId: string | null; custom: boolean } | null>(null)
+
+  const delta = variationPct(metrics.faydaNette, previous.faydaNette)
+  const mLabel = t('money.m')
+
+  const visibleProducts = useMemo(() => {
+    const list = family === 'all' ? products : products.filter((p) => p.family === family)
+    return [...list].sort((a, b) => {
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
+      return a.sortOrder - b.sortOrder
+    })
+  }, [products, family])
+
+  return (
+    <div className="flex flex-col gap-5 px-4 pb-6 pt-4">
+      <section>
+        <FilterTabs
+          layoutId="sell-period"
+          options={[
+            { value: 'today', label: t('common.today') },
+            { value: 'month', label: t('common.month') },
+          ]}
+          value={period}
+          onChange={(next) => setPeriod(next as 'today' | 'month')}
+        />
+
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+          className="relative overflow-hidden rounded-[1.5rem] bg-card p-5 shadow-card"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-[0.6875rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                {t('sell.fayda')}
+              </p>
+              <div className="mt-2 flex items-baseline gap-2">
+                <span className="text-[2.375rem] font-bold leading-none tracking-[-0.04em] tabular-nums text-fayda">
+                  {formatNumber(metrics.faydaNette)}
+                </span>
+                <span className="text-caption font-semibold text-muted-foreground">
+                  {t('money.da')}
+                </span>
+              </div>
+              <p className="mt-1 text-caption font-medium tabular-nums text-muted-foreground">
+                {
+                  formatDual(metrics.faydaNette, settings.currency, {
+                    da: t('money.da'),
+                    m: mLabel,
+                  }).secondary
+                }
+              </p>
+            </div>
+            <div className="flex flex-col items-end gap-1.5">
+              <DeltaPill value={delta} />
+              <span className="text-[0.6875rem] font-medium text-faint-foreground">
+                {t('insights.compare')}
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-5 grid grid-cols-2 gap-3 border-t border-hairline pt-4">
+            <div>
+              <p className="text-[0.625rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                {t('sell.caisse')}
+              </p>
+              <div className="mt-1 flex items-baseline gap-1.5">
+                <span className="text-h3 tabular-nums">
+                  {
+                    formatDual(metrics.encaisse, settings.currency, {
+                      da: t('money.da'),
+                      m: mLabel,
+                    }).primary
+                  }
+                </span>
+              </div>
+              <span className="mt-1 inline-flex items-center rounded-full bg-secondary px-2 py-0.5 text-[0.625rem] font-semibold tabular-nums text-muted-foreground">
+                {metrics.nbVentes === 1
+                  ? t('sell.saleOne')
+                  : t('sell.salesCount', { n: metrics.nbVentes })}
+              </span>
+            </div>
+            <div className="text-end">
+              <p className="text-[0.625rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                {t('sell.capital')}
+              </p>
+              <p className="mt-1 text-h3 tabular-nums text-capital">
+                {
+                  formatDual(metrics.rasElMal, settings.currency, { da: t('money.da'), m: mLabel })
+                    .primary
+                }
+              </p>
+              <p className="mt-1 text-[0.625rem] tabular-nums text-faint-foreground">
+                {
+                  formatDual(metrics.rasElMal, settings.currency, { da: t('money.da'), m: mLabel })
+                    .secondary
+                }
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4">
+            <div className="flex h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+              <div
+                className="h-full bg-capital-bright/80"
+                style={{
+                  width:
+                    metrics.rasElMal + metrics.faydaNette > 0
+                      ? `${Math.min(100, (metrics.rasElMal / (metrics.rasElMal + Math.max(0, metrics.faydaNette))) * 100)}%`
+                      : '0%',
+                }}
+              />
+              <div
+                className={cn('h-full', metrics.faydaNette < 0 ? 'bg-perte' : 'bg-fayda')}
+                style={{
+                  width:
+                    metrics.rasElMal + Math.max(0, metrics.faydaNette) > 0
+                      ? `${Math.min(100, (Math.max(0, metrics.faydaNette) / (metrics.rasElMal + Math.max(0, metrics.faydaNette))) * 100)}%`
+                      : '0%',
+                }}
+              />
+            </div>
+            <div className="mt-2 flex items-center justify-between text-[0.6875rem] font-medium text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="size-1.5 rounded-full bg-capital-bright" />
+                {t('sell.capital')}
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                {t('sell.fayda')}
+                <span className="size-1.5 rounded-full bg-fayda" />
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <span
+              className={cn(
+                'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[0.625rem] font-semibold',
+                metrics.marginPct >= 10
+                  ? 'bg-fayda-soft text-fayda'
+                  : 'bg-capital-soft text-capital',
+              )}
+            >
+              {t('insights.margin')} {formatPct(metrics.marginPct)}
+            </span>
+            {metrics.pendingCostCount > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-capital-soft px-2.5 py-1 text-[0.625rem] font-semibold text-capital">
+                {t('sell.pendingCost', { n: metrics.pendingCostCount })}
+              </span>
+            )}
+            {(metrics.resteEnAttente > 0 || metrics.pendingCostValue > 0) && (
+              <span className="ms-auto text-[0.625rem] font-medium text-faint-foreground">
+                {metrics.resteEnAttente > 0 &&
+                  `${t('journal.reste')} ${formatDual(metrics.resteEnAttente, settings.currency, { da: t('money.da'), m: mLabel }).primary}`}
+              </span>
+            )}
+          </div>
+        </motion.div>
+      </section>
+
+      <section aria-labelledby="sell-catalog" className="flex flex-col gap-3">
+        <SectionLabel
+          trailing={
+            <span className="text-[0.625rem] tabular-nums text-faint-foreground">
+              {visibleProducts.length}
+            </span>
+          }
+        >
+          <span id="sell-catalog">{t('sell.catalog')}</span>
+        </SectionLabel>
+
+        <FilterTabs
+          layoutId="sell-family"
+          options={[
+            { value: 'all', label: t('sell.allFamilies') },
+            { value: 'matelas', label: t('sell.mattresses') },
+            { value: 'lits', label: t('sell.bedsShort') },
+            { value: 'autre', label: t('sell.otherShort') },
+          ]}
+          value={family}
+          onChange={(next) => setFamily(next as FamilyFilter)}
+        />
+
+        <button
+          type="button"
+          onClick={() => setSheet({ productId: null, custom: true })}
+          className="group flex min-h-[5.25rem] items-center justify-between gap-4 rounded-2xl bg-ink px-4 py-3.5 text-ink-foreground shadow-card transition-transform active:scale-[0.99]"
+        >
+          <span className="flex items-center gap-3">
+            <span className="grid size-10 place-items-center rounded-xl bg-white/10">
+              <RulerIcon className="size-5" strokeWidth={1.8} aria-hidden="true" />
+            </span>
+            <span className="flex flex-col items-start">
+              <span className="text-body font-semibold">{t('sell.custom')}</span>
+              <span className="text-caption text-white/55">{t('sell.customHint')}</span>
+            </span>
+          </span>
+          <span className="grid size-8 place-items-center rounded-full bg-white/15">
+            <PlusIcon className="size-4" strokeWidth={2.2} aria-hidden="true" />
+          </span>
+        </button>
+
+        <div className="grid grid-cols-2 gap-3">
+          <AnimatePresence initial={false}>
+            {visibleProducts.map((product, index) => (
+              <ProductCard
+                key={product.id}
+                product={product}
+                index={index}
+                onOpen={() => setSheet({ productId: product.id, custom: false })}
+              />
+            ))}
+          </AnimatePresence>
+        </div>
+      </section>
+
+      <SaleSheet
+        open={sheet !== null}
+        productId={sheet?.productId ?? null}
+        custom={sheet?.custom ?? false}
+        onClose={() => setSheet(null)}
+        lang={lang}
+      />
+    </div>
+  )
+}
+
+function ProductCard({
+  product,
+  index,
+  onOpen,
+}: {
+  product: Product
+  index: number
+  onOpen: () => void
+}) {
+  const { t, lang } = useI18n()
+  const variants = useAppStore((state) => state.variants)
+  const settings = useAppStore((state) => state.settings)
+
+  const owned = variants.filter((variant) => variant.productId === product.id)
+  const prices = owned.map((variant) => variant.sellPriceDa)
+  const minPrice = prices.length > 0 ? Math.min(...prices) : 0
+  const defaultVariant = owned.find((variant) => variant.isDefault) ?? owned[0]
+  const name = lang === 'ar' ? product.nameAr : product.nameFr
+  const isOrder = owned.some((variant) => variant.availability === 'commande')
+
+  return (
+    <motion.button
+      type="button"
+      onClick={onOpen}
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.3, delay: Math.min(index * 0.03, 0.18), ease: [0.22, 1, 0.36, 1] }}
+      whileTap={{ scale: 0.98 }}
+      className="flex min-h-[10.5rem] flex-col rounded-2xl bg-card p-3.5 text-start shadow-card"
+    >
+      <div className="flex w-full items-start justify-between">
+        <span className="grid size-11 place-items-center rounded-xl bg-fayda-soft/70">
+          <ProductEmblem emblem={product.emblem} className="size-9" />
+        </span>
+        {product.pinned ? (
+          <span className="rounded-full bg-capital-soft px-2 py-0.5 text-[0.5625rem] font-bold uppercase tracking-[0.06em] text-capital">
+            {t('sell.bestseller')}
+          </span>
+        ) : isOrder ? (
+          <span className="rounded-full bg-secondary px-2 py-0.5 text-[0.5625rem] font-semibold text-muted-foreground">
+            {t('sell.surCommande')}
+          </span>
+        ) : null}
+      </div>
+
+      <p className="mt-3 line-clamp-2 text-body font-semibold leading-snug">{name}</p>
+      <p className="mt-0.5 text-[0.6875rem] font-medium text-faint-foreground">
+        {defaultVariant
+          ? t('sell.defaultSize', { size: sizeText(defaultVariant.sizeLabel) })
+          : t('sell.sizes', { n: owned.length })}
+      </p>
+
+      <div className="mt-auto flex w-full items-end justify-between pt-3">
+        <span className="flex flex-col">
+          <span className="text-[0.5625rem] font-medium uppercase tracking-[0.1em] text-faint-foreground">
+            {t('sell.from')}
+          </span>
+          <MoneyDual amountDa={minPrice} emphasis={settings.currency} className="mt-0.5" />
+        </span>
+      </div>
+    </motion.button>
+  )
+}

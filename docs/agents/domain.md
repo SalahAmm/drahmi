@@ -17,8 +17,8 @@ This is a single-context repo:
 /
 ├── GLOSSARY.md
 ├── docs/adr/
-│   ├── 0001-money-as-integers.md
-│   └── 0002-local-first-outbox.md
+│   ├── 0001-local-first-indexeddb-outbox.md
+│   └── 0002-integer-dinars-and-cost-snapshots.md
 └── src/
 ```
 

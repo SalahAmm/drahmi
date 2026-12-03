@@ -1,0 +1,978 @@
+import { AnimatePresence, motion } from 'motion/react'
+import { MinusIcon, PlusIcon, XIcon } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+
+import { Numpad, SectionLabel } from '@/components/controls'
+import { ProductEmblem } from '@/components/brand'
+import {
+  Drawer,
+  DrawerClose,
+  DrawerFooter,
+  DrawerHeader,
+  DrawerPanel,
+  DrawerPopup,
+  DrawerTitle,
+} from '@/components/ui/drawer'
+import { toastManager } from '@/components/ui/toast'
+import {
+  digitsToAmount,
+  formatDa,
+  formatDual,
+  formatM,
+  formatNumber,
+  formatPct,
+  marginTone,
+  sizeText,
+} from '@/domain/money'
+import type { Emblem, Family, NewSaleInput, NewSaleLineInput, Variant } from '@/domain/types'
+import { useI18n } from '@/i18n'
+import { cn } from '@/lib/utils'
+import { useAppStore } from '@/state/store'
+
+interface DraftLine {
+  key: string
+  productId: string | null
+  variantId: string | null
+  nameFr: string
+  nameAr: string
+  emblem: Emblem
+  family: Family
+  sizeLabel: string
+  catalogUnitDa: number
+  costDa: number | null
+  qty: number
+  customName: string
+}
+
+const MOTIFS = [
+  { id: 'destockage', key: 'motif.destockage' },
+  { id: 'expo', key: 'motif.expo' },
+  { id: 'fidele', key: 'motif.fidele' },
+  { id: 'autre', key: 'motif.autre' },
+] as const
+
+function roundToThousand(value: number): number {
+  return Math.max(0, Math.round(value / 1000) * 1000)
+}
+
+export function SaleSheet({
+  open,
+  productId,
+  custom,
+  onClose,
+  lang,
+}: {
+  open: boolean
+  productId: string | null
+  custom: boolean
+  onClose: () => void
+  lang: 'fr' | 'ar'
+}) {
+  const { t } = useI18n()
+  const createSale = useAppStore((state) => state.createSale)
+  const cancelSale = useAppStore((state) => state.cancelSale)
+  const products = useAppStore((state) => state.products)
+  const variants = useAppStore((state) => state.variants)
+
+  const [lines, setLines] = useState<DraftLine[]>([])
+  const [totalDa, setTotalDa] = useState(0)
+  const [mode, setMode] = useState<'cash' | 'avance'>('cash')
+  const [avanceDa, setAvanceDa] = useState(0)
+  const [clientName, setClientName] = useState('')
+  const [clientPhone, setClientPhone] = useState('')
+  const [keypad, setKeypad] = useState<'total' | 'avance' | null>(null)
+  const [buffer, setBuffer] = useState<string | null>(null)
+  const [lossArmed, setLossArmed] = useState(false)
+  const [motif, setMotif] = useState<string | null>(null)
+  const [holding, setHolding] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const holdTimer = useRef<number | null>(null)
+  const wasOpen = useRef(false)
+
+  const product = products.find((item) => item.id === productId) ?? null
+  const productVariants = useMemo(
+    () =>
+      [...variants]
+        .filter((variant) => variant.productId === productId)
+        .sort((a, b) => a.sortOrder - b.sortOrder),
+    [variants, productId],
+  )
+  const selectedVariant = lines[0]?.variantId
+    ? productVariants.find((variant) => variant.id === lines[0]?.variantId)
+    : undefined
+
+  useEffect(() => {
+    if (!open) {
+      wasOpen.current = false
+      return
+    }
+    if (wasOpen.current) return
+    wasOpen.current = true
+
+    const state = useAppStore.getState()
+    if (custom) {
+      const draft: DraftLine = {
+        key: 'custom',
+        productId: null,
+        variantId: null,
+        nameFr: '',
+        nameAr: '',
+        emblem: 'custom',
+        family: 'autre',
+        sizeLabel: '',
+        catalogUnitDa: 0,
+        costDa: null,
+        qty: 1,
+        customName: '',
+      }
+      setLines([draft])
+      setTotalDa(0)
+      setKeypad('total')
+      setBuffer(null)
+    } else {
+      const found = state.products.find((item) => item.id === productId)
+      const owned = state.variants
+        .filter((variant) => variant.productId === productId)
+        .sort((a, b) => a.sortOrder - b.sortOrder)
+      const preferred = owned.find((variant) => variant.isDefault) ?? owned[0]
+      if (found && preferred) {
+        setLines([
+          draftFromVariant(
+            found.id,
+            found.nameFr,
+            found.nameAr,
+            found.emblem,
+            found.family,
+            preferred,
+          ),
+        ])
+        setTotalDa(preferred.sellPriceDa)
+      } else {
+        setLines([])
+        setTotalDa(0)
+      }
+      setKeypad(null)
+      setBuffer(null)
+    }
+    setMode('cash')
+    setAvanceDa(0)
+    setClientName('')
+    setClientPhone('')
+    setLossArmed(false)
+    setMotif(null)
+    setPickerOpen(false)
+    setSaving(false)
+    setHolding(false)
+  }, [open, productId, custom])
+
+  const catalogTotal = lines.reduce((sum, line) => sum + line.catalogUnitDa * line.qty, 0)
+  const costKnown = lines.every((line) => line.costDa != null)
+  const totalCost = lines.reduce((sum, line) => sum + (line.costDa ?? 0) * line.qty, 0)
+  const marginDa = costKnown ? totalDa - totalCost : null
+  const marginPct = marginDa != null && totalDa > 0 ? (marginDa / totalDa) * 100 : 0
+  const tone = marginDa == null ? 'pending' : marginTone(marginDa, totalDa)
+  const discount = catalogTotal - totalDa
+  const reste = Math.max(0, totalDa - avanceDa)
+  const isLoss = marginDa != null && marginDa < 0
+
+  useEffect(() => {
+    if (mode === 'avance') {
+      setAvanceDa((current) =>
+        Math.min(totalDa, current === 0 ? roundToThousand(totalDa * 0.5) : current),
+      )
+    }
+  }, [mode, totalDa])
+
+  const changeVariant = (variant: Variant) => {
+    const previousPrice = lines[0]?.catalogUnitDa ?? 0
+    setLines((current) =>
+      current.map((line, index) =>
+        index === 0
+          ? {
+              ...line,
+              variantId: variant.id,
+              sizeLabel: variant.sizeLabel,
+              catalogUnitDa: variant.sellPriceDa,
+              costDa: variant.costPriceDa,
+            }
+          : line,
+      ),
+    )
+    // Keep the negotiated total and any other lines; carry over the price delta.
+    setTotalDa((current) => Math.max(0, current + variant.sellPriceDa - previousPrice))
+    setLossArmed(false)
+    setMotif(null)
+  }
+
+  const addItem = (nextProductId: string) => {
+    const state = useAppStore.getState()
+    const found = state.products.find((item) => item.id === nextProductId)
+    const owned = state.variants
+      .filter((variant) => variant.productId === nextProductId)
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+    const preferred = owned.find((variant) => variant.isDefault) ?? owned[0]
+    if (!found || !preferred) return
+    setLines((current) => [
+      ...current,
+      draftFromVariant(found.id, found.nameFr, found.nameAr, found.emblem, found.family, preferred),
+    ])
+    setTotalDa((current) => current + preferred.sellPriceDa)
+    setPickerOpen(false)
+    setLossArmed(false)
+    setMotif(null)
+  }
+
+  const removeLine = (key: string) => {
+    setLines((current) => {
+      const next = current.filter((line) => line.key !== key)
+      setTotalDa(next.reduce((sum, line) => sum + line.catalogUnitDa * line.qty, 0))
+      return next.length > 0 ? next : current
+    })
+    setLossArmed(false)
+    setMotif(null)
+  }
+
+  const stepper = (delta: number) => {
+    setTotalDa((current) => Math.max(0, current + delta))
+    setBuffer(null)
+    setLossArmed(false)
+    setMotif(null)
+  }
+
+  const onDigit = (digit: string) => {
+    if (keypad === 'avance') {
+      const nextBuffer = buffer === null ? digit : buffer + digit
+      setBuffer(nextBuffer)
+      const value = Math.min(totalDa, digitsToAmount(nextBuffer))
+      setAvanceDa(value)
+      return
+    }
+    const nextBuffer = buffer === null ? digit : buffer + digit
+    if (nextBuffer.length > 8) return
+    setBuffer(nextBuffer)
+    setTotalDa(digitsToAmount(nextBuffer))
+    setLossArmed(false)
+    setMotif(null)
+  }
+
+  const onBackspace = () => {
+    if (keypad === 'avance') {
+      const next = (buffer ?? String(avanceDa)).slice(0, -1)
+      setBuffer(next)
+      setAvanceDa(Math.min(totalDa, digitsToAmount(next)))
+      return
+    }
+    const next = (buffer ?? String(totalDa)).slice(0, -1)
+    setBuffer(next)
+    setTotalDa(digitsToAmount(next))
+    setLossArmed(false)
+    setMotif(null)
+  }
+
+  const submit = async () => {
+    if (saving) return
+    if (totalDa <= 0) {
+      toastManager.add({ title: t('toast.error'), type: 'error' })
+      return
+    }
+    if (isLoss && (!lossArmed || !motif)) return
+    setSaving(true)
+
+    const paymentDa = mode === 'avance' ? Math.min(totalDa, Math.max(0, avanceDa)) : totalDa
+    const weights = lines.map((line) => line.catalogUnitDa * line.qty)
+    const weightTotal = weights.reduce((sum, value) => sum + value, 0)
+    let allocated = 0
+
+    const saleLines: NewSaleLineInput[] = lines.map((line, index) => {
+      const gross = line.catalogUnitDa * line.qty
+      let net: number
+      if (weightTotal > 0) {
+        net =
+          index === lines.length - 1
+            ? totalDa - allocated
+            : Math.round((totalDa * (weights[index] ?? 0)) / weightTotal)
+      } else {
+        net = totalDa
+      }
+      allocated += net
+      const isCustom = line.productId == null
+      return {
+        productId: line.productId,
+        variantId: line.variantId,
+        nameFr: isCustom ? line.customName || 'Vente libre' : line.nameFr,
+        nameAr: isCustom ? line.customName || 'بيع حر' : line.nameAr,
+        emblem: line.emblem,
+        sizeLabel: line.sizeLabel,
+        unitPriceDa: isCustom ? totalDa : line.catalogUnitDa,
+        discountDa: isCustom ? 0 : gross - net,
+        costDa: line.costDa,
+        qty: line.qty,
+      }
+    })
+
+    const input: NewSaleInput = {
+      lines: saleLines,
+      clientName: mode === 'avance' && clientName.trim() ? clientName.trim() : null,
+      clientPhone: mode === 'avance' && clientPhone.trim() ? clientPhone.trim() : null,
+      note: isLoss ? (motif ?? null) : null,
+      orderState: mode === 'avance' && paymentDa < totalDa ? 'ordered' : null,
+      deliveryDate: null,
+      paymentDa,
+      paymentKind: mode === 'avance' && paymentDa < totalDa ? 'avance' : 'total',
+    }
+
+    try {
+      const saleId = await createSale(input)
+      const refund = paymentDa
+      toastManager.add({
+        title: t('toast.saleSaved'),
+        type: 'success',
+        timeout: 5000,
+        actionProps: {
+          children: t('toast.undo'),
+          onClick: () => {
+            void cancelSale(saleId, refund, 'Annulation immédiate').then(() => {
+              toastManager.add({ title: t('toast.undone'), type: 'info' })
+            })
+          },
+        },
+      })
+      onClose()
+    } catch {
+      toastManager.add({ title: t('toast.error'), type: 'error' })
+      setSaving(false)
+    }
+  }
+
+  const startHold = () => {
+    if (!isLoss || !lossArmed || !motif) return
+    setHolding(true)
+    holdTimer.current = window.setTimeout(() => {
+      setHolding(false)
+      void submit()
+    }, 700)
+  }
+
+  const cancelHold = () => {
+    if (holdTimer.current != null) window.clearTimeout(holdTimer.current)
+    holdTimer.current = null
+    setHolding(false)
+  }
+
+  useEffect(() => {
+    return () => {
+      if (holdTimer.current != null) window.clearTimeout(holdTimer.current)
+    }
+  }, [])
+
+  const onMainPress = () => {
+    if (isLoss) {
+      if (!lossArmed) setLossArmed(true)
+      return
+    }
+    void submit()
+  }
+
+  const priceDual = formatDual(totalDa, 'da', { da: t('money.da'), m: t('money.m') })
+  const productName = product ? (lang === 'ar' ? product.nameAr : product.nameFr) : ''
+  const title = custom ? t('sell.custom') : productName
+  const subtitle = custom
+    ? t('sell.customHint')
+    : lines[0]?.sizeLabel
+      ? `${t('sheet.size')} ${sizeText(lines[0].sizeLabel)}`
+      : t('sheet.newSale')
+
+  return (
+    <Drawer open={open} onOpenChange={(next) => !next && onClose()}>
+      <DrawerPopup showBar className="max-h-[94svh]">
+        <DrawerHeader className="gap-1 px-5 pb-2 pt-1">
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex min-w-0 flex-col gap-1">
+              <DrawerTitle className="truncate text-h3">{title}</DrawerTitle>
+              <p className="text-caption text-muted-foreground">{subtitle}</p>
+            </div>
+            <DrawerClose
+              className="grid size-11 shrink-0 place-items-center rounded-full bg-secondary text-muted-foreground"
+              aria-label={t('common.close')}
+            >
+              <XIcon className="size-4.5" aria-hidden="true" />
+            </DrawerClose>
+          </div>
+        </DrawerHeader>
+
+        <DrawerPanel className="flex flex-col gap-5 px-5 pb-28 pt-0">
+          {custom && (
+            <div className="flex flex-col gap-2">
+              <SectionLabel>{t('sheet.customName')}</SectionLabel>
+              <input
+                value={lines[0]?.customName ?? ''}
+                onChange={(event) => {
+                  const value = event.target.value
+                  setLines((current) =>
+                    current.map((line, index) =>
+                      index === 0 ? { ...line, customName: value } : line,
+                    ),
+                  )
+                }}
+                placeholder={t('sheet.customNamePlaceholder')}
+                className="h-12 w-full rounded-xl bg-secondary px-3.5 text-body font-medium outline-none placeholder:text-faint-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              />
+            </div>
+          )}
+
+          {!custom && productVariants.length > 1 && (
+            <div className="flex flex-col gap-2">
+              <SectionLabel>{t('sheet.size')}</SectionLabel>
+              <div className="rail-fade no-scrollbar flex gap-2 overflow-x-auto pb-1">
+                {productVariants.map((variant) => {
+                  const active = variant.id === selectedVariant?.id
+                  return (
+                    <button
+                      key={variant.id}
+                      type="button"
+                      onClick={() => changeVariant(variant)}
+                      aria-pressed={active}
+                      className={cn(
+                        'flex min-h-12 shrink-0 flex-col items-start justify-center rounded-xl px-3.5 text-start transition-[background-color,box-shadow] duration-150',
+                        active
+                          ? 'bg-foreground text-background shadow-card'
+                          : 'bg-secondary text-foreground',
+                      )}
+                    >
+                      <span className="text-caption font-semibold tabular-nums" dir="ltr">
+                        {variant.sizeLabel}
+                      </span>
+                      <span
+                        className={cn(
+                          'text-[0.625rem] tabular-nums',
+                          active ? 'text-background/65' : 'text-muted-foreground',
+                        )}
+                      >
+                        {formatDa(variant.sellPriceDa)}
+                      </span>
+                      <span
+                        className={cn(
+                          'text-[0.5rem] tabular-nums',
+                          active ? 'text-background/45' : 'text-faint-foreground',
+                        )}
+                      >
+                        {formatM(variant.sellPriceDa)}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          {lines.length > 1 && (
+            <div className="flex flex-col gap-2">
+              <SectionLabel>{t('sheet.items')}</SectionLabel>
+              <div className="flex flex-col gap-2">
+                {lines.map((line) => (
+                  <div
+                    key={line.key}
+                    className="flex items-center gap-3 rounded-xl bg-secondary/70 px-3 py-2.5"
+                  >
+                    <span className="grid size-8 place-items-center rounded-lg bg-card">
+                      <ProductEmblem emblem={line.emblem} className="size-6" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-caption font-semibold">
+                        {lang === 'ar' ? line.nameAr : line.nameFr}
+                      </span>
+                      <span className="block text-[0.625rem] text-muted-foreground">
+                        {sizeText(line.sizeLabel)} · {formatDa(line.catalogUnitDa)}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => removeLine(line.key)}
+                      aria-label={t('sheet.remove')}
+                      className="grid size-8 place-items-center rounded-full text-muted-foreground"
+                    >
+                      <XIcon className="size-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-col gap-2">
+            <SectionLabel>{custom ? t('sheet.price') : t('sheet.total')}</SectionLabel>
+            <button
+              type="button"
+              onClick={() => {
+                setKeypad((current) => (current === 'total' ? null : 'total'))
+                setBuffer(null)
+              }}
+              className="flex flex-col items-start rounded-2xl bg-secondary/60 px-4 py-3 text-start transition-colors active:bg-secondary"
+            >
+              <span className="flex items-baseline gap-2">
+                <AnimatedPrice value={totalDa} />
+              </span>
+              <span className="mt-1 flex min-h-5 w-full items-center gap-2 text-caption font-medium tabular-nums text-muted-foreground">
+                <span className="truncate text-[0.625rem] text-faint-foreground">
+                  {priceDual.secondary}
+                </span>
+                <span className="ms-auto flex shrink-0 items-center gap-2">
+                  {discount > 0 && (
+                    <span className="rounded-full bg-fayda-soft px-2 py-0.5 text-[0.625rem] font-semibold text-fayda">
+                      {t('sheet.discountBadge', { amount: formatDa(discount) })}
+                    </span>
+                  )}
+                  {discount < 0 && (
+                    <span className="rounded-full bg-capital-soft px-2 py-0.5 text-[0.625rem] font-semibold text-capital">
+                      +{formatDa(Math.abs(discount))}
+                    </span>
+                  )}
+                </span>
+              </span>
+            </button>
+
+            <div className="grid grid-cols-4 gap-2">
+              {[-2000, -1000, 1000, 2000].map((delta) => (
+                <button
+                  key={delta}
+                  type="button"
+                  onClick={() => stepper(delta)}
+                  aria-label={`${delta > 0 ? '+' : '−'}${formatNumber(Math.abs(delta))} DA`}
+                  dir="ltr"
+                  className="flex h-11 items-center justify-center gap-0.5 rounded-xl bg-card text-caption font-semibold tabular-nums shadow-[inset_0_0_0_1px_var(--border)] active:bg-secondary"
+                >
+                  {delta > 0 ? (
+                    <PlusIcon className="size-3.5" aria-hidden="true" />
+                  ) : (
+                    <MinusIcon className="size-3.5" aria-hidden="true" />
+                  )}
+                  {formatNumber(Math.abs(delta))}
+                </button>
+              ))}
+            </div>
+
+            <AnimatePresence initial={false}>
+              {keypad === 'total' && (
+                <motion.div
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+                  className="overflow-hidden"
+                >
+                  <Numpad onDigit={onDigit} onBackspace={onBackspace} />
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <SectionLabel>{t('sheet.margin')}</SectionLabel>
+            <div className="rounded-2xl bg-card p-4 shadow-card">
+              <div className="flex h-2.5 overflow-hidden rounded-full bg-muted">
+                {tone === 'pending' ? (
+                  <div className="h-full w-full bg-capital/30" />
+                ) : (
+                  <>
+                    <div
+                      className={cn(
+                        'h-full',
+                        tone === 'loss' ? 'bg-perte' : 'bg-capital-bright/85',
+                      )}
+                      style={{
+                        width: `${Math.max(0, Math.min(100, totalDa > 0 ? (totalCost / totalDa) * 100 : 0))}%`,
+                      }}
+                    />
+                    <div
+                      className={cn('h-full', tone === 'loss' ? 'bg-perte/60' : 'bg-fayda')}
+                      style={{
+                        width: `${Math.max(0, Math.min(100, totalDa > 0 ? (Math.max(0, marginDa ?? 0) / totalDa) * 100 : 0))}%`,
+                      }}
+                    />
+                  </>
+                )}
+              </div>
+              <div className="mt-3 flex items-end justify-between gap-3">
+                <span className="text-start text-[0.625rem] font-medium text-faint-foreground">
+                  {t('sell.capital')} {formatDa(totalCost)}
+                </span>
+                <div className="flex flex-col text-end">
+                  <span className="text-[0.625rem] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
+                    {t('sheet.margin')}
+                  </span>
+                  <span
+                    dir="ltr"
+                    className={cn(
+                      'mt-0.5 text-h3 tabular-nums',
+                      tone === 'loss'
+                        ? 'text-perte'
+                        : tone === 'thin'
+                          ? 'text-capital'
+                          : tone === 'pending'
+                            ? 'text-capital'
+                            : 'text-fayda',
+                    )}
+                  >
+                    {marginDa == null ? (
+                      t('sheet.costPending')
+                    ) : (
+                      <>
+                        {marginDa >= 0 ? '+' : '−'}
+                        {formatDa(Math.abs(marginDa))}
+                        <span className="ms-1.5 text-caption font-medium text-muted-foreground">
+                          ({formatPct(marginPct)})
+                        </span>
+                      </>
+                    )}
+                  </span>
+                </div>
+              </div>
+              {tone === 'loss' && (
+                <p className="mt-2 text-caption font-semibold text-perte">
+                  {t('sheet.loss', { amount: formatDa(Math.abs(marginDa ?? 0)) })}
+                </p>
+              )}
+              {tone === 'pending' && (
+                <p className="mt-2 text-caption text-muted-foreground">
+                  {t('sheet.pendingCostNotice')}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {custom && (
+            <div className="flex flex-col gap-2">
+              <SectionLabel>{t('sheet.cost')}</SectionLabel>
+              <div className="flex flex-wrap gap-2">
+                {[10_000, 20_000, 30_000, 40_000, 50_000].map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() =>
+                      setLines((current) =>
+                        current.map((line, index) =>
+                          index === 0 ? { ...line, costDa: value } : line,
+                        ),
+                      )
+                    }
+                    className={cn(
+                      'min-h-11 rounded-full px-3 text-caption font-semibold tabular-nums transition-colors',
+                      lines[0]?.costDa === value
+                        ? 'bg-foreground text-background'
+                        : 'bg-secondary text-foreground',
+                    )}
+                  >
+                    {formatNumber(value)}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLines((current) =>
+                      current.map((line, index) =>
+                        index === 0 ? { ...line, costDa: null } : line,
+                      ),
+                    )
+                  }
+                  className={cn(
+                    'min-h-11 rounded-full px-3 text-caption font-semibold transition-colors',
+                    lines[0]?.costDa == null
+                      ? 'bg-capital-soft text-capital'
+                      : 'bg-secondary text-foreground',
+                  )}
+                >
+                  {t('sheet.costLater')}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-col gap-3">
+            <div className="grid grid-cols-2 gap-1 rounded-xl bg-secondary/70 p-1">
+              {(['cash', 'avance'] as const).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  onClick={() => setMode(option)}
+                  aria-pressed={mode === option}
+                  className={cn(
+                    'flex h-11 items-center justify-center rounded-lg text-caption font-semibold transition-colors',
+                    mode === option
+                      ? 'bg-card text-foreground shadow-card'
+                      : 'text-muted-foreground',
+                  )}
+                >
+                  {t(option === 'cash' ? 'sheet.cashTotal' : 'sheet.avance')}
+                </button>
+              ))}
+            </div>
+
+            <AnimatePresence initial={false}>
+              {mode === 'avance' && (
+                <motion.div
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                  className="overflow-hidden"
+                >
+                  <div className="flex flex-col gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setKeypad((current) => (current === 'avance' ? null : 'avance'))
+                        setBuffer(null)
+                      }}
+                      className="flex items-center justify-between rounded-xl bg-secondary/60 px-4 py-3 text-start"
+                    >
+                      <span className="text-caption font-medium text-muted-foreground">
+                        {t('sheet.avanceReceived')}
+                      </span>
+                      <span className="text-h3 tabular-nums text-capital">
+                        {formatDa(avanceDa)}
+                      </span>
+                    </button>
+
+                    <div className="flex items-center justify-between rounded-xl bg-capital-soft px-4 py-3">
+                      <span className="text-caption font-semibold text-capital">
+                        {t('sheet.reste')}
+                      </span>
+                      <span className="text-h3 tabular-nums text-capital">{formatDa(reste)}</span>
+                    </div>
+
+                    <div className="grid grid-cols-4 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setAvanceDa(roundToThousand(totalDa / 2))}
+                        className="flex h-11 items-center justify-center rounded-full bg-secondary text-caption font-semibold"
+                      >
+                        50 %
+                      </button>
+                      {[10_000, 20_000, 30_000].map((value) => (
+                        <button
+                          key={value}
+                          type="button"
+                          onClick={() => setAvanceDa(Math.min(totalDa, value))}
+                          className="flex h-11 items-center justify-center rounded-full bg-secondary text-caption font-semibold tabular-nums"
+                        >
+                          {formatNumber(value)}
+                        </button>
+                      ))}
+                    </div>
+
+                    <AnimatePresence initial={false}>
+                      {keypad === 'avance' && (
+                        <motion.div
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: 'auto' }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                          className="overflow-hidden"
+                        >
+                          <Numpad onDigit={onDigit} onBackspace={onBackspace} />
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[0.625rem] font-semibold text-muted-foreground">
+                          {t('sheet.clientName')} · {t('common.optional')}
+                        </span>
+                        <input
+                          value={clientName}
+                          onChange={(event) => setClientName(event.target.value)}
+                          className="h-11 rounded-xl bg-secondary px-3 text-body outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[0.625rem] font-semibold text-muted-foreground">
+                          {t('sheet.clientPhone')} · {t('common.optional')}
+                        </span>
+                        <input
+                          value={clientPhone}
+                          onChange={(event) => setClientPhone(event.target.value)}
+                          inputMode="tel"
+                          className="h-11 rounded-xl bg-secondary px-3 text-body tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          {!custom && (
+            <div className="flex flex-col gap-2">
+              {pickerOpen ? (
+                <div className="flex flex-col gap-2 rounded-2xl bg-card p-3 shadow-card">
+                  <SectionLabel>{t('sheet.addItem')}</SectionLabel>
+                  {products
+                    .filter((item) => item.id !== productId)
+                    .map((item) => {
+                      const owned = variants
+                        .filter((variant) => variant.productId === item.id)
+                        .sort((a, b) => a.sortOrder - b.sortOrder)
+                      const preferred = owned.find((variant) => variant.isDefault) ?? owned[0]
+                      if (!preferred) return null
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => addItem(item.id)}
+                          className="flex items-center justify-between gap-3 rounded-xl px-2 py-2 text-start hover:bg-secondary"
+                        >
+                          <span className="flex items-center gap-2.5">
+                            <ProductEmblem emblem={item.emblem} className="size-7" />
+                            <span className="text-caption font-semibold">
+                              {lang === 'ar' ? item.nameAr : item.nameFr}
+                            </span>
+                          </span>
+                          <span className="text-caption tabular-nums text-muted-foreground">
+                            {formatDa(preferred.sellPriceDa)}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  <button
+                    type="button"
+                    onClick={() => setPickerOpen(false)}
+                    className="h-9 rounded-lg text-caption font-semibold text-muted-foreground"
+                  >
+                    {t('common.cancel')}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setPickerOpen(true)}
+                  className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-secondary text-caption font-semibold text-foreground"
+                >
+                  <PlusIcon className="size-4" aria-hidden="true" />
+                  {t('sheet.addItem')}
+                </button>
+              )}
+            </div>
+          )}
+        </DrawerPanel>
+
+        <DrawerFooter
+          variant="bare"
+          className="flex flex-col border-t border-hairline bg-card px-5 pb-[calc(env(safe-area-inset-bottom)+1rem)] pt-3"
+        >
+          {isLoss && lossArmed && (
+            <div className="mb-2 w-full rounded-2xl bg-perte-soft p-3">
+              <p className="text-caption font-semibold text-perte">{t('sheet.motif')}</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {MOTIFS.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setMotif(item.id)}
+                    aria-pressed={motif === item.id}
+                    className={cn(
+                      'min-h-11 rounded-full px-3 text-caption font-semibold transition-colors',
+                      motif === item.id ? 'bg-perte text-white' : 'bg-card text-foreground',
+                    )}
+                  >
+                    {t(item.key)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <button
+            type="button"
+            disabled={saving || (isLoss && lossArmed && !motif)}
+            onClick={onMainPress}
+            onPointerDown={() => {
+              if (isLoss && lossArmed && motif) startHold()
+            }}
+            onPointerUp={cancelHold}
+            onPointerLeave={cancelHold}
+            onPointerCancel={cancelHold}
+            className={cn(
+              'relative flex h-16 w-full flex-col items-center justify-center overflow-hidden rounded-2xl bg-primary text-primary-foreground shadow-card transition-transform active:scale-[0.99] disabled:opacity-50',
+              isLoss && 'bg-perte text-white',
+            )}
+          >
+            <span className="relative z-1 flex h-full w-full flex-col items-center justify-center">
+              {isLoss && lossArmed ? (
+                <span className="text-body-lg font-semibold">{t('sheet.holdToConfirm')}</span>
+              ) : mode === 'cash' ? (
+                <>
+                  <span className="text-[0.625rem] font-bold uppercase tracking-[0.16em] opacity-70">
+                    {t('sheet.confirmSaleShort')}
+                  </span>
+                  <span className="text-[1.375rem] font-bold tabular-nums">
+                    {formatDa(totalDa)}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="text-[0.625rem] font-bold uppercase tracking-[0.16em] opacity-70">
+                    {t('sheet.confirmOrderShort')}
+                  </span>
+                  <span className="text-[1.25rem] font-bold tabular-nums">
+                    {formatDa(avanceDa)}
+                  </span>
+                </>
+              )}
+            </span>
+            <motion.span
+              aria-hidden="true"
+              className="absolute inset-0 origin-left bg-white/15 rtl:origin-right"
+              initial={false}
+              animate={{ scaleX: holding ? 1 : 0 }}
+              transition={{ duration: holding ? 0.7 : 0.12, ease: 'linear' }}
+            />
+          </button>
+        </DrawerFooter>
+      </DrawerPopup>
+    </Drawer>
+  )
+}
+
+function draftFromVariant(
+  productId: string,
+  nameFr: string,
+  nameAr: string,
+  emblem: Emblem,
+  family: Family,
+  variant: Variant,
+): DraftLine {
+  return {
+    key: `${variant.id}-${crypto.randomUUID().slice(0, 8)}`,
+    productId,
+    variantId: variant.id,
+    nameFr,
+    nameAr,
+    emblem,
+    family,
+    sizeLabel: variant.sizeLabel,
+    catalogUnitDa: variant.sellPriceDa,
+    costDa: variant.costPriceDa,
+    qty: 1,
+    customName: '',
+  }
+}
+
+function AnimatedPrice({ value }: { value: number }) {
+  const { t } = useI18n()
+  return (
+    <span className="flex items-baseline gap-2" dir="ltr">
+      <motion.span
+        key={value}
+        initial={{ opacity: 0.4, y: 4 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.16 }}
+        className="text-[2.5rem] font-bold leading-none tracking-[-0.04em] tabular-nums"
+      >
+        {formatNumber(value)}
+      </motion.span>
+      <span className="text-caption font-semibold text-muted-foreground">{t('money.da')}</span>
+    </span>
+  )
+}
