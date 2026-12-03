@@ -1,5 +1,7 @@
 # Déploiement — 5 minutes
 
+> **Déjà exécutée le 3 décembre 2026.** Production : https://drahmi-kappa.vercel.app — Supabase et Vercel sont branchés. Cette checklist reste la procédure de référence pour une reconstruction ou un nouveau projet.
+
 Drahmi fonctionne déjà **100 % hors-ligne** sur l'iPhone (mode local, code `1234567`). Cette checklist branche la sauvegarde et la synchronisation cloud. Elle se fait une fois, avec un ordinateur.
 
 > Le cloud est optionnel. Tant que les variables `VITE_SUPABASE_*` sont vides, l'application reste en mode local et ne demande aucun compte.

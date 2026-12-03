@@ -6,7 +6,7 @@ Le niveau de finition attendu est celui d'une application commerciale phare (Sho
 
 ## État du projet
 
-**v1 construite et vérifiée.** L'application locale-first est complète : 3 onglets, feuille de vente, journal, bilans, réglages admin, bilingue FR/AR, PWA installable, tests et QA visuelle. Le cloud Supabase/Vercel est **prêt mais non branché** : les artefacts sont dans `supabase/`, `api/`, `vercel.json`, et la procédure dans `DEPLOY_CHECKLIST.md`. Le mode local (`1234567`) reste le mode par défaut tant que les variables `VITE_SUPABASE_*` sont absentes.
+**v1 construite et vérifiée.** L'application locale-first est complète : 3 onglets, feuille de vente, journal, bilans, réglages admin, bilingue FR/AR, PWA installable, tests et QA visuelle. Le cloud est **déployé et branché** : [drahmi-kappa.vercel.app](https://drahmi-kappa.vercel.app), Supabase provisionné via l'intégration Vercel, dépôt GitHub privé `SalahAmm/drahmi` connecté. Le mode local (`1234567`) reste disponible sans variables `VITE_SUPABASE_*` (et pour la QA visuelle, qui force ce mode).
 
 Avant toute modification : lire `README.md`, `DESIGN_SYSTEM.md`, `GLOSSARY.md` et les ADR concernés. Ne pas réécrire l'application depuis zéro ; étendre les primitives et les modules existants.
 
@@ -51,9 +51,9 @@ Avant toute modification : lire `README.md`, `DESIGN_SYSTEM.md`, `GLOSSARY.md` e
 - **Réglages / Catalogue caché** derrière l'icône d'engrenage protégée par code.
 - **Stockage** : IndexedDB via `idb` + `Repository` + `BackendAdapter`.
   - `LocalDevAdapter` actif automatiquement sans `VITE_SUPABASE_URL` (PIN de test `1234567`, données de démarrage réalistes).
-  - `SupabaseAdapter` prêt pour l'étape cloud finale (Postgres, RLS, outbox, API `/api/verify-pin`).
+  - `SupabaseAdapter` branché en production : Postgres + RLS, outbox, API `/api/verify-pin`, synchronisation automatique.
 - **Auth** : écran de verrouillage 7 chiffres, session persistante (une seule authentification).
-- **Production** : migrations Supabase, seed, API PIN, `vercel.json`, checklist de déploiement — livrés prêts, mais le cloud n'est branché qu'à la toute fin.
+- **Production** : migrations Supabase, seed, API PIN, `vercel.json` — déployés sur Vercel, dépôt GitHub privé connecté, Supabase actif.
 
 ## Documentation de domaine
 

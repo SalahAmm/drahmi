@@ -25,6 +25,28 @@ function startPreview() {
   })
 }
 
+/**
+ * QA must run the deterministic local-first build, even when a developer has
+ * cloud credentials in .env.local. Vite process env overrides .env files.
+ */
+function buildLocal() {
+  return new Promise((resolve, reject) => {
+    const child = spawn('npm', ['run', 'build'], {
+      shell: true,
+      stdio: 'inherit',
+      env: {
+        ...process.env,
+        VITE_SUPABASE_URL: '',
+        VITE_SUPABASE_ANON_KEY: '',
+      },
+    })
+    child.on('exit', (code) => {
+      if (code === 0) resolve()
+      else reject(new Error(`Local QA build failed with exit code ${code}`))
+    })
+  })
+}
+
 function stopPreview(child) {
   if (process.platform === 'win32' && child.pid) {
     spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' })
@@ -312,6 +334,7 @@ async function installGateShot(browser) {
 
 async function main() {
   await mkdir(OUT, { recursive: true })
+  await buildLocal()
   const preview = startPreview()
   try {
     await waitForServer()

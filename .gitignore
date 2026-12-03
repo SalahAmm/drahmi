@@ -39,3 +39,7 @@ blob-report/
 *.njsproj
 *.sln
 *.sw?
+
+.vercel/
+
+supabase/.temp/

@@ -1,8 +1,10 @@
-﻿# Drahmi â€” Literie & Lits
+# Drahmi — Literie & Lits
 
 **La caisse de poche d'une boutique algérienne de matelas et de lits sur commande.** Une PWA iPhone privée, en français et en arabe, pensée pour un seul utilisateur : trois taps pour une vente, zéro calcul mental, et une _Fayda_ toujours juste.
 
-> Utilisée par le patron sur son propre iPhone, installée depuis Safari â€” l'expérience d'une application Shopify/Revolut, pas d'un prototype.
+> Utilisée par le patron sur son propre iPhone, installée depuis Safari — l'expérience d'une application Shopify/Revolut, pas d'un prototype.
+
+> **En ligne :** [drahmi-kappa.vercel.app](https://drahmi-kappa.vercel.app) — Supabase + Vercel actifs, catalogue et ventes synchronisés, PWA installable.
 
 ![Vendre](docs/screenshots/vendre-light.png)
 
@@ -15,23 +17,30 @@
 
 ## Ce que fait l'application
 
-- **Vendre** â€” cockpit du jour (_Fayda nette_, _Caisse encaissée_, _Ras El Mal_), catalogue par familles, feuille de vente avec tailles en un tap, steppers de négociation, marge en direct, garde-fou _Perte_, paiement comptant ou _Avance / Sur Commande_, annulation immédiate.
+- **Vendre** — cockpit du jour (_Fayda nette_, _Caisse encaissée_, _Ras El Mal_), catalogue par familles, feuille de vente avec tailles en un tap, steppers de négociation, marge en direct, garde-fou _Perte_, paiement comptant ou _Avance / Sur Commande_, annulation immédiate.
 - **Journal** — _Caisse Attendue_ du tiroir, _À encaisser_ (avances et restes), _Sorties Caisse_ en deux taps, clôture avec comptage et écart, détail de vente, coût à saisir, échange de taille, remboursement, livraison.
-- **Bilans** â€” phrase claire « Aujourd'hui, vous avez gagné â€¦ », pont Ventes/Encaissé/Ras El Mal/Sorties, graphique lisible Caisse vs Fayda par jour, archive **Chaque article vendu** (toutes les lignes, même hors catalogue ou produit supprimé), classements.
-- **Réglages** â€” catalogue complet (familles, tailles, prix, _Ras El Mal_), langue ðŸ‡«ðŸ‡·/ðŸ‡¸ðŸ‡¦, thème clair/sombre/système, devise principale DA/MLAYEN, fond de caisse, sauvegarde JSON, inspecteur de synchronisation.
-- **Hors-ligne d'abord** â€” chaque écriture est persistée dans IndexedDB en quelques millisecondes puis poussée par une outbox idempotente. Le réseau n'est jamais dans le chemin d'une vente.
-- **Bilingue** â€” interface française simple + arabe complet en RTL, avec les termes du comptoir algérien : _Fayda_, _Ras El Mal_, _El Baki_, _Avance_, _Sur Commande_, _Masrouf_, _Sortie Caisse_.
+- **Bilans** — phrase claire « Aujourd'hui, vous avez gagné … », pont Ventes/Encaissé/Ras El Mal/Sorties, graphique lisible Caisse vs Fayda par jour, archive **Chaque article vendu** (toutes les lignes, même hors catalogue ou produit supprimé), classements.
+- **Réglages** — catalogue complet (familles, tailles, prix, _Ras El Mal_), langue 🇫🇷/🇸🇦, thème clair/sombre/système, devise principale DA/MLAYEN, fond de caisse, sauvegarde JSON, inspecteur de synchronisation.
+- **Hors-ligne d'abord** — chaque écriture est persistée dans IndexedDB en quelques millisecondes puis poussée par une outbox idempotente. Le réseau n'est jamais dans le chemin d'une vente.
+- **Bilingue** — interface française simple + arabe complet en RTL, avec les termes du comptoir algérien : _Fayda_, _Ras El Mal_, _El Baki_, _Avance_, _Sur Commande_, _Masrouf_, _Sortie Caisse_.
 
 ## Stack
 
-| Couche            | Choix                                                                                   |
-| ----------------- | --------------------------------------------------------------------------------------- |
-| Application       | React 19 + TypeScript strict (`noUncheckedIndexedAccess`), Vite 8                       |
-| Design            | Tailwind CSS v4, shadcn/ui sur **Base UI**, composants **coss ui**, Motion, Lucide      |
-| Typographie       | Plus Jakarta Sans (latin) + Alexandria (arabe), `tabular-nums` partout                  |
-| Données locales   | IndexedDB via `idb`, repository + adaptateur local, outbox UUIDv4                       |
-| Cloud (optionnel) | Supabase Postgres + Auth + RLS, API Vercel `/api/verify-pin` (PBKDF2)                   |
-| Tests             | Vitest + Testing Library (26 tests), Playwright (QA visuelle iPhone clair/sombre/arabe) |
+| Couche          | Choix                                                                                   |
+| --------------- | --------------------------------------------------------------------------------------- |
+| Application     | React 19 + TypeScript strict (`noUncheckedIndexedAccess`), Vite 8                       |
+| Design          | Tailwind CSS v4, shadcn/ui sur **Base UI**, composants **coss ui**, Motion, Lucide      |
+| Typographie     | Plus Jakarta Sans (latin) + Alexandria (arabe), `tabular-nums` partout                  |
+| Données locales | IndexedDB via `idb`, repository + adaptateur local, outbox UUIDv4                       |
+| Cloud (actif)   | Supabase Postgres + Auth + RLS (intégration Vercel), API `/api/verify-pin` (PBKDF2)     |
+| Tests           | Vitest + Testing Library (26 tests), Playwright (QA visuelle iPhone clair/sombre/arabe) |
+
+## En ligne
+
+- **Application :** https://drahmi-kappa.vercel.app
+- **iPhone :** ouvrir le lien dans Safari → Partager → « Sur l'écran d'accueil » ; le lien reste privé.
+- **Compte boutique :** `boutique@drahmi.dz` (serveur uniquement, aucun mot de passe dans le client).
+- **Hébergement :** projet Vercel `drahmi`, connecté au dépôt GitHub privé `SalahAmm/drahmi` ; base Supabase provisionnée par l'intégration Marketplace.
 
 ## Démarrage
 
@@ -48,19 +57,19 @@ npm run build
 npm run qa         # build puis captures Playwright dans .qa-screenshots/
 ```
 
-Aucune variable d'environnement n'est nécessaire : sans `VITE_SUPABASE_URL`, l'application démarre en mode local, avec le catalogue algérien de démarrage et le code `1234567`.
+En local, sans variables `VITE_SUPABASE_*`, l'application démarre en mode local avec le catalogue de démarrage et le code `1234567`. La production est déjà branchée sur Supabase via l'intégration Vercel : le code d'accès et le compte boutique sont gérés côté serveur.
 
 ## Structure
 
 ```
 src/
-â”œâ”€â”€ app/            # coquille, onglets, effets de thème et de langue
-â”œâ”€â”€ components/     # primitives (coss) + marque + contrôles (montant, numpad, filtres)
-â”œâ”€â”€ data/           # IndexedDB, seed, repository, outbox, adaptateurs local/Supabase
-â”œâ”€â”€ domain/         # types, argent entier, dates métier, métriques (fonctions pures)
-â”œâ”€â”€ features/       # auth, install, onboarding, sell, journal, insights, settings
-â”œâ”€â”€ i18n/           # dictionnaire FR/AR typé
-â””â”€â”€ state/          # store zustand + hooks de sélection
+├── app/            # coquille, onglets, effets de thème et de langue
+├── components/     # primitives (coss) + marque + contrôles (montant, numpad, filtres)
+├── data/           # IndexedDB, seed, repository, outbox, adaptateurs local/Supabase
+├── domain/         # types, argent entier, dates métier, métriques (fonctions pures)
+├── features/       # auth, install, onboarding, sell, journal, insights, settings
+├── i18n/           # dictionnaire FR/AR typé
+└── state/          # store zustand + hooks de sélection
 api/                # /api/verify-pin (Vercel Edge, PBKDF2 + session Supabase)
 supabase/           # migrations + seed + RLS
 scripts/            # icônes PWA, hash du code, QA Playwright
@@ -76,11 +85,10 @@ Toutes les sommes sont des **entiers de dinars**. Le coût est **snapshoté** su
 
 ## Documentation
 
-- [AGENTS.md](./AGENTS.md) â€” consignes de travail pour les agents
-- [DESIGN_SYSTEM.md](./DESIGN_SYSTEM.md) â€” tokens, composants, motion, RTL, gates
-- [GLOSSARY.md](./GLOSSARY.md) â€” vocabulaire métier
-- [docs/adr/](./docs/adr/README.md) â€” décisions structurantes
-- [DEPLOY_CHECKLIST.md](./DEPLOY_CHECKLIST.md) â€” Supabase + Vercel + iPhone
+- [AGENTS.md](./AGENTS.md) — consignes de travail pour les agents
+- [DESIGN_SYSTEM.md](./DESIGN_SYSTEM.md) — tokens, composants, motion, RTL, gates
+- [GLOSSARY.md](./GLOSSARY.md) — vocabulaire métier
+- [docs/adr/](./docs/adr/README.md) — décisions structurantes
+- [DEPLOY_CHECKLIST.md](./DEPLOY_CHECKLIST.md) — Supabase + Vercel + iPhone
 
 Dépôt privé, sans licence publique.
-
