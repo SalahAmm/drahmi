@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 
 import { buildSaleViews, computeMetrics, computeTop, type PeriodMetrics } from '@/domain/metrics'
-import { previousRange, rangeFor } from '@/domain/dates'
+import { addDays, previousRange, rangeFor } from '@/domain/dates'
 import type { Period } from '@/domain/types'
 import { useAppStore } from '@/state/store'
 
@@ -25,7 +25,14 @@ export function usePeriodMetrics(period: Period): {
 
   return useMemo(() => {
     const range = rangeFor(period, settings.dayStartHour)
-    const prevRange = previousRange(range.from, range.to)
+    let prevRange: { from: string; to: string }
+    if (period === 'month') {
+      const monthStart = range.from
+      const previousMonthEnd = addDays(monthStart, -1)
+      prevRange = { from: `${previousMonthEnd.slice(0, 7)}-01`, to: previousMonthEnd }
+    } else {
+      prevRange = previousRange(range.from, range.to)
+    }
     return {
       range,
       metrics: computeMetrics(views, payments, movements, settings, range.from, range.to),

@@ -158,6 +158,7 @@ async function runPass(browser, options) {
     await page.getByRole('button', { name: 'Bilans', exact: true }).click()
     await page.waitForTimeout(700)
     await shot(page, `11-bilans-overview-${width}`)
+    await measure(page, `bilans-${width}`)
     await page.evaluate(() => window.scrollTo(0, 0))
   }
 
@@ -278,6 +279,9 @@ async function runPass(browser, options) {
     await page.getByRole('button', { name: 'الحسابات', exact: true }).click()
     await page.waitForTimeout(700)
     await shot(page, '16-bilans-overview-ar')
+    await measure(page, 'bilans-390-ar')
+    await page.getByRole('button', { name: 'القطع', exact: true }).click()
+    await page.waitForTimeout(300)
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
     await page.waitForTimeout(700)
     await page.screenshot({ path: path.join(OUT, '16b-bilans-sold-items-ar.png') })

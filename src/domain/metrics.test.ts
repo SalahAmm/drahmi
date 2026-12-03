@@ -159,9 +159,9 @@ describe('period metrics', () => {
     expect(metrics.rasElMal).toBe(28_000) // unknown cost excluded
     expect(metrics.pendingCostCount).toBe(1)
     expect(metrics.pendingCostValue).toBe(50_000)
-    expect(metrics.encaisse).toBe(68_000) // 38k + 10k reste + 20k encaissé sur vente annulée
+    expect(metrics.encaisse).toBe(48_000) // canceled sale's payment is excluded
     expect(metrics.sorties).toBe(37_000)
-    expect(metrics.caisseAttendue).toBe(36_000) // float 5k + 68k - 37k
+    expect(metrics.caisseAttendue).toBe(16_000) // float 5k + 48k - 37k
     expect(metrics.charges).toBe(2_000) // masrouf only; supplier & withdrawal are not charges
     expect(metrics.faydaNette).toBe(8_000) // 10k margin - 2k charges
     expect(metrics.nbVentes).toBe(2)
@@ -190,6 +190,7 @@ describe('period metrics', () => {
     const top = computeTop(views, TODAY, TODAY, 'product')
     expect(top.length).toBeGreaterThan(0)
     expect(top[0]?.revenueDa).toBeGreaterThan(0)
+    expect(top[0]?.emblem).toBeTruthy()
     expect(top.reduce((sum, entry) => sum + entry.sharePct, 0)).toBeCloseTo(100, 0)
   })
 
@@ -197,13 +198,12 @@ describe('period metrics', () => {
     const expected = expectedDrawer(payments, movements, settings, TODAY)
     expect(expected).toBe(36_000)
   })
-
   it('builds readable chart buckets for every period', () => {
     const views = buildSaleViews(sales, lines, payments)
 
     const today = computeChartBuckets(views, payments, movements, 'today', settings)
     expect(today).toHaveLength(4)
-    expect(today.reduce((sum, bucket) => sum + bucket.encaisse, 0)).toBe(68_000)
+    expect(today.reduce((sum, bucket) => sum + bucket.encaisse, 0)).toBe(48_000)
 
     const week = computeChartBuckets(views, payments, movements, '7d', settings)
     expect(week).toHaveLength(7)
@@ -215,6 +215,7 @@ describe('period metrics', () => {
     const all = computeChartBuckets(views, payments, movements, 'all', settings)
     expect(all).toHaveLength(1)
     expect(all[0]?.kind).toBe('month')
+    expect(all[0]?.encaisse).toBe(68_000)
   })
 
   it('lists every sold line, including lines whose cost is still unknown', () => {

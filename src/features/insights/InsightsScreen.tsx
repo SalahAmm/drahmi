@@ -26,7 +26,6 @@ export function InsightsScreen() {
   const settings = useAppStore((state) => state.settings)
   const payments = useAppStore((state) => state.payments)
   const movements = useAppStore((state) => state.movements)
-  const products = useAppStore((state) => state.products)
   const views = useSaleViews()
 
   const [period, setPeriod] = useState<Period>('today')
@@ -54,11 +53,15 @@ export function InsightsScreen() {
               bucket.kind === 'day' && bucket.startKey === todayKey(settings.dayStartHour),
           )
         : undefined
-    const target =
+    const fallback =
       todayBucket ??
       [...buckets].reverse().find((bucket) => bucket.count > 0 || bucket.encaisse > 0) ??
       buckets[buckets.length - 1]
-    setSelectedKey(target?.key ?? null)
+    setSelectedKey((current) =>
+      current && buckets.some((bucket) => bucket.key === current)
+        ? current
+        : (fallback?.key ?? null),
+    )
   }, [buckets, period, settings.dayStartHour])
 
   useEffect(() => {
@@ -107,7 +110,10 @@ export function InsightsScreen() {
 
   const selectedBucket =
     buckets.find((bucket) => bucket.key === selectedKey) ?? buckets[buckets.length - 1] ?? null
-  const empty = metrics.ca === 0 && metrics.encaisse === 0 && metrics.nbVentes === 0
+  const heroEmpty = metrics.nbVentes === 0 && metrics.encaisse === 0
+  const chartEmpty = buckets.every(
+    (bucket) => bucket.encaisse === 0 && bucket.ca === 0 && bucket.fayda === 0,
+  )
 
   return (
     <div className="flex flex-col gap-3 px-4 pb-8 pt-2">
@@ -124,7 +130,7 @@ export function InsightsScreen() {
       />
 
       <section className="rounded-[1.5rem] bg-card p-4 shadow-card">
-        {empty ? (
+        {heroEmpty ? (
           <div className="flex flex-col gap-1.5 py-1">
             <p className="text-body font-semibold text-muted-foreground">
               {t(period === 'today' ? 'insights.heroZeroToday' : 'insights.heroZero')}
@@ -135,7 +141,12 @@ export function InsightsScreen() {
           <>
             <p className="text-caption font-medium text-muted-foreground">{t(prefixKey)}</p>
             <div className="mt-1 flex items-baseline gap-2" dir="ltr">
-              <span className="text-[2.375rem] font-bold leading-none tracking-[-0.04em] tabular-nums text-fayda">
+              <span
+                className={cn(
+                  'text-[2.375rem] font-bold leading-none tracking-[-0.04em] tabular-nums',
+                  metrics.faydaNette < 0 ? 'text-perte' : 'text-fayda',
+                )}
+              >
                 {formatNumber(metrics.faydaNette)}
               </span>
               <span className="text-caption font-semibold text-muted-foreground">
@@ -145,14 +156,16 @@ export function InsightsScreen() {
             <p className="mt-0.5 text-[0.625rem] font-medium tabular-nums text-faint-foreground">
               {formatM(metrics.faydaNette)}
             </p>
-            <p
-              className={cn(
-                'mt-1.5 text-caption font-medium',
-                difference > 0 ? 'text-fayda' : 'text-muted-foreground',
-              )}
-            >
-              {deltaText}
-            </p>
+            {period !== 'all' && (
+              <p
+                className={cn(
+                  'mt-1.5 text-caption font-medium',
+                  difference > 0 ? 'text-fayda' : 'text-muted-foreground',
+                )}
+              >
+                {deltaText}
+              </p>
+            )}
           </>
         )}
 
@@ -162,14 +175,22 @@ export function InsightsScreen() {
           </p>
         )}
 
-        <div className="mt-3 grid grid-cols-3 gap-3 border-t border-hairline pt-2.5">
+        <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 border-t border-hairline pt-2.5">
+          <MiniStat
+            label={`${t('insights.totalSold')} · ${metrics.nbVentes}`}
+            value={formatDa(metrics.ca)}
+          />
           <MiniStat label={t('insights.legendIn')} value={formatDa(metrics.encaisse)} />
           <MiniStat
             label={t('insights.capital')}
             value={formatDa(metrics.rasElMal)}
             tone="capital"
           />
-          <MiniStat label={t('insights.sales')} value={String(metrics.nbVentes)} />
+          <MiniStat
+            label={t('insights.sortiesShort')}
+            value={formatDa(metrics.sorties)}
+            tone="perte"
+          />
         </div>
       </section>
 
@@ -202,7 +223,7 @@ export function InsightsScreen() {
           </div>
         </div>
 
-        {empty ? (
+        {chartEmpty ? (
           <p className="py-10 text-center text-caption text-muted-foreground">
             {t('insights.emptyBody')}
           </p>
@@ -229,7 +250,7 @@ export function InsightsScreen() {
                 </p>
               </div>
             )}
-            {bestBucket && bestBucket.fayda > 0 && (
+            {bestBucket && bestBucket.fayda > 0 && bestBucket.kind === 'day' && (
               <p className="mt-1.5 flex items-center gap-1.5 text-[0.6875rem] font-medium text-capital">
                 <span className="size-1.5 rounded-full bg-capital-bright" />
                 {t('insights.bestDaySentence', {
@@ -251,7 +272,9 @@ export function InsightsScreen() {
             </p>
           </div>
           <span className="shrink-0 rounded-full bg-secondary px-2.5 py-1 text-[0.625rem] font-semibold tabular-nums text-muted-foreground">
-            {t('insights.soldCount', { n: filteredItems.length })}
+            {t('insights.soldCount', {
+              n: tab === 'items' ? filteredItems.length : topModels.length,
+            })}
           </span>
         </div>
 
@@ -307,7 +330,7 @@ export function InsightsScreen() {
             )}
           </>
         ) : (
-          <Rankings models={topModels} sizes={topSizes} products={products} lang={lang} />
+          <Rankings models={topModels} sizes={topSizes} lang={lang} />
         )}
       </section>
     </div>
@@ -321,7 +344,7 @@ function MiniStat({
 }: {
   label: string
   value: string
-  tone?: 'default' | 'capital'
+  tone?: 'default' | 'capital' | 'perte'
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
@@ -329,7 +352,7 @@ function MiniStat({
       <span
         className={cn(
           'whitespace-nowrap text-[0.9375rem] font-semibold leading-tight tabular-nums',
-          tone === 'capital' ? 'text-capital' : 'text-foreground',
+          tone === 'capital' ? 'text-capital' : tone === 'perte' ? 'text-perte' : 'text-foreground',
         )}
       >
         {value}
@@ -392,8 +415,7 @@ function SpendChart({
   period: Period
 }) {
   const { t } = useI18n()
-  const slot = 44
-  const width = Math.max(340, buckets.length * slot + 16)
+  const width = 340
   const height = 174
   const top = 26
   const bottom = 22
@@ -417,9 +439,9 @@ function SpendChart({
     .join(' ')
 
   return (
-    <div dir="ltr" className="no-scrollbar mt-2 overflow-x-auto pb-1">
+    <div dir="ltr" className="mt-2">
       <svg
-        width={width}
+        width="100%"
         height={height}
         viewBox={`0 0 ${width} ${height}`}
         role="group"
@@ -458,6 +480,7 @@ function SpendChart({
               role="button"
               tabIndex={0}
               aria-label={`${label}: ${formatDa(bucket.encaisse)} ${t('insights.legendIn')}, ${formatDa(bucket.fayda)} ${t('insights.legendRest')}`}
+              aria-pressed={selected}
               onClick={() => onSelect(bucket.key)}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' || event.key === ' ') {
@@ -481,7 +504,7 @@ function SpendChart({
                 height={Math.max(2, encaisseHeight)}
                 rx={Math.min(5, barWidth / 2)}
                 fill="var(--fayda-bright)"
-                opacity={selected ? 0.72 : 0.3}
+                opacity={selected ? 0.9 : 0.45}
               />
               <circle
                 cx={center}
@@ -689,12 +712,10 @@ function SoldRow({
 function Rankings({
   models,
   sizes,
-  products,
   lang,
 }: {
   models: ReturnType<typeof useTopEntries>
   sizes: ReturnType<typeof useTopEntries>
-  products: ReturnType<typeof useAppStore.getState>['products']
   lang: 'fr' | 'ar'
 }) {
   const { t } = useI18n()
@@ -706,46 +727,43 @@ function Rankings({
             {t('insights.noData')}
           </p>
         ) : (
-          models.map((entry, index) => {
-            const product = products.find((item) => item.nameFr === entry.labelFr)
-            return (
-              <div
-                key={entry.key}
-                className="flex flex-col gap-1.5 border-t border-hairline/70 py-2.5 first:border-t-0 first:pt-1"
-              >
-                <div className="flex items-center gap-2.5">
-                  <span className="w-4 text-[0.6875rem] font-bold tabular-nums text-faint-foreground">
-                    {index + 1}
-                  </span>
-                  <span className="grid size-8 place-items-center rounded-lg bg-secondary">
-                    <ProductEmblem emblem={product?.emblem ?? 'custom'} className="size-6" />
-                  </span>
-                  <span className="min-w-0 flex-1 truncate text-caption font-semibold">
-                    {lang === 'ar' ? entry.labelAr : entry.labelFr}
-                  </span>
-                  <span className="shrink-0 text-[0.6875rem] tabular-nums text-muted-foreground">
-                    {entry.qty === 1
-                      ? t('insights.rankQtyOne')
-                      : t('insights.rankQty', { n: entry.qty })}{' '}
-                    · {formatDa(entry.revenueDa)}
-                  </span>
-                </div>
-                <div className="ms-6 h-1.5 overflow-hidden rounded-full bg-muted">
-                  <motion.div
-                    initial={{ width: 0 }}
-                    animate={{ width: `${Math.max(4, entry.sharePct)}%` }}
-                    transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-                    className="h-full rounded-full bg-fayda"
-                  />
-                </div>
+          models.map((entry, index) => (
+            <div
+              key={entry.key}
+              className="flex flex-col gap-1.5 border-t border-hairline/70 py-2.5 first:border-t-0 first:pt-1"
+            >
+              <div className="flex items-center gap-2.5">
+                <span className="w-4 text-[0.6875rem] font-bold tabular-nums text-faint-foreground">
+                  {index + 1}
+                </span>
+                <span className="grid size-8 place-items-center rounded-lg bg-secondary">
+                  <ProductEmblem emblem={entry.emblem} className="size-6" />
+                </span>
+                <span className="min-w-0 flex-1 truncate text-caption font-semibold">
+                  {lang === 'ar' ? entry.labelAr : entry.labelFr}
+                </span>
+                <span className="shrink-0 text-[0.6875rem] tabular-nums text-muted-foreground">
+                  {entry.qty === 1
+                    ? t('insights.rankQtyOne')
+                    : t('insights.rankQty', { n: entry.qty })}{' '}
+                  · {formatDa(entry.revenueDa)}
+                </span>
               </div>
-            )
-          })
+              <div className="ms-6 h-1.5 overflow-hidden rounded-full bg-muted">
+                <motion.div
+                  initial={{ width: 0 }}
+                  animate={{ width: `${Math.max(4, entry.sharePct)}%` }}
+                  transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+                  className="h-full rounded-full bg-fayda"
+                />
+              </div>
+            </div>
+          ))
         )}
       </div>
 
       <div>
-        <p className="text-[0.625rem] font-semibold text-muted-foreground">
+        <p className="text-[0.75rem] font-semibold text-muted-foreground">
           {t('insights.topSizes')}
         </p>
         <div className="mt-2 flex flex-col gap-2">
@@ -756,7 +774,7 @@ function Rankings({
               </span>
               <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
                 <div
-                  className="h-full rounded-full bg-capital-bright"
+                  className="h-full rounded-full bg-fayda"
                   style={{ width: `${Math.max(3, entry.sharePct)}%` }}
                 />
               </div>

@@ -108,14 +108,19 @@ export function computeMetrics(
     ca += view.totalDa
     if (view.costPending) {
       pendingCostCount += 1
-      pendingCostValue += view.totalDa
+      pendingCostValue += view.lines
+        .filter((line) => line.costDa == null)
+        .reduce((sum, line) => sum + lineNet(line), 0)
     } else {
       rasElMal += view.costDa
       faydaBrute += view.marginDa
     }
   }
 
-  const periodPayments = payments.filter((payment) => inPeriod(payment.businessDate, from, to))
+  const canceledIds = new Set(views.filter((view) => view.canceled).map((view) => view.sale.id))
+  const periodPayments = payments.filter(
+    (payment) => inPeriod(payment.businessDate, from, to) && !canceledIds.has(payment.saleId),
+  )
   const encaisse = periodPayments.reduce((sum, payment) => sum + payment.amountDa, 0)
 
   const periodMovements = movements.filter((movement) => inPeriod(movement.businessDate, from, to))
@@ -205,6 +210,7 @@ export interface TopEntry {
   key: string
   labelFr: string
   labelAr: string
+  emblem: SaleLine['emblem']
   qty: number
   revenueDa: number
   marginDa: number
@@ -232,6 +238,7 @@ export function computeTop(
         key,
         labelFr,
         labelAr,
+        emblem: line.emblem,
         qty: 0,
         revenueDa: 0,
         marginDa: 0,
@@ -396,8 +403,11 @@ export function computeChartBuckets(
     return buckets.get(dateKey)
   }
 
+  const canceledIds = new Set(views.filter((view) => view.canceled).map((view) => view.sale.id))
+
   for (const view of views) {
     if (view.canceled) continue
+    if (!isInRange(view.sale.businessDate, range.from, range.to)) continue
     if (period === 'today' && view.sale.businessDate !== today) continue
     const bucket = bucketForDate(view.sale.businessDate, view.sale.createdAt)
     if (!bucket) continue
@@ -407,6 +417,8 @@ export function computeChartBuckets(
   }
 
   for (const payment of payments) {
+    if (canceledIds.has(payment.saleId)) continue
+    if (!isInRange(payment.businessDate, range.from, range.to)) continue
     if (period === 'today' && payment.businessDate !== today) continue
     const bucket = bucketForDate(payment.businessDate, payment.paidAt)
     if (bucket) bucket.encaisse += payment.amountDa

@@ -308,9 +308,20 @@ export class SupabaseAdapter implements BackendAdapter {
     const session = await this.session()
     if (!session) throw new Error('Session cloud introuvable')
 
-    // Parents must reach Postgres before their children (FK constraints).
-    const ordered = [...items].sort(
-      (a, b) => (PUSH_ORDER[a.entity as Entity] ?? 99) - (PUSH_ORDER[b.entity as Entity] ?? 99),
+    // Parents must reach Postgres before their children (FK constraints), and
+    // only the latest state of each row may be pushed (create→cancel offline).
+    const latest = new Map<string, OutboxItem>()
+    for (const item of items) {
+      const key = `${item.entity}:${item.entityId}`
+      const current = latest.get(key)
+      if (!current || current.createdAt.localeCompare(item.createdAt) <= 0) {
+        latest.set(key, item)
+      }
+    }
+    const ordered = [...latest.values()].sort(
+      (a, b) =>
+        (PUSH_ORDER[a.entity as Entity] ?? 99) - (PUSH_ORDER[b.entity as Entity] ?? 99) ||
+        a.createdAt.localeCompare(b.createdAt),
     )
 
     for (const item of ordered) {

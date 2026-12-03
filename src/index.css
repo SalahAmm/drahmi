@@ -457,7 +457,12 @@
   display: none;
 }
 
-/* Snackbar-style toasts: ink surface, white copy, one emerald action. */
+/* Chart bars are keyboard buttons too. */
+[data-chart-bucket]:focus-visible > rect:first-of-type {
+  stroke: var(--ring);
+  stroke-width: 2;
+  fill: var(--secondary);
+}
 [data-slot='toast-popup'] {
   border-color: transparent;
   background: var(--ink-surface);
