@@ -1,0 +1,12 @@
+node_modules
+dist
+dev-dist
+coverage
+.qa-screenshots
+test-results
+playwright-report
+blob-report
+.agents
+.scratch
+package-lock.json
+skills-lock.json

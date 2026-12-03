@@ -1,0 +1,13 @@
+# Normalise les fins de ligne (LF dans le dépôt, quel que soit l'OS).
+* text=auto eol=lf
+
+# Fichiers binaires
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+
+# Lockfiles générés : pas de diff utile
+package-lock.json linguist-generated=true
+skills-lock.json linguist-generated=true
