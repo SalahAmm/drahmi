@@ -359,6 +359,17 @@
     letter-spacing: 0;
   }
 
+  /* Arabic never uses tracking or uppercase micro-labels. */
+  html[lang='ar'] .uppercase,
+  html[lang='ar'] [class*='uppercase'] {
+    text-transform: none;
+    letter-spacing: 0;
+  }
+
+  html[lang='ar'] [class*='tracking-'] {
+    letter-spacing: 0;
+  }
+
   button,
   input,
   select,

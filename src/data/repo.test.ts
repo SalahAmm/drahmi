@@ -3,11 +3,11 @@ import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { businessDateOf, todayKey } from '@/domain/dates'
-import { buildSaleViews, computeMetrics } from '@/domain/metrics'
+import { buildSaleViews, computeMetrics, computeSoldItems } from '@/domain/metrics'
 import type { NewSaleInput, Settings } from '@/domain/types'
 
 import { getDb } from './db'
-import { cancelSale, createSale, loadSnapshot, setLineCost } from './repo'
+import { cancelSale, createSale, deleteProduct, loadSnapshot, setLineCost } from './repo'
 import { ensureSeeded, seedCatalog } from './seed-runner'
 import { DEFAULT_SETTINGS } from './seed'
 
@@ -158,6 +158,25 @@ describe('local repository', () => {
     await setLineCost(line.id, 45_000)
     const after = await loadSnapshot()
     expect(after.lines.find((item) => item.saleId === saleId)?.costDa).toBe(45_000)
+  })
+
+  it('keeps sold items after the catalog product is deleted', async () => {
+    const { product, variant } = await firstVariant()
+    await createSale(avanceSale(variant.id, product.id, 38_000, 28_000, 38_000), settings)
+    await deleteProduct(product.id)
+
+    const snapshot = await loadSnapshot()
+    expect(snapshot.products.find((item) => item.id === product.id)).toBeUndefined()
+
+    const items = computeSoldItems(
+      buildSaleViews(snapshot.sales, snapshot.lines, snapshot.payments),
+      todayKey(0),
+      todayKey(0),
+    )
+    expect(items).toHaveLength(1)
+    expect(items[0]?.nameFr).toBe('Matelas Ortho Confort')
+    expect(items[0]?.priceDa).toBe(38_000)
+    expect(items[0]?.marginDa).toBe(10_000)
   })
 
   it('cancels a below-cost sale without double-counting the loss', async () => {

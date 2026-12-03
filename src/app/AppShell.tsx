@@ -71,7 +71,10 @@ export function AppShell() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setTab(item.id)}
+                onClick={() => {
+                  setTab(item.id)
+                  window.scrollTo({ top: 0 })
+                }}
                 aria-current={active ? 'page' : undefined}
                 className="relative flex min-h-12 flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl"
               >

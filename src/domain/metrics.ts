@@ -1,4 +1,4 @@
-import { eachDay, isInRange } from './dates'
+import { eachDay, isInRange, rangeFor, todayKey } from './dates'
 import type {
   Movement,
   MovementCategory,
@@ -264,6 +264,214 @@ export function bestDay(series: DayPoint[]): DayPoint | null {
     if (!best || point.fayda > best.fayda) best = point
   }
   return best && best.fayda > 0 ? best : null
+}
+
+const CHARGE_CATEGORIES = new Set<MovementCategory>(['masrouf', 'livraison', 'atelier', 'autre'])
+
+export interface ChartBucket {
+  key: string
+  kind: 'hour' | 'day' | 'week' | 'month'
+  startKey: string
+  endKey: string
+  ca: number
+  encaisse: number
+  fayda: number
+  count: number
+}
+
+function hourBucketIndex(iso: string): number {
+  const hour = new Date(iso).getHours()
+  if (hour < 11) return 0
+  if (hour < 15) return 1
+  if (hour < 18) return 2
+  return 3
+}
+
+/**
+ * A chart granularity a non-technical owner can read: 4 moments for today,
+ * one bar per day for a week/month, one bar per month for "Tout".
+ */
+export function computeChartBuckets(
+  views: SaleView[],
+  payments: Payment[],
+  movements: Movement[],
+  period: 'today' | '7d' | 'month' | 'all',
+  settings: Settings,
+): ChartBucket[] {
+  const today = todayKey(settings.dayStartHour)
+  const range = rangeFor(period, settings.dayStartHour)
+  const buckets = new Map<string, ChartBucket>()
+
+  const add = (bucket: ChartBucket) => buckets.set(bucket.key, bucket)
+
+  if (period === 'today') {
+    for (let index = 0; index < 4; index += 1) {
+      add({
+        key: String(index),
+        kind: 'hour',
+        startKey: today,
+        endKey: today,
+        ca: 0,
+        encaisse: 0,
+        fayda: 0,
+        count: 0,
+      })
+    }
+  } else if (period === 'all') {
+    const months = new Set<string>()
+    for (const view of views) {
+      if (!view.canceled) months.add(view.sale.businessDate.slice(0, 7))
+    }
+    for (const payment of payments) months.add(payment.businessDate.slice(0, 7))
+    const ordered = [...months].sort()
+    const kept = ordered.slice(-12)
+    for (const month of kept) {
+      const start = `${month}-01`
+      const endDate = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)
+      const end = `${endDate.getFullYear()}-${String(endDate.getMonth() + 1).padStart(2, '0')}-${String(endDate.getDate()).padStart(2, '0')}`
+      add({
+        key: month,
+        kind: 'month',
+        startKey: start,
+        endKey: end,
+        ca: 0,
+        encaisse: 0,
+        fayda: 0,
+        count: 0,
+      })
+    }
+    if (kept.length === 0) {
+      add({
+        key: today.slice(0, 7),
+        kind: 'month',
+        startKey: `${today.slice(0, 7)}-01`,
+        endKey: today,
+        ca: 0,
+        encaisse: 0,
+        fayda: 0,
+        count: 0,
+      })
+    }
+  } else if (period === 'month') {
+    // One wide bar per week keeps the month readable and tappable.
+    for (const day of eachDay(range.from, range.to, 32)) {
+      const week = Math.floor((Number(day.slice(8, 10)) - 1) / 7) + 1
+      const key = `w${week}`
+      const existing = buckets.get(key)
+      if (existing) existing.endKey = day
+      else {
+        add({
+          key,
+          kind: 'week',
+          startKey: day,
+          endKey: day,
+          ca: 0,
+          encaisse: 0,
+          fayda: 0,
+          count: 0,
+        })
+      }
+    }
+  } else {
+    for (const day of eachDay(range.from, range.to, 32)) {
+      add({
+        key: day,
+        kind: 'day',
+        startKey: day,
+        endKey: day,
+        ca: 0,
+        encaisse: 0,
+        fayda: 0,
+        count: 0,
+      })
+    }
+  }
+
+  const bucketForDate = (dateKey: string, iso: string): ChartBucket | undefined => {
+    if (period === 'today') return buckets.get(String(hourBucketIndex(iso)))
+    if (period === 'all') return buckets.get(dateKey.slice(0, 7))
+    if (period === 'month') {
+      return buckets.get(`w${Math.floor((Number(dateKey.slice(8, 10)) - 1) / 7) + 1}`)
+    }
+    return buckets.get(dateKey)
+  }
+
+  for (const view of views) {
+    if (view.canceled) continue
+    if (period === 'today' && view.sale.businessDate !== today) continue
+    const bucket = bucketForDate(view.sale.businessDate, view.sale.createdAt)
+    if (!bucket) continue
+    bucket.ca += view.totalDa
+    bucket.count += 1
+    if (!view.costPending) bucket.fayda += view.marginDa
+  }
+
+  for (const payment of payments) {
+    if (period === 'today' && payment.businessDate !== today) continue
+    const bucket = bucketForDate(payment.businessDate, payment.paidAt)
+    if (bucket) bucket.encaisse += payment.amountDa
+  }
+
+  for (const movement of movements) {
+    if (!isInRange(movement.businessDate, range.from, range.to)) continue
+    const bucket = bucketForDate(movement.businessDate, movement.createdAt)
+    if (!bucket) continue
+    if (CHARGE_CATEGORIES.has(movement.category)) bucket.fayda -= movement.amountDa
+  }
+
+  return [...buckets.values()]
+}
+
+export interface SoldItemEntry {
+  lineId: string
+  saleId: string
+  saleCreatedAt: string
+  businessDate: string
+  nameFr: string
+  nameAr: string
+  emblem: SaleLine['emblem']
+  family: 'matelas' | 'lits' | 'autre'
+  sizeLabel: string
+  qty: number
+  priceDa: number
+  marginDa: number | null
+  clientName: string | null
+  resteDa: number
+}
+
+export function familyOfEmblem(emblem: SaleLine['emblem']): 'matelas' | 'lits' | 'autre' {
+  if (emblem === 'ortho' || emblem === 'springs' || emblem === 'kids') return 'matelas'
+  if (emblem === 'capitonne' || emblem === 'coffre' || emblem === 'sommier') return 'lits'
+  return 'autre'
+}
+
+/** Every sold line, newest first — the receipt archive, cancellations excluded. */
+export function computeSoldItems(views: SaleView[], from: string, to: string): SoldItemEntry[] {
+  const items: SoldItemEntry[] = []
+  for (const view of views) {
+    if (view.canceled || !isInRange(view.sale.businessDate, from, to)) continue
+    for (const line of view.lines) {
+      items.push({
+        lineId: line.id,
+        saleId: view.sale.id,
+        saleCreatedAt: view.sale.createdAt,
+        businessDate: view.sale.businessDate,
+        nameFr: line.nameFr,
+        nameAr: line.nameAr,
+        emblem: line.emblem,
+        family: familyOfEmblem(line.emblem),
+        sizeLabel: line.sizeLabel,
+        qty: line.qty,
+        priceDa: lineNet(line),
+        marginDa: line.costDa == null ? null : lineNet(line) - line.costDa * line.qty,
+        clientName: view.sale.clientName,
+        resteDa: view.resteDa,
+      })
+    }
+  }
+  return items.sort(
+    (a, b) => b.saleCreatedAt.localeCompare(a.saleCreatedAt) || a.nameFr.localeCompare(b.nameFr),
+  )
 }
 
 export function expectedDrawer(

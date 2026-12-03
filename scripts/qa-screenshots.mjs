@@ -154,6 +154,13 @@ async function runPass(browser, options) {
   }
   await measure(page, `home-${width}-${theme}`)
 
+  if (!canonical && theme === 'light') {
+    await page.getByRole('button', { name: 'Bilans', exact: true }).click()
+    await page.waitForTimeout(700)
+    await shot(page, `11-bilans-overview-${width}`)
+    await page.evaluate(() => window.scrollTo(0, 0))
+  }
+
   if (canonical && theme === 'light') {
     await openProduct(page, 'Matelas Ortho Confort')
     await shot(page, '05-sale-sheet-default')
@@ -206,12 +213,26 @@ async function runPass(browser, options) {
     await page.getByRole('button', { name: 'Fermer', exact: true }).click()
 
     await page.getByRole('button', { name: 'Bilans', exact: true }).click()
-    await page.waitForTimeout(600)
-    await shot(page, '11-bilans-analytics-light')
-    await page.evaluate(() => window.scrollTo(0, 520))
-    await page.waitForTimeout(400)
-    await page.screenshot({ path: path.join(OUT, '11b-bilans-chart.png') })
+    await page.waitForTimeout(700)
+    await shot(page, '11-bilans-overview-light')
+
+    const chartBars = page.locator('[data-chart-bucket]')
+    if ((await chartBars.count()) >= 5) {
+      await chartBars.nth(4).click()
+      await page.waitForTimeout(450)
+    }
+    await page.screenshot({ path: path.join(OUT, '11b-bilans-chart-selected.png') })
+
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
+    await page.waitForTimeout(700)
+    await page.screenshot({ path: path.join(OUT, '11c-bilans-sold-items.png') })
+
+    await page.getByRole('button', { name: 'Meilleures ventes' }).click()
+    await page.waitForTimeout(500)
+    await page.screenshot({ path: path.join(OUT, '11d-bilans-rankings.png') })
+
     await page.evaluate(() => window.scrollTo(0, 0))
+    await page.waitForTimeout(300)
     await measure(page, 'bilans-390-light')
 
     await page.getByRole('button', { name: 'Réglages' }).click()
@@ -233,8 +254,12 @@ async function runPass(browser, options) {
   if (canonical && theme === 'dark') {
     await shot(page, '04-vendre-home-dark')
     await page.getByRole('button', { name: 'Bilans', exact: true }).click()
-    await page.waitForTimeout(600)
-    await shot(page, '12-bilans-analytics-dark')
+    await page.waitForTimeout(700)
+    await shot(page, '12-bilans-overview-dark')
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
+    await page.waitForTimeout(700)
+    await page.screenshot({ path: path.join(OUT, '12b-bilans-sold-items-dark.png') })
+    await page.evaluate(() => window.scrollTo(0, 0))
     await measure(page, 'bilans-390-dark')
   }
 
@@ -251,8 +276,12 @@ async function runPass(browser, options) {
     await page.waitForTimeout(600)
     await shot(page, '15-journal-ar')
     await page.getByRole('button', { name: 'الحسابات', exact: true }).click()
-    await page.waitForTimeout(600)
-    await shot(page, '16-bilans-ar')
+    await page.waitForTimeout(700)
+    await shot(page, '16-bilans-overview-ar')
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
+    await page.waitForTimeout(700)
+    await page.screenshot({ path: path.join(OUT, '16b-bilans-sold-items-ar.png') })
+    await page.evaluate(() => window.scrollTo(0, 0))
     await page.getByRole('button', { name: 'البيع', exact: true }).click()
     await page.waitForTimeout(500)
     await openProduct(page, 'مرتبة طبية مريحة')

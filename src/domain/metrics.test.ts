@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildSaleViews, computeMetrics, computeTop, expectedDrawer } from './metrics'
+import {
+  buildSaleViews,
+  computeChartBuckets,
+  computeMetrics,
+  computeSoldItems,
+  computeTop,
+  expectedDrawer,
+} from './metrics'
 import type { Movement, Payment, Sale, SaleLine, Settings } from './types'
 
 const settings: Settings = {
@@ -189,5 +196,34 @@ describe('period metrics', () => {
   it('keeps the drawer expectation consistent with openings', () => {
     const expected = expectedDrawer(payments, movements, settings, TODAY)
     expect(expected).toBe(36_000)
+  })
+
+  it('builds readable chart buckets for every period', () => {
+    const views = buildSaleViews(sales, lines, payments)
+
+    const today = computeChartBuckets(views, payments, movements, 'today', settings)
+    expect(today).toHaveLength(4)
+    expect(today.reduce((sum, bucket) => sum + bucket.encaisse, 0)).toBe(68_000)
+
+    const week = computeChartBuckets(views, payments, movements, '7d', settings)
+    expect(week).toHaveLength(7)
+
+    const month = computeChartBuckets(views, payments, movements, 'month', settings)
+    expect(month.length).toBeGreaterThanOrEqual(1)
+    expect(month[0]?.kind).toBe('week')
+
+    const all = computeChartBuckets(views, payments, movements, 'all', settings)
+    expect(all).toHaveLength(1)
+    expect(all[0]?.kind).toBe('month')
+  })
+
+  it('lists every sold line, including lines whose cost is still unknown', () => {
+    const views = buildSaleViews(sales, lines, payments)
+    const items = computeSoldItems(views, TODAY, TODAY)
+
+    expect(items).toHaveLength(2)
+    expect(items.some((item) => item.marginDa === null)).toBe(true)
+    expect(items.reduce((sum, item) => sum + item.priceDa, 0)).toBe(88_000)
+    expect(items[0]?.family).toBe('matelas')
   })
 })
