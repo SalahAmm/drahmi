@@ -33,7 +33,7 @@
 | Typographie     | Plus Jakarta Sans (latin) + Alexandria (arabe), `tabular-nums` partout                  |
 | Données locales | IndexedDB via `idb`, repository + adaptateur local, outbox UUIDv4                       |
 | Cloud (actif)   | Supabase Postgres + Auth + RLS (intégration Vercel), API `/api/verify-pin` (PBKDF2)     |
-| Tests           | Vitest + Testing Library (26 tests), Playwright (QA visuelle iPhone clair/sombre/arabe) |
+| Tests           | Vitest + Testing Library (79 tests), Playwright (QA visuelle iPhone clair/sombre/arabe) |
 
 ## En ligne
 
@@ -41,6 +41,7 @@
 - **iPhone :** ouvrir le lien dans Safari → Partager → « Sur l'écran d'accueil » ; le lien reste privé.
 - **Compte boutique :** `boutique@drahmi.dz` (serveur uniquement, aucun mot de passe dans le client).
 - **Hébergement :** projet Vercel `drahmi`, connecté au dépôt GitHub privé `SalahAmm/drahmi` ; base Supabase provisionnée par l'intégration Marketplace.
+- **Production :** CI GitHub Actions (typecheck, lint, 79 tests, build, QA iPhone), sauvegarde cloud nocturne, en-têtes CSP/noindex, limitation du code PIN durable côté base, verrouillage hors-ligne vérifié.
 
 ## Démarrage
 
