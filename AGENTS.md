@@ -6,7 +6,7 @@ Le niveau de finition attendu est celui d'une application commerciale phare (Sho
 
 ## État du projet
 
-**v1 durcie et vérifiée (79 tests, CI, sauvegardes).** L'application locale-first est complète : 3 onglets, feuille de vente, journal, bilans, réglages admin, bilingue FR/AR, PWA installable, tests et QA visuelle. Le cloud est **déployé et branché** : [drahmi-kappa.vercel.app](https://drahmi-kappa.vercel.app), Supabase provisionné via l'intégration Vercel, dépôt GitHub privé `SalahAmm/drahmi` connecté. Le mode local (`1234567`) reste disponible sans variables `VITE_SUPABASE_*` (et pour la QA visuelle, qui force ce mode).
+**v1 durcie et vérifiée (82 tests, CI, sauvegardes).** L'application locale-first est complète : 3 onglets, feuille de vente, journal, bilans, réglages admin, bilingue FR/AR, PWA installable, tests et QA visuelle. Le cloud est **déployé et branché** : [drahmi-kappa.vercel.app](https://drahmi-kappa.vercel.app), Supabase provisionné via l'intégration Vercel, dépôt GitHub privé `SalahAmm/drahmi` connecté. Le mode local (`123456`) reste disponible sans variables `VITE_SUPABASE_*` (et pour la QA visuelle, qui force ce mode).
 
 Avant toute modification : lire `README.md`, `DESIGN_SYSTEM.md`, `GLOSSARY.md` et les ADR concernés. Ne pas réécrire l'application depuis zéro ; étendre les primitives et les modules existants.
 
@@ -14,7 +14,7 @@ Avant toute modification : lire `README.md`, `DESIGN_SYSTEM.md`, `GLOSSARY.md` e
 
 - `src/domain/` : argent entier, dates métier, métriques pures.
 - `src/data/` : IndexedDB, seed algérien, repository, outbox, adaptateurs local et Supabase.
-- `src/features/` : installation iOS, verrouillage 7 chiffres, onboarding bilingue, Vendre, Journal, Bilans, Réglages/catalogue.
+- `src/features/` : installation iOS, verrouillage 6 chiffres, onboarding bilingue, Vendre, Journal, Bilans, Réglages/catalogue.
 - `src/components/ui/` : primitives coss (button, drawer, toast, scroll-area, spinner) sur Base UI.
 - `supabase/migrations/001_initial_schema.sql`, `supabase/seed.sql`, `api/verify-pin.ts`, `scripts/qa-screenshots.mjs`.
 
@@ -50,9 +50,9 @@ Avant toute modification : lire `README.md`, `DESIGN_SYSTEM.md`, `GLOSSARY.md` e
 - **3 onglets** : `Vendre` (cockpit + catalogue + feuille de vente), `Journal` (caisse, avances, sorties, corrections), `Bilans` (KPI, graphiques, classements).
 - **Réglages / Catalogue caché** derrière l'icône d'engrenage protégée par code.
 - **Stockage** : IndexedDB via `idb` + `Repository` + `BackendAdapter`.
-  - `LocalDevAdapter` actif automatiquement sans `VITE_SUPABASE_URL` (PIN de test `1234567`, données de démarrage réalistes).
+  - `LocalDevAdapter` actif automatiquement sans `VITE_SUPABASE_URL` (PIN de test `123456`, données de démarrage réalistes).
   - `SupabaseAdapter` branché en production : Postgres + RLS, outbox, API `/api/verify-pin`, synchronisation automatique.
-- **Auth** : écran de verrouillage 7 chiffres, session persistante (une seule authentification).
+- **Auth** : écran de verrouillage 6 chiffres, session persistante (une seule authentification).
 - **Production** : migrations Supabase, seed, API PIN, `vercel.json` — déployés sur Vercel, dépôt GitHub privé connecté, Supabase actif.
 
 ## Documentation de domaine

@@ -2,7 +2,7 @@
  * Preview / staging smoke test against the isolated test shop tenant.
  *
  * Usage:
- *   STAGING_URL=https://... STAGING_PIN=1234567 node scripts/staging-smoke.mjs
+ *   STAGING_URL=https://... STAGING_PIN=123456 node scripts/staging-smoke.mjs
  *
  * It creates a real sale in the TEST tenant only (never production), reloads to
  * verify local persistence, switches to Arabic, and writes screenshots to
@@ -17,7 +17,7 @@ if (!site || !pin) {
   process.exit(1)
 }
 
-const PRODUCTS = /Matelas Ortho Confort|مرتبة طبية مريحة/
+const PRODUCTS = /Vitality|فيتاليتي/
 const SETTINGS = /Réglages|الإعدادات/
 
 const browser = await chromium.launch({ headless: true })

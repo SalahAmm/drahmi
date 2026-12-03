@@ -2,7 +2,7 @@
 
 > **Déjà exécutée le 3 décembre 2026.** Production : https://drahmi-kappa.vercel.app — Supabase et Vercel sont branchés. Cette checklist reste la procédure de référence pour une reconstruction ou un nouveau projet.
 
-Drahmi fonctionne déjà **100 % hors-ligne** sur l'iPhone (mode local, code `1234567`). Cette checklist branche la sauvegarde et la synchronisation cloud. Elle se fait une fois, avec un ordinateur.
+Drahmi fonctionne déjà **100 % hors-ligne** sur l'iPhone (mode local, code `123456`). Cette checklist branche la sauvegarde et la synchronisation cloud. Elle se fait une fois, avec un ordinateur.
 
 > Le cloud est optionnel. Tant que les variables `VITE_SUPABASE_*` sont vides, l'application reste en mode local et ne demande aucun compte.
 
@@ -31,10 +31,10 @@ SHOP_PASSWORD=<mot de passe du user Supabase>
 ACCESS_CODE_HASH=<hash généré ci-dessous>
 ```
 
-3. Générez le hash du code à 7 chiffres (remplacez `1234567` par le code choisi) :
+3. Générez le hash du code à 6 chiffres (remplacez `123456` par le code choisi) :
 
 ```bash
-node scripts/hash-pin.mjs 1234567
+node scripts/hash-pin.mjs 123456
 ```
 
 Copiez la ligne `pbkdf2$sha256$...` dans `ACCESS_CODE_HASH`. Ce hash n'est jamais exposé au navigateur. 4. **Deploy**. Notez l'URL de production (`https://…vercel.app`).
@@ -43,7 +43,7 @@ Copiez la ligne `pbkdf2$sha256$...` dans `ACCESS_CODE_HASH`. Ce hash n'est jamai
 
 1. Ouvrez l'URL dans **Safari** sur l'iPhone de la boutique.
 2. **Écran d'installation** : Partager → « Sur l'écran d'accueil » → Ajouter.
-3. Ouvrez Drahmi **depuis l'écran d'accueil** (pas depuis Safari), puis entrez le code à 7 chiffres.
+3. Ouvrez Drahmi **depuis l'écran d'accueil** (pas depuis Safari), puis entrez le code à 6 chiffres.
 4. Choisissez la langue (Français / العربية), vérifiez le catalogue dans **Réglages → Catalogue**, et faites une vente test.
 5. Dans **Réglages → Synchronisation**, vérifiez « Cloud connecté » puis vendez quelque chose : la file doit retomber à 0.
 

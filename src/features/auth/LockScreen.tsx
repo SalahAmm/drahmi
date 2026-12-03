@@ -6,7 +6,7 @@ import { Wordmark } from '@/components/brand'
 import { useI18n } from '@/i18n'
 import { useAppStore } from '@/state/store'
 
-const PIN_LENGTH = 7
+const PIN_LENGTH = 6
 
 export function LockScreen() {
   const { t } = useI18n()

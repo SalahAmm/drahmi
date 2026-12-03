@@ -10,7 +10,7 @@ import type {
   Variant,
 } from '@/domain/types'
 
-export const DEV_PIN = '1234567'
+export const DEV_PIN = '123456'
 
 /**
  * Thrown by `SupabaseAdapter.verifyPin` when the request never reached the
@@ -562,7 +562,7 @@ export class SupabaseAdapter implements BackendAdapter {
           productId: String(row.product_id),
           sizeLabel: String(row.size_label),
           sellPriceDa: toNumber(row.sell_price_da),
-          costPriceDa: toNumber(row.cost_price_da),
+          costPriceDa: row.cost_price_da == null ? null : toNumber(row.cost_price_da),
           availability: row.availability === 'commande' ? 'commande' : 'stock',
           isDefault: Boolean(row.is_default),
           sortOrder: toNumber(row.sort_order),

@@ -1,13 +1,13 @@
 /**
  * Generate the ACCESS_CODE_HASH value for /api/verify-pin.
- * Usage: node scripts/hash-pin.mjs 1234567
+ * Usage: node scripts/hash-pin.mjs 123456
  */
 import { pbkdf2Sync, randomBytes } from 'node:crypto'
 
 const pin = process.argv[2]
 
-if (!pin || !/^\d{7}$/.test(pin)) {
-  console.error('Usage: node scripts/hash-pin.mjs <7 digits>')
+if (!pin || !/^\d{6}$/.test(pin)) {
+  console.error('Usage: node scripts/hash-pin.mjs <6 digits>')
   process.exit(1)
 }
 

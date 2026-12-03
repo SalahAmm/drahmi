@@ -3,7 +3,7 @@
  * unreachable.
  *
  * After a successful ONLINE unlock, `storePinVerifier` derives a salted
- * PBKDF2-SHA256 hash of the 7-digit shop code (210 000 iterations, the same
+ * PBKDF2-SHA256 hash of the 6-digit shop code (210 000 iterations, the same
  * work factor as the server's ACCESS_CODE_HASH) and keeps it in localStorage.
  * When the network fails, `verifyPinLocally` compares the entered code against
  * that hash in constant time.
@@ -20,7 +20,7 @@ const VERIFIER_VERSION = 1
 const ALGORITHM = 'PBKDF2-SHA256'
 const SALT_BYTES = 16
 const HASH_BYTES = 32
-const PIN_PATTERN = /^\d{7}$/
+const PIN_PATTERN = /^\d{6}$/
 
 /** Work factor shared with `api/verify-pin.ts` (pbkdf2$sha256$210000$…). */
 export const PIN_ITERATIONS = 210_000

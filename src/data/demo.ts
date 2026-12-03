@@ -34,7 +34,7 @@ interface ResolvedVariant {
   nameAr: string
   emblem: Emblem
   sizeLabel: string
-  costPriceDa: number
+  costPriceDa: number | null
 }
 
 function isoForDay(dateKey: string, hour = 10): string {
@@ -122,54 +122,46 @@ export async function seedDemoData(settings: Settings): Promise<void> {
     return saleId
   }
 
+  // Fictional demo history using the real catalogue. Some lines intentionally
+  // have no cost, so the "Fayda en attente" state is also visible in demo mode.
   addSale({
-    productName: 'Matelas Ortho Confort',
+    productName: 'Vitality',
     sizeLabel: '160×190',
-    unitPriceDa: 38_000,
-    costDa: 28_000,
-    paidDa: 38_000,
+    unitPriceDa: 42_000,
+    costDa: 30_000,
+    paidDa: 42_000,
     paymentKind: 'total',
     dayOffset: -6,
   })
 
-  const capitonneId = addSale({
-    productName: 'Lit Capitonné',
-    sizeLabel: '160×190',
-    unitPriceDa: 65_000,
-    costDa: 48_000,
-    paidDa: 20_000,
+  const pendingId = addSale({
+    productName: 'El Assala',
+    sizeLabel: '180×200',
+    unitPriceDa: 158_000,
+    costDa: null,
+    paidDa: 40_000,
     paymentKind: 'avance',
     dayOffset: -5,
     clientName: 'Karim',
     clientPhone: '0550 12 34 56',
-    orderState: 'delivered',
+    orderState: 'ordered',
   })
 
   addSale({
-    productName: 'Matelas Ressorts Ferme',
+    productName: 'Soft Wave',
     sizeLabel: '140×190',
-    unitPriceDa: 30_000,
-    costDa: 22_000,
-    paidDa: 30_000,
+    unitPriceDa: 45_000,
+    costDa: 33_000,
+    paidDa: 45_000,
     paymentKind: 'total',
     dayOffset: -4,
   })
 
   addSale({
-    productName: 'Oreillers & Couettes',
-    sizeLabel: 'Oreiller',
-    unitPriceDa: 3_500,
-    costDa: 2_200,
-    paidDa: 3_500,
-    paymentKind: 'total',
-    dayOffset: -4,
-  })
-
-  addSale({
-    productName: 'Lit Coffre',
+    productName: 'Magic Life',
     sizeLabel: '160×190',
-    unitPriceDa: 72_000,
-    costDa: 55_000,
+    unitPriceDa: 78_000,
+    costDa: 56_000,
     paidDa: 30_000,
     paymentKind: 'avance',
     dayOffset: -3,
@@ -179,62 +171,51 @@ export async function seedDemoData(settings: Settings): Promise<void> {
   })
 
   addSale({
-    productName: 'Matelas Ortho Confort',
-    sizeLabel: '140×190',
-    unitPriceDa: 34_000,
-    costDa: 25_000,
-    paidDa: 34_000,
-    paymentKind: 'total',
-    dayOffset: -2,
-  })
-
-  addSale({
-    productName: 'Sommier & Tête de lit',
+    productName: 'Ortho Best',
     sizeLabel: '160×190',
-    unitPriceDa: 18_000,
-    costDa: 13_500,
-    paidDa: 18_000,
+    unitPriceDa: 82_000,
+    costDa: 60_000,
+    paidDa: 82_000,
     paymentKind: 'total',
     dayOffset: -2,
   })
 
   addSale({
-    productName: 'Matelas Enfant Doux',
+    productName: 'Lombostat',
+    sizeLabel: '120×190',
+    unitPriceDa: 48_000,
+    costDa: 35_000,
+    paidDa: 48_000,
+    paymentKind: 'total',
+    dayOffset: -2,
+  })
+
+  addSale({
+    productName: 'Dynamic',
     sizeLabel: '90×190',
-    unitPriceDa: 19_000,
-    costDa: 14_000,
-    paidDa: 19_000,
+    unitPriceDa: 44_000,
+    costDa: 32_000,
+    paidDa: 44_000,
     paymentKind: 'total',
     dayOffset: -1,
   })
 
   addSale({
-    productName: 'Oreillers & Couettes',
-    sizeLabel: 'Couette',
-    unitPriceDa: 7_500,
-    costDa: 4_800,
-    paidDa: 7_500,
+    productName: 'Vitality',
+    sizeLabel: '120×190',
+    unitPriceDa: 25_500,
+    costDa: 18_000,
+    paidDa: 25_500,
     paymentKind: 'total',
     dayOffset: -1,
   })
 
   addSale({
-    productName: 'Matelas Ortho Confort',
+    productName: 'Otho Spine',
     sizeLabel: '160×190',
-    unitPriceDa: 38_000,
-    discountDa: 2_000,
-    costDa: 28_000,
-    paidDa: 36_000,
-    paymentKind: 'total',
-    dayOffset: 0,
-  })
-
-  addSale({
-    productName: 'Lit Capitonné',
-    sizeLabel: '140×190',
-    unitPriceDa: 60_000,
+    unitPriceDa: 88_000,
     costDa: null,
-    paidDa: 15_000,
+    paidDa: 20_000,
     paymentKind: 'avance',
     dayOffset: 0,
     clientName: 'Yacine',
@@ -242,10 +223,21 @@ export async function seedDemoData(settings: Settings): Promise<void> {
     orderState: 'ordered',
   })
 
+  addSale({
+    productName: 'El Fakhama',
+    sizeLabel: '180×200',
+    unitPriceDa: 128_000,
+    discountDa: 3_000,
+    costDa: 95_000,
+    paidDa: 125_000,
+    paymentKind: 'total',
+    dayOffset: 0,
+  })
+
   payments.push({
     id: crypto.randomUUID(),
-    saleId: capitonneId,
-    amountDa: 45_000,
+    saleId: pendingId,
+    amountDa: 60_000,
     paidAt: isoForDay(today, 12),
     businessDate: today,
     kind: 'reste',

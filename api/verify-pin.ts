@@ -1,5 +1,5 @@
 /**
- * Vercel Edge function: verifies the 7-digit shop code, then returns a real
+ * Vercel Edge function: verifies the 6-digit shop code, then returns a real
  * Supabase session for the single shop account.
  *
  * Env (server-side only, never VITE_*):
@@ -16,11 +16,11 @@
  * function falls back to the previous per-instance in-memory limiter (still
  * keyed by the hashed IP; it is simply not shared across Edge instances).
  *
- * Generate the hash with `node scripts/hash-pin.mjs 1234567`.
+ * Generate the hash with `node scripts/hash-pin.mjs 123456`.
  */
 export const config = { runtime: 'edge' }
 
-const PIN_PATTERN = /^\d{7}$/
+const PIN_PATTERN = /^\d{6}$/
 const MAX_BODY_BYTES = 1024
 const RPC_TIMEOUT_MS = 2_000
 // Fallback limiter, used only when the durable RPCs are unavailable.
@@ -297,15 +297,15 @@ function hexToBytes(hex: string): Uint8Array<ArrayBuffer> | null {
 }
 
 /**
- * Compare a 7-digit PIN with a stored `pbkdf2$sha256$iterations$salt$hash`
+ * Compare a 6-digit PIN with a stored `pbkdf2$sha256$iterations$salt$hash`
  * value in constant time. Malformed stored values return false instead of
  * throwing (the hash comes from the environment, but a typo must not become a
  * 500 or a bypass).
  */
 export async function verifyCode(pin: string, stored: string): Promise<boolean> {
   // pin.length guards against JS treating a trailing newline as end-of-input
-  // for `$`, which would let "1234567\n" reach the (useless) PBKDF2 call.
-  if (pin.length !== 7 || !PIN_PATTERN.test(pin)) return false
+  // for `$`, which would let "123456\n" reach the (useless) PBKDF2 call.
+  if (pin.length !== 6 || !PIN_PATTERN.test(pin)) return false
 
   const parts = stored.split('$')
   if (parts.length !== 5) return false
@@ -442,7 +442,7 @@ async function handleRequest(request: Request): Promise<Response> {
     return jsonResponse(parsed.reason === 'too_large' ? 413 : 400, { error: 'invalid_request' })
   }
 
-  if (parsed.pin.length !== 7 || !PIN_PATTERN.test(parsed.pin)) {
+  if (parsed.pin.length !== 6 || !PIN_PATTERN.test(parsed.pin)) {
     return jsonResponse(401, { error: 'invalid_code' })
   }
 

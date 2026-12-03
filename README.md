@@ -17,7 +17,7 @@
 
 ## Ce que fait l'application
 
-- **Vendre** — cockpit du jour (_Fayda nette_, _Caisse encaissée_, _Ras El Mal_), catalogue par familles, feuille de vente avec tailles en un tap, steppers de négociation, marge en direct, garde-fou _Perte_, paiement comptant ou _Avance / Sur Commande_, annulation immédiate.
+- **Vendre** — cockpit du jour (_Fayda nette_, _Caisse encaissée_, _Ras El Mal_), catalogue **My Life Mattress** (12 modèles × 5 tailles), feuille de vente avec tailles en un tap, steppers de négociation, marge en direct, garde-fou _Perte_, paiement comptant ou _Avance / Sur Commande_, annulation immédiate.
 - **Journal** — _Caisse Attendue_ du tiroir, _À encaisser_ (avances et restes), _Sorties Caisse_ en deux taps, clôture avec comptage et écart, détail de vente, coût à saisir, échange de taille, remboursement, livraison.
 - **Bilans** — phrase claire « Aujourd'hui, vous avez gagné … », pont Ventes/Encaissé/Ras El Mal/Sorties, graphique lisible Caisse vs Fayda par jour, archive **Chaque article vendu** (toutes les lignes, même hors catalogue ou produit supprimé), classements.
 - **Réglages** — catalogue complet (familles, tailles, prix, _Ras El Mal_), langue 🇫🇷/🇸🇦, thème clair/sombre/système, devise principale DA/MLAYEN, fond de caisse, sauvegarde JSON, inspecteur de synchronisation.
@@ -33,7 +33,7 @@
 | Typographie     | Plus Jakarta Sans (latin) + Alexandria (arabe), `tabular-nums` partout                  |
 | Données locales | IndexedDB via `idb`, repository + adaptateur local, outbox UUIDv4                       |
 | Cloud (actif)   | Supabase Postgres + Auth + RLS (intégration Vercel), API `/api/verify-pin` (PBKDF2)     |
-| Tests           | Vitest + Testing Library (79 tests), Playwright (QA visuelle iPhone clair/sombre/arabe) |
+| Tests           | Vitest + Testing Library (82 tests), Playwright (QA visuelle iPhone clair/sombre/arabe) |
 
 ## En ligne
 
@@ -47,7 +47,7 @@
 
 ```bash
 npm install
-npm run dev        # mode local, code 1234567
+npm run dev        # mode local, code 123456
 ```
 
 ```bash
@@ -58,7 +58,7 @@ npm run build
 npm run qa         # build puis captures Playwright dans .qa-screenshots/
 ```
 
-En local, sans variables `VITE_SUPABASE_*`, l'application démarre en mode local avec le catalogue de démarrage et le code `1234567`. La production est déjà branchée sur Supabase via l'intégration Vercel : le code d'accès et le compte boutique sont gérés côté serveur.
+En local, sans variables `VITE_SUPABASE_*`, l'application démarre en mode local avec le catalogue de démarrage et le code `123456`. La production est déjà branchée sur Supabase via l'intégration Vercel : le code d'accès et le compte boutique sont gérés côté serveur.
 
 ## Structure
 
@@ -92,5 +92,6 @@ Toutes les sommes sont des **entiers de dinars**. Le coût est **snapshoté** su
 - [docs/adr/](./docs/adr/README.md) — décisions structurantes
 - [DEPLOY_CHECKLIST.md](./DEPLOY_CHECKLIST.md) — Supabase + Vercel + iPhone
 - [docs/runbook.md](./docs/runbook.md) — exploitation, sauvegardes, rollback, incidents
+- [docs/GUIDE-FRERE.md](./docs/GUIDE-FRERE.md) — guide simple du frère (vente, coûts, synchronisation)
 
 Dépôt privé, sans licence publique.

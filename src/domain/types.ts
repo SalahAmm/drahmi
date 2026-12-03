@@ -38,7 +38,8 @@ export interface Variant {
   productId: string
   sizeLabel: string
   sellPriceDa: number
-  costPriceDa: number
+  /** null = the shop owner has not entered his purchase cost yet. */
+  costPriceDa: number | null
   availability: Availability
   isDefault: boolean
   sortOrder: number

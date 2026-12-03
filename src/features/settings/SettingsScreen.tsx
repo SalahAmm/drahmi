@@ -73,7 +73,7 @@ function PinGate({ onSuccess, onClose }: { onSuccess: () => void; onClose: () =>
   }, [lockedFor])
 
   useEffect(() => {
-    if (pin.length !== 7) return
+    if (pin.length !== 6) return
     void unlockAdmin(pin).then((valid) => {
       if (valid) {
         onSuccess()
@@ -123,7 +123,7 @@ function PinGate({ onSuccess, onClose }: { onSuccess: () => void; onClose: () =>
           transition={{ duration: 0.4 }}
           className="flex gap-3"
         >
-          {Array.from({ length: 7 }).map((_, index) => (
+          {Array.from({ length: 6 }).map((_, index) => (
             <span
               key={index}
               className={cn(
@@ -138,7 +138,7 @@ function PinGate({ onSuccess, onClose }: { onSuccess: () => void; onClose: () =>
         </div>
         <PinPad
           disabled={lockedFor > 0}
-          onDigit={(digit) => setPin((current) => (current.length < 7 ? current + digit : current))}
+          onDigit={(digit) => setPin((current) => (current.length < 6 ? current + digit : current))}
           onBackspace={() => setPin((current) => current.slice(0, -1))}
         />
       </div>
@@ -535,6 +535,39 @@ function SettingsContent({ onClose }: { onClose: () => void }) {
             )}
           </Card>
 
+          <Card title={t('settings.costTitle')}>
+            <p className="text-caption leading-snug text-muted-foreground">
+              {t('settings.costHelp')}
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              {products.map((product) => {
+                const missing = variants.filter(
+                  (variant) => variant.productId === product.id && variant.costPriceDa == null,
+                ).length
+                return (
+                  <button
+                    key={product.id}
+                    type="button"
+                    onClick={() => setEditing({ product })}
+                    className="flex min-h-12 flex-col items-start justify-center rounded-xl bg-secondary px-3 py-2 text-start"
+                  >
+                    <span className="line-clamp-1 text-caption font-semibold">
+                      {product.nameFr}
+                    </span>
+                    <span
+                      className={cn(
+                        'text-[0.625rem] font-medium',
+                        missing > 0 ? 'text-capital' : 'text-fayda',
+                      )}
+                    >
+                      {missing > 0 ? `${missing} ${t('settings.costToDefine').toLowerCase()}` : '✓'}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </Card>
+
           <Card title={t('settings.catalog')}>
             <div className="flex flex-col gap-2">
               {products.length === 0 ? (
@@ -693,7 +726,7 @@ function ProductEditor({
           productId: '',
           sizeLabel: '160×190',
           sellPriceDa: 0,
-          costPriceDa: 0,
+          costPriceDa: null,
           availability: 'stock',
           isDefault: true,
           sortOrder: 0,
@@ -885,7 +918,8 @@ function ProductEditor({
                         {t('settings.costPrice')}
                       </span>
                       <input
-                        value={variant.costPriceDa || ''}
+                        value={variant.costPriceDa ?? ''}
+                        placeholder={t('settings.costToDefine')}
                         onChange={(event) =>
                           setDrafts((current) =>
                             current.map((item, itemIndex) =>
@@ -893,7 +927,9 @@ function ProductEditor({
                                 ? {
                                     ...item,
                                     costPriceDa:
-                                      Number.parseInt(event.target.value || '0', 10) || 0,
+                                      event.target.value === ''
+                                        ? null
+                                        : Number.parseInt(event.target.value, 10) || 0,
                                   }
                                 : item,
                             ),
@@ -940,7 +976,7 @@ function ProductEditor({
                       productId: '',
                       sizeLabel: '',
                       sellPriceDa: 0,
-                      costPriceDa: 0,
+                      costPriceDa: null,
                       availability: 'stock',
                       isDefault: false,
                       sortOrder: current.length,

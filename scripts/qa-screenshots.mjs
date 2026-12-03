@@ -161,14 +161,14 @@ async function runPass(browser, options) {
 
   if (canonical) {
     await shot(page, '02-pin-lockscreen')
-    await tapPin(page, '0000000')
-    await page.waitForTimeout(300)
+    await tapPin(page, '000000')
+    await page.waitForTimeout(600)
     await shot(page, '02b-pin-invalid')
-    await tapPin(page, '1234567')
+    await tapPin(page, '123456')
     await page.getByText('Bienvenue chez Drahmi').waitFor({ timeout: 10_000 })
     await shot(page, '02c-onboarding')
   } else {
-    await tapPin(page, '1234567')
+    await tapPin(page, '123456')
   }
 
   await completeOnboarding(page, lang)
@@ -186,7 +186,7 @@ async function runPass(browser, options) {
   }
 
   if (canonical && theme === 'light') {
-    await openProduct(page, 'Matelas Ortho Confort')
+    await openProduct(page, 'Vitality')
     await shot(page, '05-sale-sheet-default')
 
     const minusTwo = page.getByRole('button', { name: '−2 000 DA', exact: true })
@@ -194,16 +194,17 @@ async function runPass(browser, options) {
       await minusTwo.click()
       await page.waitForTimeout(140)
     }
+    await shot(page, '06-sale-sheet-pending-cost')
     await page.getByRole('button', { name: /Vendu/i }).click()
-    await shot(page, '06-sale-sheet-haggle-loss-warning')
-    await closeSheet(page)
+    await page.waitForTimeout(900)
 
-    await openProduct(page, 'Lit Capitonn')
+    await openProduct(page, 'Vitality')
     await page.getByRole('button', { name: /^Avance$/ }).click()
     await shot(page, '07-sale-sheet-avance-mode')
-    await closeSheet(page)
+    await page.getByRole('button', { name: /Vendu|Commander/i }).click()
+    await page.waitForTimeout(900)
 
-    await openProduct(page, 'Matelas Ortho Confort')
+    await openProduct(page, 'Vitality')
     const sellButton = page.getByRole('button', { name: /Vendu/i })
     const sellBox = await sellButton.boundingBox()
     results.push({ label: 'vendu-button', height: sellBox ? Math.round(sellBox.height) : 0 })
@@ -220,7 +221,8 @@ async function runPass(browser, options) {
     await page.waitForTimeout(500)
     await shot(page, '09b-journal-receivables')
     await page
-      .getByRole('button', { name: /Lit Capitonné/ })
+      .getByRole('button', { name: /Vitality/ })
+      .filter({ visible: true })
       .first()
       .click()
     await page.waitForTimeout(700)
@@ -261,12 +263,13 @@ async function runPass(browser, options) {
 
     await page.getByRole('button', { name: 'Réglages' }).click()
     await page.getByText('Entrez votre code').waitFor({ timeout: 10_000 })
-    await tapPin(page, '1234567')
+    await tapPin(page, '123456')
     await page.waitForTimeout(500)
     await shot(page, '13-admin-catalogue-settings')
 
     await page
-      .getByRole('button', { name: /Matelas Ortho Confort/ })
+      .getByRole('button', { name: /Vitality/ })
+      .filter({ visible: true })
       .last()
       .click()
     await page.waitForTimeout(700)
@@ -311,7 +314,7 @@ async function runPass(browser, options) {
     await page.evaluate(() => window.scrollTo(0, 0))
     await page.getByRole('button', { name: 'البيع', exact: true }).click()
     await page.waitForTimeout(500)
-    await openProduct(page, 'مرتبة طبية مريحة')
+    await openProduct(page, 'فيتاليتي')
     await shot(page, '17-sale-sheet-ar')
   }
 

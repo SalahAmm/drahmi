@@ -278,7 +278,7 @@ describe('SupabaseAdapter.verifyPin offline behaviour', () => {
     )
 
     const adapter = new SupabaseAdapter(SUPABASE_URL)
-    await expect(adapter.verifyPin('1234567')).rejects.toBeInstanceOf(OfflineUnlockError)
+    await expect(adapter.verifyPin('123456')).rejects.toBeInstanceOf(OfflineUnlockError)
     // The old bug: a stale session made any PIN valid. Nothing may be written.
     expect(localStorage.getItem(SESSION_KEY)).toBeNull()
   })
@@ -306,7 +306,7 @@ describe('SupabaseAdapter.verifyPin offline behaviour', () => {
       ),
     )
 
-    await expect(new SupabaseAdapter(SUPABASE_URL).verifyPin('1234567')).resolves.toBe(true)
+    await expect(new SupabaseAdapter(SUPABASE_URL).verifyPin('123456')).resolves.toBe(true)
     expect(localStorage.getItem(SESSION_KEY)).not.toBeNull()
   })
 })

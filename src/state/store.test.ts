@@ -33,7 +33,7 @@ vi.mock('@/data/adapter', async (importOriginal) => {
 // Imported after the mock so the store binds to the fake cloud adapter.
 import { useAppStore } from './store'
 
-const PIN = '1234567'
+const PIN = '123456'
 const OTHER_PIN = '7654321'
 const SESSION_KEY = 'drahmi.session.v1'
 const CLOUD_SESSION_KEY = 'drahmi.supabase.session'
@@ -320,7 +320,7 @@ describe('automatic pull gating', () => {
     await useAppStore.getState().init()
 
     expect(adapterMocks.fetchAll).not.toHaveBeenCalled()
-    expect(useAppStore.getState().products).toHaveLength(7)
+    expect(useAppStore.getState().products).toHaveLength(12)
     expect(useAppStore.getState().sales).toHaveLength(0)
   })
 

@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import handler, { hashIp, verifyCode } from './verify-pin'
 
-// Generated with scripts/hash-pin.mjs style output: PIN 1234567, fixed salt.
-const CORRECT_PIN = '1234567'
+// Generated with scripts/hash-pin.mjs style output: PIN 123456, fixed salt.
+const CORRECT_PIN = '123456'
 const CORRECT_HASH =
-  'pbkdf2$sha256$210000$00112233445566778899aabbccddeeff$2e352747a644d9e4918e4888c132c7263e20a89ea077d2ffade567d19bb4050e'
+  'pbkdf2$sha256$210000$00112233445566778899aabbccddeeff$53e4107d602dab1f28023566252fa14d98a72a96a547da4bc64a80b32e087164'
 const BASE_URL = 'https://project.supabase.co'
 const ENDPOINT = 'https://drahmi.test/api/verify-pin'
 const DEFAULT_IP = '203.0.113.7'
@@ -151,11 +151,11 @@ describe('verifyCode', () => {
     }
   })
 
-  it('rejects PINs that are not exactly seven digits', async () => {
-    await expect(verifyCode('123456', CORRECT_HASH)).resolves.toBe(false)
-    await expect(verifyCode('12345678', CORRECT_HASH)).resolves.toBe(false)
-    await expect(verifyCode('12345a7', CORRECT_HASH)).resolves.toBe(false)
-    await expect(verifyCode('1234567\n', CORRECT_HASH)).resolves.toBe(false)
+  it('rejects PINs that are not exactly six digits', async () => {
+    await expect(verifyCode('12345', CORRECT_HASH)).resolves.toBe(false)
+    await expect(verifyCode('1234567', CORRECT_HASH)).resolves.toBe(false)
+    await expect(verifyCode('12345a', CORRECT_HASH)).resolves.toBe(false)
+    await expect(verifyCode('123456\n', CORRECT_HASH)).resolves.toBe(false)
   })
 })
 
@@ -326,7 +326,7 @@ describe('POST /api/verify-pin', () => {
 
   it('rejects bodies larger than 1 KB without verifying or signing in', async () => {
     const { calls } = installFetch()
-    const body = `{"pin":"1234567","padding":"${'x'.repeat(2048)}"}`
+    const body = `{"pin":"123456","padding":"${'x'.repeat(2048)}"}`
     const response = await post(undefined, { body })
 
     expect(response.status).toBe(413)

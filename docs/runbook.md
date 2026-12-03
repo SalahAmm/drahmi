@@ -63,7 +63,7 @@ Git (« couldn't find a Git account for the commit author »).
 ## Rotation du code d'accès
 
 ```powershell
-node scripts/hash-pin.mjs <7 chiffres>
+node scripts/hash-pin.mjs <6 chiffres>
 vercel env add ACCESS_CODE_HASH production --force --sensitive --value "<hash>"
 vercel deploy --prod
 ```

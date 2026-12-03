@@ -27,6 +27,8 @@ export function SellScreen() {
   const [sheet, setSheet] = useState<{ productId: string | null; custom: boolean } | null>(null)
 
   const delta = variationPct(metrics.faydaNette, previous.faydaNette)
+  const allCostsPending =
+    metrics.pendingCostCount > 0 && metrics.rasElMal === 0 && metrics.faydaNette === 0
   const mLabel = t('money.m')
 
   const visibleProducts = useMemo(() => {
@@ -62,26 +64,37 @@ export function SellScreen() {
                 {t('sell.fayda')}
               </p>
               <div className="mt-2 flex items-baseline gap-2">
-                <span className="text-[2.375rem] font-bold leading-none tracking-[-0.04em] tabular-nums text-fayda">
-                  {formatNumber(metrics.faydaNette)}
-                </span>
-                <span className="text-caption font-semibold text-muted-foreground">
-                  {t('money.da')}
-                </span>
+                {allCostsPending ? (
+                  <span className="text-h3 font-semibold text-capital">—</span>
+                ) : (
+                  <>
+                    <span className="text-[2.375rem] font-bold leading-none tracking-[-0.04em] tabular-nums text-fayda">
+                      {formatNumber(metrics.faydaNette)}
+                    </span>
+                    <span className="text-caption font-semibold text-muted-foreground">
+                      {t('money.da')}
+                    </span>
+                  </>
+                )}
               </div>
               <p className="mt-1 text-caption font-medium tabular-nums text-muted-foreground">
-                {
-                  formatDual(metrics.faydaNette, settings.currency, {
-                    da: t('money.da'),
-                    m: mLabel,
-                  }).secondary
-                }
+                {allCostsPending
+                  ? t('sell.faydaPending')
+                  : formatDual(metrics.faydaNette, settings.currency, {
+                      da: t('money.da'),
+                      m: mLabel,
+                    }).secondary}
               </p>
+              {allCostsPending && (
+                <p className="mt-1 text-[0.6875rem] leading-snug text-faint-foreground">
+                  {t('settings.costHelp')}
+                </p>
+              )}
             </div>
             <div className="flex flex-col items-end gap-1.5">
-              <DeltaPill value={delta} />
+              {!allCostsPending && <DeltaPill value={delta} />}
               <span className="text-[0.6875rem] font-medium text-faint-foreground">
-                {t('insights.compare')}
+                {allCostsPending ? t('settings.costTitle') : t('insights.compare')}
               </span>
             </div>
           </div>
@@ -208,25 +221,6 @@ export function SellScreen() {
           onChange={(next) => setFamily(next as FamilyFilter)}
         />
 
-        <button
-          type="button"
-          onClick={() => setSheet({ productId: null, custom: true })}
-          className="group flex min-h-[5.25rem] items-center justify-between gap-4 rounded-2xl bg-ink px-4 py-3.5 text-ink-foreground shadow-card transition-transform active:scale-[0.99]"
-        >
-          <span className="flex items-center gap-3">
-            <span className="grid size-10 place-items-center rounded-xl bg-white/10">
-              <RulerIcon className="size-5" strokeWidth={1.8} aria-hidden="true" />
-            </span>
-            <span className="flex flex-col items-start">
-              <span className="text-body font-semibold">{t('sell.custom')}</span>
-              <span className="text-caption text-white/55">{t('sell.customHint')}</span>
-            </span>
-          </span>
-          <span className="grid size-8 place-items-center rounded-full bg-white/15">
-            <PlusIcon className="size-4" strokeWidth={2.2} aria-hidden="true" />
-          </span>
-        </button>
-
         <div className="grid grid-cols-2 gap-3">
           <AnimatePresence initial={false}>
             {visibleProducts.map((product, index) => (
@@ -239,6 +233,25 @@ export function SellScreen() {
             ))}
           </AnimatePresence>
         </div>
+
+        <button
+          type="button"
+          onClick={() => setSheet({ productId: null, custom: true })}
+          className="group flex min-h-[4.75rem] items-center justify-between gap-4 rounded-2xl border border-hairline bg-card px-4 py-3 text-foreground shadow-card transition-transform active:scale-[0.99]"
+        >
+          <span className="flex items-center gap-3">
+            <span className="grid size-9 place-items-center rounded-xl bg-secondary">
+              <RulerIcon className="size-4" strokeWidth={1.8} aria-hidden="true" />
+            </span>
+            <span className="flex flex-col items-start">
+              <span className="text-caption font-semibold">{t('sell.custom')}</span>
+              <span className="text-[0.625rem] text-muted-foreground">{t('sell.customHint')}</span>
+            </span>
+          </span>
+          <span className="grid size-8 place-items-center rounded-full bg-secondary">
+            <PlusIcon className="size-4" strokeWidth={2.2} aria-hidden="true" />
+          </span>
+        </button>
       </section>
 
       <SaleSheet

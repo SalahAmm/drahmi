@@ -1,0 +1,79 @@
+{
+  "version": 2,
+  "sizes": ["90×190", "120×190", "140×190", "160×190", "180×200"],
+  "defaultSizeIndex": 3,
+  "models": [
+    {
+      "fr": "Vitality",
+      "ar": "فيتاليتي",
+      "emblem": "springs",
+      "prices": [14800, 25500, 32000, 42000, 48000]
+    },
+    {
+      "fr": "Lombostat",
+      "ar": "لومبوستات",
+      "emblem": "ortho",
+      "prices": [39000, 48000, 59000, 66000, 72000]
+    },
+    {
+      "fr": "Dynamic",
+      "ar": "ديناميك",
+      "emblem": "springs",
+      "prices": [44000, 58000, 64000, 72000, 79000]
+    },
+    {
+      "fr": "Ortho Best",
+      "ar": "أورثو بست",
+      "emblem": "ortho",
+      "prices": [48000, 68000, 73000, 82000, 88000]
+    },
+    {
+      "fr": "Magister",
+      "ar": "ماجيستر",
+      "emblem": "springs",
+      "prices": [47000, 65000, 72000, 76000, 86000]
+    },
+    {
+      "fr": "Lombago Stop",
+      "ar": "لومباغو ستوب",
+      "emblem": "ortho",
+      "prices": [46000, 65000, 69000, 73000, 79000]
+    },
+    {
+      "fr": "Soft Wave",
+      "ar": "سوفت ويف",
+      "emblem": "springs",
+      "prices": [29000, 35000, 45000, 49000, 58000]
+    },
+    {
+      "fr": "Visco Life",
+      "ar": "فيسكو لايف",
+      "emblem": "custom",
+      "prices": [42000, 62000, 66000, 72000, 79000]
+    },
+    {
+      "fr": "Magic Life",
+      "ar": "ماجيك لايف",
+      "emblem": "custom",
+      "prices": [47000, 68000, 72000, 78000, 88000]
+    },
+    {
+      "fr": "Otho Spine",
+      "ar": "أوثو سباين",
+      "emblem": "ortho",
+      "prices": [52000, 76000, 79000, 88000, 98000]
+    },
+    {
+      "fr": "El Fakhama",
+      "ar": "الفخامة",
+      "emblem": "custom",
+      "prices": [68000, 108000, 115000, 118000, 128000]
+    },
+    {
+      "fr": "El Assala",
+      "ar": "الأصالة",
+      "emblem": "custom",
+      "prices": [88000, 118000, 142000, 148000, 158000]
+    }
+  ]
+}

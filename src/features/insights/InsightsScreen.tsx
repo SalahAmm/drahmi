@@ -111,6 +111,8 @@ export function InsightsScreen() {
   const selectedBucket =
     buckets.find((bucket) => bucket.key === selectedKey) ?? buckets[buckets.length - 1] ?? null
   const heroEmpty = metrics.nbVentes === 0 && metrics.encaisse === 0
+  const allCostsPending =
+    metrics.pendingCostCount > 0 && metrics.rasElMal === 0 && metrics.faydaNette === 0
   const chartEmpty = buckets.every(
     (bucket) => bucket.encaisse === 0 && bucket.ca === 0 && bucket.fayda === 0,
   )
@@ -141,22 +143,33 @@ export function InsightsScreen() {
           <>
             <p className="text-caption font-medium text-muted-foreground">{t(prefixKey)}</p>
             <div className="mt-1 flex items-baseline gap-2" dir="ltr">
-              <span
-                className={cn(
-                  'text-[2.375rem] font-bold leading-none tracking-[-0.04em] tabular-nums',
-                  metrics.faydaNette < 0 ? 'text-perte' : 'text-fayda',
-                )}
-              >
-                {formatNumber(metrics.faydaNette)}
-              </span>
-              <span className="text-caption font-semibold text-muted-foreground">
-                {t('money.da')}
-              </span>
+              {allCostsPending ? (
+                <span className="text-h3 font-semibold text-capital">—</span>
+              ) : (
+                <>
+                  <span
+                    className={cn(
+                      'text-[2.375rem] font-bold leading-none tracking-[-0.04em] tabular-nums',
+                      metrics.faydaNette < 0 ? 'text-perte' : 'text-fayda',
+                    )}
+                  >
+                    {formatNumber(metrics.faydaNette)}
+                  </span>
+                  <span className="text-caption font-semibold text-muted-foreground">
+                    {t('money.da')}
+                  </span>
+                </>
+              )}
             </div>
             <p className="mt-0.5 text-[0.625rem] font-medium tabular-nums text-faint-foreground">
-              {formatM(metrics.faydaNette)}
+              {allCostsPending ? t('insights.faydaPending') : formatM(metrics.faydaNette)}
             </p>
-            {period !== 'all' && (
+            {allCostsPending && (
+              <p className="mt-1 text-[0.6875rem] leading-snug text-faint-foreground">
+                {t('settings.costHelp')}
+              </p>
+            )}
+            {period !== 'all' && !allCostsPending && (
               <p
                 className={cn(
                   'mt-1.5 text-caption font-medium',

@@ -10,8 +10,8 @@ import {
 } from './pin-verifier'
 
 const STORAGE_KEY = 'drahmi.pin.verifier.v1'
-const PIN = '1234567'
-const OTHER_PIN = '7654321'
+const PIN = '123456'
+const OTHER_PIN = '765432'
 
 describe('local PIN verifier', () => {
   beforeEach(() => {
@@ -41,8 +41,8 @@ describe('local PIN verifier', () => {
 
     await expect(verifyPinLocally(PIN)).resolves.toBe(true)
     await expect(verifyPinLocally(OTHER_PIN)).resolves.toBe(false)
-    await expect(verifyPinLocally('123456')).resolves.toBe(false)
-    await expect(verifyPinLocally('abcdefg')).resolves.toBe(false)
+    await expect(verifyPinLocally('654321')).resolves.toBe(false)
+    await expect(verifyPinLocally('abcdef')).resolves.toBe(false)
     await expect(verifyPinLocally('')).resolves.toBe(false)
   })
 
@@ -92,8 +92,8 @@ describe('local PIN verifier', () => {
   })
 
   it('never stores a verifier for a malformed code', async () => {
-    expect(await storePinVerifier('123456')).toBe(false)
-    expect(await storePinVerifier('abcdefg')).toBe(false)
+    expect(await storePinVerifier('12345')).toBe(false)
+    expect(await storePinVerifier('abcdef')).toBe(false)
     expect(hasPinVerifier()).toBe(false)
   })
 
