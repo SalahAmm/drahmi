@@ -1,0 +1,3 @@
+# Drahmi is a private shop application: never index, never crawl.
+User-agent: *
+Disallow: /

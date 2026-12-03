@@ -12,11 +12,47 @@ import type {
 
 export const DEV_PIN = '1234567'
 
+/**
+ * Thrown by `SupabaseAdapter.verifyPin` when the request never reached the
+ * cloud (fetch rejected: offline, airplane mode, DNS down). It deliberately
+ * carries no verdict: the store must fall back to the local verifier and never
+ * treat "network failure" as "PIN accepted".
+ */
+export class OfflineUnlockError extends Error {
+  readonly code = 'offline'
+
+  constructor() {
+    super('Vérification du code impossible hors ligne')
+    this.name = 'OfflineUnlockError'
+  }
+}
+
+export function isOfflineUnlockError(error: unknown): error is OfflineUnlockError {
+  if (error instanceof OfflineUnlockError) return true
+  return error instanceof Error && error.name === 'OfflineUnlockError'
+}
+
+/** One outbox row that could not reach the cloud during this push. */
+export interface PushFailure {
+  id: string
+  error: string
+}
+
+/**
+ * Per-item outcome of a push. `syncedIds` may be marked as done immediately;
+ * `failures` keep `syncedAt = null` so a later refresh/online event retries
+ * them. A failure never aborts the rest of the batch.
+ */
+export interface PushResult {
+  syncedIds: string[]
+  failures: PushFailure[]
+}
+
 export interface BackendAdapter {
   kind: 'local' | 'supabase'
   label: string
   verifyPin(pin: string): Promise<boolean>
-  pushOutbox(items: OutboxItem[]): Promise<void>
+  pushOutbox(items: OutboxItem[]): Promise<PushResult>
   fetchAll(): Promise<RemoteSnapshot | null>
 }
 
@@ -70,8 +106,9 @@ export class LocalDevAdapter implements BackendAdapter {
     return pin === DEV_PIN
   }
 
-  async pushOutbox(): Promise<void> {
+  async pushOutbox(items: OutboxItem[]): Promise<PushResult> {
     // Local mode keeps everything in IndexedDB; the outbox is drained instantly.
+    return { syncedIds: items.map((item) => item.id), failures: [] }
   }
 
   async fetchAll(): Promise<RemoteSnapshot | null> {
@@ -102,6 +139,32 @@ const PUSH_ORDER: Record<Entity, number> = {
   payment: 5,
   movement: 6,
   closing: 7,
+}
+
+/** PostgREST's default `max-rows`; paging above it would silently truncate. */
+const PAGE_SIZE = 1000
+/** Safety net: one shop never reaches 100 pages per table (100k rows). */
+const MAX_PAGES = 100
+
+/**
+ * Keeps only the latest row per `entity:entityId` (create→cancel offline) and
+ * sorts parents before children so the FK graph is pushed bottom-up. Exported
+ * for the sync tests.
+ */
+export function coalesceOutboxItems(items: OutboxItem[]): OutboxItem[] {
+  const latest = new Map<string, OutboxItem>()
+  for (const item of items) {
+    const key = `${item.entity}:${item.entityId}`
+    const current = latest.get(key)
+    if (!current || current.createdAt.localeCompare(item.createdAt) <= 0) {
+      latest.set(key, item)
+    }
+  }
+  return [...latest.values()].sort(
+    (a, b) =>
+      (PUSH_ORDER[a.entity as Entity] ?? 99) - (PUSH_ORDER[b.entity as Entity] ?? 99) ||
+      a.createdAt.localeCompare(b.createdAt),
+  )
 }
 
 function withShop(shopId: string, row: RemoteRow): RemoteRow {
@@ -228,26 +291,35 @@ export class SupabaseAdapter implements BackendAdapter {
   }
 
   async verifyPin(pin: string): Promise<boolean> {
+    let response: Response
     try {
-      const response = await fetch('/api/verify-pin', {
+      response = await fetch('/api/verify-pin', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ pin }),
       })
-      if (!response.ok) return false
-      const data = (await response.json()) as Partial<RemoteSession> & { ok?: boolean }
-      if (!data.access_token || !data.refresh_token || !data.user?.id) return false
-      writeSession({
-        access_token: data.access_token,
-        refresh_token: data.refresh_token,
-        expires_at: data.expires_at ?? Math.floor(Date.now() / 1000) + 3600,
-        user: { id: data.user.id },
-      })
-      return true
     } catch {
-      // Offline: a device that already unlocked once keeps its cloud session.
-      return readSession() !== null
+      // The request never reached the cloud. Never accept the PIN here: the
+      // store checks the local verifier and enforces the lockout.
+      throw new OfflineUnlockError()
     }
+
+    if (!response.ok) return false
+
+    let data: (Partial<RemoteSession> & { ok?: boolean }) | null = null
+    try {
+      data = (await response.json()) as Partial<RemoteSession> & { ok?: boolean }
+    } catch {
+      data = null
+    }
+    if (!data?.access_token || !data.refresh_token || !data.user?.id) return false
+    writeSession({
+      access_token: data.access_token,
+      refresh_token: data.refresh_token,
+      expires_at: data.expires_at ?? Math.floor(Date.now() / 1000) + 3600,
+      user: { id: data.user.id },
+    })
+    return true
   }
 
   private async session(): Promise<RemoteSession | null> {
@@ -303,68 +375,126 @@ export class SupabaseAdapter implements BackendAdapter {
     })
   }
 
-  async pushOutbox(items: OutboxItem[]): Promise<void> {
-    if (items.length === 0) return
-    const session = await this.session()
-    if (!session) throw new Error('Session cloud introuvable')
+  async pushOutbox(items: OutboxItem[]): Promise<PushResult> {
+    const result: PushResult = { syncedIds: [], failures: [] }
+    if (items.length === 0) return result
 
     // Parents must reach Postgres before their children (FK constraints), and
     // only the latest state of each row may be pushed (create→cancel offline).
-    const latest = new Map<string, OutboxItem>()
-    for (const item of items) {
-      const key = `${item.entity}:${item.entityId}`
-      const current = latest.get(key)
-      if (!current || current.createdAt.localeCompare(item.createdAt) <= 0) {
-        latest.set(key, item)
+    const ordered = coalesceOutboxItems(items)
+
+    const session = await this.session().catch(() => null)
+    if (!session) {
+      result.failures = ordered.map((item) => ({
+        id: item.id,
+        error: 'Session cloud introuvable',
+      }))
+      return result
+    }
+
+    // Isolate every row: one bad payload or constraint must never block the
+    // rest of the queue, and a partial result lets the store mark exactly what
+    // succeeded.
+    for (const item of ordered) {
+      try {
+        await this.pushItem(item, session)
+        result.syncedIds.push(item.id)
+      } catch (error) {
+        result.failures.push({
+          id: item.id,
+          error: error instanceof Error ? error.message : 'Envoi impossible',
+        })
       }
     }
-    const ordered = [...latest.values()].sort(
-      (a, b) =>
-        (PUSH_ORDER[a.entity as Entity] ?? 99) - (PUSH_ORDER[b.entity as Entity] ?? 99) ||
-        a.createdAt.localeCompare(b.createdAt),
-    )
+    return result
+  }
 
-    for (const item of ordered) {
-      const entity = item.entity as Entity
-      if (entity !== 'settings' && !(entity in TABLES)) continue
+  private async pushItem(item: OutboxItem, session: RemoteSession): Promise<void> {
+    const entity = item.entity as Entity
+    if (entity !== 'settings' && !(entity in TABLES)) {
+      throw new Error(`Entité inconnue : ${item.entity}`)
+    }
 
-      if (item.op === 'delete') {
-        if (entity === 'settings') continue
-        const table = TABLES[entity as keyof typeof TABLES]
-        const response = await this.request(
-          `/rest/v1/${table}?id=eq.${encodeURIComponent(item.entityId)}`,
-          { method: 'DELETE' },
-          session,
-        )
-        if (!response.ok) throw new Error(`Delete ${table} failed`)
-        continue
-      }
-
-      const row = serialize(entity, item.payload, session.user.id)
-      if (entity === 'settings') {
-        const response = await this.request(
-          `/rest/v1/shop_settings?on_conflict=shop_id`,
-          {
-            method: 'POST',
-            body: JSON.stringify([row]),
-          },
-          session,
-        )
-        if (!response.ok) throw new Error('Settings sync failed')
-        continue
-      }
-
+    if (item.op === 'delete') {
+      if (entity === 'settings') return
       const table = TABLES[entity as keyof typeof TABLES]
       const response = await this.request(
-        `/rest/v1/${table}?on_conflict=id`,
+        `/rest/v1/${table}?id=eq.${encodeURIComponent(item.entityId)}`,
+        { method: 'DELETE' },
+        session,
+      )
+      if (!response.ok) throw new Error(`Suppression ${table} refusée (${response.status})`)
+      return
+    }
+
+    const row = serialize(entity, item.payload, session.user.id)
+    if (entity === 'settings') {
+      const response = await this.request(
+        `/rest/v1/shop_settings?on_conflict=shop_id`,
         {
           method: 'POST',
           body: JSON.stringify([row]),
         },
         session,
       )
-      if (!response.ok) throw new Error(`Sync ${table} failed`)
+      if (!response.ok) throw new Error(`Envoi des réglages refusé (${response.status})`)
+      return
     }
+
+    const table = TABLES[entity as keyof typeof TABLES]
+    const response = await this.request(
+      `/rest/v1/${table}?on_conflict=id`,
+      {
+        method: 'POST',
+        body: JSON.stringify([row]),
+      },
+      session,
+    )
+    if (!response.ok) throw new Error(`Envoi ${table} refusé (${response.status})`)
+  }
+
+  private readHeaders(session: RemoteSession): Record<string, string> {
+    return {
+      apikey: import.meta.env.VITE_SUPABASE_ANON_KEY ?? '',
+      authorization: `Bearer ${session.access_token}`,
+    }
+  }
+
+  /**
+   * Reads a whole table. PostgREST caps a response at `max-rows` (1000 by
+   * default), so a single request silently truncates the shop history — the
+   * exact bug that made old phones lose their journal. Pages use a stable
+   * `order=id.asc` so offset pagination never skips or repeats rows; the page
+   * cap aborts the read (fetchAll then returns null) instead of handing back a
+   * truncated history that an import would write over local data.
+   */
+  private async fetchTable(
+    session: RemoteSession,
+    table: string,
+    options: { paginated?: boolean } = {},
+  ): Promise<RemoteRow[]> {
+    if (options.paginated === false) {
+      const response = await fetch(`${this.url}/rest/v1/${table}?select=*&limit=${PAGE_SIZE}`, {
+        headers: this.readHeaders(session),
+      })
+      if (!response.ok) throw new Error(`Lecture ${table} impossible (${response.status})`)
+      const rows = (await response.json()) as unknown
+      if (!Array.isArray(rows)) throw new Error(`Réponse ${table} invalide`)
+      return rows as RemoteRow[]
+    }
+
+    const rows: RemoteRow[] = []
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      const offset = page * PAGE_SIZE
+      const path = `/rest/v1/${table}?select=*&limit=${PAGE_SIZE}&offset=${offset}&order=id.asc`
+      const response = await fetch(`${this.url}${path}`, { headers: this.readHeaders(session) })
+      if (!response.ok) throw new Error(`Lecture ${table} impossible (${response.status})`)
+      const batch = (await response.json()) as unknown
+      if (!Array.isArray(batch)) throw new Error(`Réponse ${table} invalide`)
+      rows.push(...(batch as RemoteRow[]))
+      if (batch.length < PAGE_SIZE) return rows
+    }
+    throw new Error(`Pagination ${table} interrompue après ${MAX_PAGES} pages`)
   }
 
   async fetchAll(): Promise<RemoteSnapshot | null> {
@@ -372,27 +502,16 @@ export class SupabaseAdapter implements BackendAdapter {
     if (!session) return null
 
     try {
-      const get = async <T>(path: string): Promise<T[]> => {
-        const response = await fetch(`${this.url}${path}`, {
-          headers: {
-            apikey: import.meta.env.VITE_SUPABASE_ANON_KEY ?? '',
-            authorization: `Bearer ${session.access_token}`,
-          },
-        })
-        if (!response.ok) return []
-        return (await response.json()) as T[]
-      }
-
       const [settingsRows, products, variants, sales, lines, payments, movements, closings] =
         await Promise.all([
-          get<RemoteRow>('/rest/v1/shop_settings?select=*'),
-          get<RemoteRow>('/rest/v1/products?select=*'),
-          get<RemoteRow>('/rest/v1/variants?select=*'),
-          get<RemoteRow>('/rest/v1/sales?select=*'),
-          get<RemoteRow>('/rest/v1/sale_lines?select=*'),
-          get<RemoteRow>('/rest/v1/sale_payments?select=*'),
-          get<RemoteRow>('/rest/v1/cash_movements?select=*'),
-          get<RemoteRow>('/rest/v1/day_closings?select=*'),
+          this.fetchTable(session, 'shop_settings', { paginated: false }),
+          this.fetchTable(session, 'products'),
+          this.fetchTable(session, 'variants'),
+          this.fetchTable(session, 'sales'),
+          this.fetchTable(session, 'sale_lines'),
+          this.fetchTable(session, 'sale_payments'),
+          this.fetchTable(session, 'cash_movements'),
+          this.fetchTable(session, 'day_closings'),
         ])
 
       const setting = settingsRows[0]

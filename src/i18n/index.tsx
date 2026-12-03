@@ -339,6 +339,17 @@ const fr = {
   'settings.connected': 'Cloud connecté',
   'settings.queue': '{n} en file',
   'settings.syncNow': 'Synchroniser',
+  'settings.syncOk': 'À jour',
+  'settings.syncPending': 'En attente',
+  'settings.syncError': 'Erreur de sauvegarde',
+  'settings.syncErrorDetail': 'Dernière erreur : {message}',
+  'settings.lastSync': 'Dernière sauvegarde : {time}',
+  'settings.retry': 'Réessayer',
+  'settings.restoreCloud': 'Restaurer depuis le cloud',
+  'settings.restoreCloudConfirm':
+    'Remplacer les données de ce téléphone par la sauvegarde cloud ? Les ventes non synchronisées seront perdues.',
+  'settings.restoreDone': 'Sauvegarde cloud restaurée.',
+  'settings.restoreUnavailable': 'Aucune sauvegarde cloud disponible.',
   'settings.about': 'À propos',
   'settings.hour': '{h} h',
   'settings.variants': 'Tailles et prix',
@@ -388,7 +399,8 @@ const fr = {
 
   'status.local': 'Local prêt',
   'status.synced': 'Synchronisé',
-  'status.queue': 'Hors-ligne • En file',
+  'status.queue': 'En attente de synchro',
+  'status.error': 'Erreur de synchro',
 } as const
 
 type CopyKey = keyof typeof fr
@@ -728,6 +740,17 @@ const ar: Record<CopyKey, string> = {
   'settings.connected': 'السحابة متصلة',
   'settings.queue': '{n} في الانتظار',
   'settings.syncNow': 'مزامنة الآن',
+  'settings.syncOk': 'محدّث',
+  'settings.syncPending': 'قيد الإرسال',
+  'settings.syncError': 'خطأ في الحفظ',
+  'settings.syncErrorDetail': 'آخر خطأ: {message}',
+  'settings.lastSync': 'آخر حفظ: {time}',
+  'settings.retry': 'أعد المحاولة',
+  'settings.restoreCloud': 'استرجاع من السحابة',
+  'settings.restoreCloudConfirm':
+    'استبدال بيانات هذا الهاتف بنسخة السحابة؟ المبيعات غير المرسلة ستُفقد.',
+  'settings.restoreDone': 'تم استرجاع نسخة السحابة.',
+  'settings.restoreUnavailable': 'لا توجد نسخة سحابية متاحة.',
   'settings.about': 'حول',
   'settings.hour': '{h} سا',
   'settings.variants': 'المقاسات والأسعار',
@@ -777,7 +800,8 @@ const ar: Record<CopyKey, string> = {
 
   'status.local': 'محلي جاهز',
   'status.synced': 'متزامن',
-  'status.queue': 'بدون اتصال • في الانتظار',
+  'status.queue': 'في انتظار المزامنة',
+  'status.error': 'خطأ في المزامنة',
 }
 
 export type I18nKey = CopyKey

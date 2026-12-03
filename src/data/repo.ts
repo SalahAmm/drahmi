@@ -28,6 +28,17 @@ export interface Snapshot {
   movements: Movement[]
   closings: Closing[]
   outboxPending: number
+  /** ISO timestamp of the last outbox row accepted by the cloud, if any. */
+  lastSyncedAt: string | null
+}
+
+export interface ImportBackupOptions {
+  /**
+   * Re-queue every imported row for upload. Defaults to true for a user
+   * backup restore; pass false for a snapshot that came FROM the cloud, which
+   * would otherwise echo every remote row back into the outbox.
+   */
+  requeue?: boolean
 }
 
 function outboxItem(
@@ -74,6 +85,11 @@ export async function loadSnapshot(): Promise<Snapshot> {
     movements,
     closings,
     outboxPending: outbox.filter((item) => item.syncedAt == null).length,
+    lastSyncedAt: outbox.reduce<string | null>(
+      (latest, item) =>
+        item.syncedAt && (!latest || item.syncedAt > latest) ? item.syncedAt : latest,
+      null,
+    ),
   }
 }
 
@@ -348,13 +364,28 @@ export async function markOutboxSynced(ids: string[]): Promise<void> {
 }
 
 export async function markOutboxFailed(ids: string[], error: string): Promise<void> {
+  await markOutboxFailures(ids.map((id) => ({ id, error })))
+}
+
+/**
+ * Records one failure per outbox row, leaving rows that were never attempted
+ * untouched. Only failed rows get an extra attempt and a `lastError`; rows
+ * pushed successfully are marked with `markOutboxSynced` instead.
+ */
+export async function markOutboxFailures(
+  failures: readonly { id: string; error: string }[],
+): Promise<void> {
+  if (failures.length === 0) return
   const db = await getDb()
   const tx = db.transaction('outbox', 'readwrite')
-  const message = error.slice(0, 280)
-  for (const id of ids) {
-    const item = await tx.store.get(id)
+  for (const failure of failures) {
+    const item = await tx.store.get(failure.id)
     if (item) {
-      tx.store.put({ ...item, attempts: item.attempts + 1, lastError: message })
+      tx.store.put({
+        ...item,
+        attempts: item.attempts + 1,
+        lastError: failure.error.slice(0, 280),
+      })
     }
   }
   await tx.done
@@ -381,7 +412,7 @@ export async function exportBackup(): Promise<string> {
   )
 }
 
-export async function importBackup(raw: string): Promise<void> {
+export async function importBackup(raw: string, options: ImportBackupOptions = {}): Promise<void> {
   const parsed = JSON.parse(raw) as Partial<Snapshot> & { app?: string }
   if (parsed.app !== 'drahmi') throw new Error('Format inconnu')
   const db = await getDb()
@@ -419,7 +450,9 @@ export async function importBackup(raw: string): Promise<void> {
   for (const movement of parsed.movements ?? []) tx.objectStore('movements').put(movement)
   for (const closing of parsed.closings ?? []) tx.objectStore('closings').put(closing)
   await tx.done
-  await requeueAllLocalRecords()
+  // A cloud snapshot is already the source of truth: re-queueing it would push
+  // every remote row back to Postgres. Only a user backup needs the re-upload.
+  if (options.requeue !== false) await requeueAllLocalRecords()
 }
 
 /** After a restore, every record must reach the cloud again. */

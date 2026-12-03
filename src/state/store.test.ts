@@ -1,0 +1,435 @@
+import 'fake-indexeddb/auto'
+
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { OfflineUnlockError, type PushResult, type RemoteSnapshot } from '@/data/adapter'
+import { getDb, SETTINGS_KEY } from '@/data/db'
+import { clearPinVerifier, hasPinVerifier } from '@/data/pin-verifier'
+import { createSale, loadSnapshot, markOutboxSynced } from '@/data/repo'
+import { DEFAULT_SETTINGS } from '@/data/seed'
+import { seedCatalog } from '@/data/seed-runner'
+import type { NewSaleInput, OutboxItem } from '@/domain/types'
+
+const adapterMocks = vi.hoisted(() => ({
+  verifyPin: vi.fn<(pin: string) => Promise<boolean>>(),
+  pushOutbox: vi.fn<(items: OutboxItem[]) => Promise<PushResult>>(),
+  fetchAll: vi.fn<() => Promise<RemoteSnapshot | null>>(),
+}))
+
+vi.mock('@/data/adapter', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/data/adapter')>()
+  return {
+    ...actual,
+    adapter: {
+      kind: 'supabase' as const,
+      label: 'Supabase',
+      verifyPin: adapterMocks.verifyPin,
+      pushOutbox: adapterMocks.pushOutbox,
+      fetchAll: adapterMocks.fetchAll,
+    },
+  }
+})
+
+// Imported after the mock so the store binds to the fake cloud adapter.
+import { useAppStore } from './store'
+
+const PIN = '1234567'
+const OTHER_PIN = '7654321'
+const SESSION_KEY = 'drahmi.session.v1'
+const CLOUD_SESSION_KEY = 'drahmi.supabase.session'
+const LOCK_KEY = 'drahmi.lock.v1'
+
+function saleInput(): NewSaleInput {
+  return {
+    lines: [
+      {
+        productId: null,
+        variantId: null,
+        nameFr: 'Matelas Ortho Confort',
+        nameAr: 'مرتبة طبية مريحة',
+        emblem: 'ortho',
+        sizeLabel: '160×190',
+        unitPriceDa: 38_000,
+        discountDa: 0,
+        costDa: 28_000,
+        qty: 1,
+      },
+    ],
+    clientName: 'Karim',
+    clientPhone: null,
+    note: null,
+    orderState: null,
+    deliveryDate: null,
+    paymentDa: 0,
+    paymentKind: 'avance',
+  }
+}
+
+function outboxItem(id: string): OutboxItem {
+  return {
+    id,
+    entity: 'product',
+    entityId: `product-${id}`,
+    op: 'upsert',
+    payload: { id: `product-${id}` },
+    createdAt: '2026-01-01T10:00:00.000Z',
+    attempts: 0,
+    lastError: null,
+    syncedAt: null,
+  }
+}
+
+function remoteSnapshot(): RemoteSnapshot {
+  const now = '2026-12-01T10:00:00.000Z'
+  return {
+    settings: { ...DEFAULT_SETTINGS, shopName: 'Cloud Shop', onboarded: true, createdAt: now },
+    products: [
+      {
+        id: 'remote-product',
+        nameFr: 'Matelas Cloud',
+        nameAr: 'مرتبة سحابية',
+        family: 'matelas',
+        emblem: 'ortho',
+        pinned: false,
+        sortOrder: 0,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ],
+    variants: [
+      {
+        id: 'remote-variant',
+        productId: 'remote-product',
+        sizeLabel: '160×190',
+        sellPriceDa: 40_000,
+        costPriceDa: 30_000,
+        availability: 'stock',
+        isDefault: true,
+        sortOrder: 0,
+        updatedAt: now,
+      },
+    ],
+    sales: [
+      {
+        id: 'remote-sale',
+        createdAt: now,
+        businessDate: '2026-12-01',
+        clientName: 'Client Cloud',
+        clientPhone: null,
+        note: null,
+        orderState: null,
+        deliveryDate: null,
+        canceledAt: null,
+        cancelReason: null,
+        updatedAt: now,
+      },
+    ],
+    lines: [],
+    payments: [],
+    movements: [],
+    closings: [],
+  }
+}
+
+async function clearDatabase(): Promise<void> {
+  const db = await getDb()
+  const tx = db.transaction(
+    [
+      'products',
+      'variants',
+      'sales',
+      'lines',
+      'payments',
+      'movements',
+      'closings',
+      'outbox',
+      'settings',
+    ],
+    'readwrite',
+  )
+  await Promise.all([
+    tx.objectStore('products').clear(),
+    tx.objectStore('variants').clear(),
+    tx.objectStore('sales').clear(),
+    tx.objectStore('lines').clear(),
+    tx.objectStore('payments').clear(),
+    tx.objectStore('movements').clear(),
+    tx.objectStore('closings').clear(),
+    tx.objectStore('outbox').clear(),
+    tx.objectStore('settings').clear(),
+  ])
+  await tx.done
+}
+
+async function markEverythingSynced(): Promise<void> {
+  const db = await getDb()
+  const items = await db.getAll('outbox')
+  await markOutboxSynced(items.filter((item) => item.syncedAt == null).map((item) => item.id))
+}
+
+beforeEach(async () => {
+  localStorage.clear()
+  clearPinVerifier()
+  await clearDatabase()
+  await seedCatalog()
+
+  adapterMocks.verifyPin.mockReset()
+  adapterMocks.pushOutbox.mockReset()
+  adapterMocks.fetchAll.mockReset()
+  adapterMocks.verifyPin.mockResolvedValue(false)
+  adapterMocks.pushOutbox.mockResolvedValue({ syncedIds: [], failures: [] })
+  adapterMocks.fetchAll.mockResolvedValue(null)
+
+  useAppStore.setState({
+    ready: false,
+    loadError: null,
+    settings: { ...DEFAULT_SETTINGS },
+    products: [],
+    variants: [],
+    sales: [],
+    lines: [],
+    payments: [],
+    movements: [],
+    closings: [],
+    outboxPending: 0,
+    lastSyncedAt: null,
+    syncError: null,
+    unlocked: false,
+    lock: { attempts: 0, until: 0 },
+    adminUntil: null,
+    adapterKind: 'supabase',
+    syncing: false,
+  })
+})
+
+describe('offline unlock', () => {
+  it('creates the verifier only after an online unlock, then accepts it offline', async () => {
+    adapterMocks.verifyPin.mockResolvedValueOnce(true)
+    await expect(useAppStore.getState().unlock(PIN)).resolves.toBe(true)
+    expect(useAppStore.getState().unlocked).toBe(true)
+    expect(localStorage.getItem(SESSION_KEY)).toBe('1')
+    expect(hasPinVerifier()).toBe(true)
+
+    useAppStore.getState().lockNow()
+    expect(hasPinVerifier()).toBe(true)
+
+    adapterMocks.verifyPin.mockRejectedValue(new OfflineUnlockError())
+    await expect(useAppStore.getState().unlock(PIN)).resolves.toBe(true)
+    expect(useAppStore.getState().unlocked).toBe(true)
+    expect(useAppStore.getState().lock).toEqual({ attempts: 0, until: 0 })
+  })
+
+  it('never accepts an offline PIN when no verifier exists, even with a cloud session', async () => {
+    localStorage.setItem(
+      CLOUD_SESSION_KEY,
+      JSON.stringify({
+        access_token: 'token',
+        refresh_token: 'refresh',
+        expires_at: Math.floor(Date.now() / 1000) + 3600,
+        user: { id: 'shop-user' },
+      }),
+    )
+    adapterMocks.verifyPin.mockRejectedValue(new OfflineUnlockError())
+
+    await expect(useAppStore.getState().unlock(PIN)).resolves.toBe(false)
+    expect(useAppStore.getState().unlocked).toBe(false)
+    expect(useAppStore.getState().lock.attempts).toBe(1)
+  })
+
+  it('rejects an offline PIN that does not match the verifier and counts the failure', async () => {
+    adapterMocks.verifyPin.mockResolvedValueOnce(true)
+    await useAppStore.getState().unlock(PIN)
+    useAppStore.getState().lockNow()
+
+    adapterMocks.verifyPin.mockRejectedValue(new OfflineUnlockError())
+    await expect(useAppStore.getState().unlock(OTHER_PIN)).resolves.toBe(false)
+    expect(useAppStore.getState().unlocked).toBe(false)
+    expect(useAppStore.getState().lock.attempts).toBe(1)
+    expect(hasPinVerifier()).toBe(true)
+  })
+
+  it('does not create a verifier from a PIN the cloud rejected', async () => {
+    adapterMocks.verifyPin.mockResolvedValue(false)
+
+    await expect(useAppStore.getState().unlock(OTHER_PIN)).resolves.toBe(false)
+    expect(hasPinVerifier()).toBe(false)
+    expect(useAppStore.getState().lock.attempts).toBe(1)
+  })
+})
+
+describe('unlock lockout', () => {
+  it('locks the keypad after five failed attempts and stops asking the cloud', async () => {
+    adapterMocks.verifyPin.mockResolvedValue(false)
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await useAppStore.getState().unlock(OTHER_PIN)
+    }
+
+    const lock = useAppStore.getState().lock
+    expect(lock.attempts).toBe(5)
+    expect(lock.until).toBeGreaterThan(Date.now())
+    const persisted = JSON.parse(localStorage.getItem(LOCK_KEY) ?? '{}') as { until?: number }
+    expect(persisted.until).toBe(lock.until)
+
+    const callsBefore = adapterMocks.verifyPin.mock.calls.length
+    await expect(useAppStore.getState().unlock(PIN)).resolves.toBe(false)
+    expect(adapterMocks.verifyPin.mock.calls.length).toBe(callsBefore)
+  })
+
+  it('escalates to the five-minute lockout on the tenth failure', async () => {
+    useAppStore.setState({ lock: { attempts: 9, until: 0 } })
+    adapterMocks.verifyPin.mockResolvedValue(false)
+
+    await useAppStore.getState().unlock(OTHER_PIN)
+
+    const lock = useAppStore.getState().lock
+    expect(lock.attempts).toBe(10)
+    expect(lock.until - Date.now()).toBeGreaterThan(4 * 60_000)
+  })
+
+  it('applies the same lockout to the admin gate', async () => {
+    useAppStore.setState({ lock: { attempts: 6, until: Date.now() + 30_000 } })
+
+    await expect(useAppStore.getState().unlockAdmin(PIN)).resolves.toBe(false)
+    expect(adapterMocks.verifyPin).not.toHaveBeenCalled()
+  })
+})
+
+describe('automatic pull gating', () => {
+  it('imports the cloud snapshot on a pristine device', async () => {
+    adapterMocks.fetchAll.mockResolvedValue(remoteSnapshot())
+
+    await useAppStore.getState().init()
+
+    const state = useAppStore.getState()
+    expect(state.ready).toBe(true)
+    expect(adapterMocks.fetchAll).toHaveBeenCalledTimes(1)
+    expect(state.products.map((product) => product.id)).toEqual(['remote-product'])
+    expect(state.sales.map((sale) => sale.id)).toEqual(['remote-sale'])
+    expect(state.settings.shopName).toBe('Cloud Shop')
+    // A cloud snapshot must not echo back into the outbox.
+    expect(state.outboxPending).toBe(0)
+    expect((await loadSnapshot()).outboxPending).toBe(0)
+  })
+
+  it('never pulls while the outbox has pending local work', async () => {
+    const db = await getDb()
+    await db.put('outbox', outboxItem('pending-1'))
+    adapterMocks.fetchAll.mockResolvedValue(remoteSnapshot())
+
+    await useAppStore.getState().init()
+
+    expect(adapterMocks.fetchAll).not.toHaveBeenCalled()
+    expect(useAppStore.getState().products).toHaveLength(7)
+    expect(useAppStore.getState().sales).toHaveLength(0)
+  })
+
+  it('never pulls over local sales', async () => {
+    await createSale(saleInput(), { ...DEFAULT_SETTINGS, dayStartHour: 0 })
+    await markEverythingSynced()
+    adapterMocks.fetchAll.mockResolvedValue(remoteSnapshot())
+
+    await useAppStore.getState().init()
+
+    expect(adapterMocks.fetchAll).not.toHaveBeenCalled()
+    expect(useAppStore.getState().sales).toHaveLength(1)
+  })
+
+  it('never pulls over settings the operator modified', async () => {
+    const db = await getDb()
+    await db.put('settings', { ...DEFAULT_SETTINGS, shopName: 'Ma Boutique' }, SETTINGS_KEY)
+    adapterMocks.fetchAll.mockResolvedValue(remoteSnapshot())
+
+    await useAppStore.getState().init()
+
+    expect(adapterMocks.fetchAll).not.toHaveBeenCalled()
+    expect(useAppStore.getState().settings.shopName).toBe('Ma Boutique')
+  })
+
+  it('never pulls the cloud when unlocking', async () => {
+    adapterMocks.verifyPin.mockResolvedValue(true)
+    adapterMocks.fetchAll.mockResolvedValue(remoteSnapshot())
+
+    await useAppStore.getState().unlock(PIN)
+
+    expect(adapterMocks.fetchAll).not.toHaveBeenCalled()
+    expect(useAppStore.getState().products).toHaveLength(0)
+  })
+})
+
+describe('restoreFromCloud', () => {
+  it('wipes local data and imports the cloud snapshot when explicitly asked', async () => {
+    await createSale(saleInput(), { ...DEFAULT_SETTINGS, dayStartHour: 0 })
+    adapterMocks.fetchAll.mockResolvedValue(remoteSnapshot())
+
+    const restored = await useAppStore.getState().restoreFromCloud()
+
+    expect(restored).toBe(true)
+    const state = useAppStore.getState()
+    expect(state.sales.map((sale) => sale.id)).toEqual(['remote-sale'])
+    expect(state.products.map((product) => product.id)).toEqual(['remote-product'])
+    expect(state.outboxPending).toBe(0)
+    expect(state.syncError).toBeNull()
+  })
+
+  it('keeps local data when no cloud copy is available', async () => {
+    await createSale(saleInput(), { ...DEFAULT_SETTINGS, dayStartHour: 0 })
+    adapterMocks.fetchAll.mockResolvedValue(null)
+
+    const restored = await useAppStore.getState().restoreFromCloud()
+
+    expect(restored).toBe(false)
+    expect(useAppStore.getState().syncError).toBeTruthy()
+    expect((await loadSnapshot()).sales).toHaveLength(1)
+  })
+})
+
+describe('syncNow', () => {
+  it('marks only acknowledged rows and retries the failed ones later', async () => {
+    const db = await getDb()
+    await db.put('outbox', outboxItem('good'))
+    await db.put('outbox', outboxItem('bad'))
+    adapterMocks.pushOutbox.mockResolvedValueOnce({
+      syncedIds: ['good'],
+      failures: [{ id: 'bad', error: 'Envoi products refusé (400)' }],
+    })
+
+    await useAppStore.getState().syncNow()
+
+    let outbox = await db.getAll('outbox')
+    expect(outbox.find((item) => item.id === 'good')?.syncedAt).toBeTruthy()
+    expect(outbox.find((item) => item.id === 'bad')?.syncedAt).toBeNull()
+    expect(outbox.find((item) => item.id === 'bad')?.attempts).toBe(1)
+    expect(outbox.find((item) => item.id === 'bad')?.lastError).toContain('400')
+    expect(useAppStore.getState().syncing).toBe(false)
+    expect(useAppStore.getState().syncError).toContain('400')
+    expect(useAppStore.getState().lastSyncedAt).toBeTruthy()
+    expect(useAppStore.getState().outboxPending).toBe(1)
+
+    adapterMocks.pushOutbox.mockResolvedValueOnce({ syncedIds: ['bad'], failures: [] })
+    await useAppStore.getState().syncNow()
+
+    outbox = await db.getAll('outbox')
+    expect(outbox.every((item) => item.syncedAt != null)).toBe(true)
+    expect(useAppStore.getState().syncError).toBeNull()
+    expect(useAppStore.getState().outboxPending).toBe(0)
+    expect(adapterMocks.pushOutbox).toHaveBeenLastCalledWith([
+      expect.objectContaining({ id: 'bad' }),
+    ])
+  })
+
+  it('does not throw when every row fails, and records the error for the UI', async () => {
+    const db = await getDb()
+    await db.put('outbox', outboxItem('first'))
+    adapterMocks.pushOutbox.mockResolvedValue({
+      syncedIds: [],
+      failures: [{ id: 'first', error: 'Hors ligne' }],
+    })
+
+    await expect(useAppStore.getState().syncNow()).resolves.toBeUndefined()
+
+    expect(useAppStore.getState().syncError).toBe('Hors ligne')
+    expect(useAppStore.getState().lastSyncedAt).toBeNull()
+    expect((await db.get('outbox', 'first'))?.attempts).toBe(1)
+  })
+})

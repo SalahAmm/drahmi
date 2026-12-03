@@ -1,0 +1,63 @@
+﻿name: Cloud backup
+
+on:
+  schedule:
+    # Every night at 02:25 UTC (03:25 in Algeria, UTC+1). GitHub may delay it.
+    - cron: '25 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-backup
+  cancel-in-progress: false
+
+jobs:
+  export:
+    name: Export Supabase tables to JSON
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # A green run with a notice is the expected state for forks and fresh
+      # repositories: the backup simply has nothing to export.
+      - name: Check backup secrets
+        id: secrets
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          if [ -z "${SUPABASE_URL}" ] || [ -z "${SUPABASE_SERVICE_ROLE_KEY}" ]; then
+            echo "::notice title=Cloud backup skipped::SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY is not configured; nothing to export."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Export tables to JSON
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: node scripts/backup-cloud.mjs
+
+      # Private artifact, kept 30 days: the day's restore point lives here.
+      - name: Upload backup artifact
+        if: steps.secrets.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloud-backup-${{ github.run_number }}
+          path: .backups/backup-*.json
+          # .backups is a hidden folder: upload-artifact skips hidden files
+          # unless this is enabled.
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30

@@ -47,11 +47,26 @@ export function MoneyDual({
 export function StatusPill() {
   const outboxPending = useAppStore((state) => state.outboxPending)
   const adapterKind = useAppStore((state) => state.adapterKind)
+  const syncError = useAppStore((state) => state.syncError)
+  const syncing = useAppStore((state) => state.syncing)
   const { t } = useI18n()
 
-  const state = adapterKind === 'local' ? 'local' : outboxPending > 0 ? 'queue' : 'synced'
+  const state =
+    adapterKind === 'local'
+      ? 'local'
+      : syncError
+        ? 'error'
+        : outboxPending > 0 || syncing
+          ? 'queue'
+          : 'synced'
   const label = t(
-    state === 'queue' ? 'status.queue' : state === 'synced' ? 'status.synced' : 'status.local',
+    state === 'error'
+      ? 'status.error'
+      : state === 'queue'
+        ? 'status.queue'
+        : state === 'synced'
+          ? 'status.synced'
+          : 'status.local',
   )
 
   return (
@@ -59,7 +74,11 @@ export function StatusPill() {
       <span
         className={cn(
           'size-1.5 rounded-full',
-          state === 'queue' ? 'bg-capital-bright' : 'bg-fayda-bright',
+          state === 'error'
+            ? 'bg-perte'
+            : state === 'queue'
+              ? 'bg-capital-bright'
+              : 'bg-fayda-bright',
         )}
       />
       {label}

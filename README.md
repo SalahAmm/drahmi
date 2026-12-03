@@ -70,7 +70,7 @@ src/
 ├── features/       # auth, install, onboarding, sell, journal, insights, settings
 ├── i18n/           # dictionnaire FR/AR typé
 └── state/          # store zustand + hooks de sélection
-api/                # /api/verify-pin (Vercel Edge, PBKDF2 + session Supabase)
+api/                # /api/verify-pin (Edge: PBKDF2 + rate limit) et /api/health
 supabase/           # migrations + seed + RLS
 scripts/            # icônes PWA, hash du code, QA Playwright
 docs/adr/           # décisions d'architecture
@@ -90,5 +90,6 @@ Toutes les sommes sont des **entiers de dinars**. Le coût est **snapshoté** su
 - [GLOSSARY.md](./GLOSSARY.md) — vocabulaire métier
 - [docs/adr/](./docs/adr/README.md) — décisions structurantes
 - [DEPLOY_CHECKLIST.md](./DEPLOY_CHECKLIST.md) — Supabase + Vercel + iPhone
+- [docs/runbook.md](./docs/runbook.md) — exploitation, sauvegardes, rollback, incidents
 
 Dépôt privé, sans licence publique.

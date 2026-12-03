@@ -153,6 +153,10 @@ function SettingsContent({ onClose }: { onClose: () => void }) {
   const variants = useAppStore((state) => state.variants)
   const outboxPending = useAppStore((state) => state.outboxPending)
   const adapterKind = useAppStore((state) => state.adapterKind)
+  const syncing = useAppStore((state) => state.syncing)
+  const syncError = useAppStore((state) => state.syncError)
+  const lastSyncedAt = useAppStore((state) => state.lastSyncedAt)
+  const restoreFromCloud = useAppStore((state) => state.restoreFromCloud)
   const updateSettings = useAppStore((state) => state.updateSettings)
   const exportBackup = useAppStore((state) => state.exportBackup)
   const importBackup = useAppStore((state) => state.importBackup)
@@ -163,6 +167,7 @@ function SettingsContent({ onClose }: { onClose: () => void }) {
 
   const [editing, setEditing] = useState<{ product: Product | null } | null>(null)
   const [confirmReset, setConfirmReset] = useState(false)
+  const [confirmRestore, setConfirmRestore] = useState(false)
   const [pendingImport, setPendingImport] = useState<string | null>(null)
   const [shopName, setShopName] = useState(settings.shopName)
   const [floatInput, setFloatInput] = useState(String(settings.floatDa))
@@ -429,19 +434,104 @@ function SettingsContent({ onClose }: { onClose: () => void }) {
                 </span>
               )}
             </div>
+
             {adapterKind === 'supabase' && (
-              <button
-                type="button"
-                onClick={() =>
-                  void syncNow().then(() =>
-                    toastManager.add({ title: t('toast.saved'), type: 'success' }),
-                  )
-                }
-                className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-secondary text-caption font-semibold"
-              >
-                <RefreshCwIcon className="size-4" aria-hidden="true" />
-                {t('settings.syncNow')}
-              </button>
+              <>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={cn(
+                      'size-2 rounded-full',
+                      syncError
+                        ? 'bg-perte'
+                        : outboxPending > 0 || syncing
+                          ? 'bg-capital-bright'
+                          : 'bg-fayda-bright',
+                    )}
+                  />
+                  <span className="text-caption font-semibold">
+                    {syncError
+                      ? t('settings.syncError')
+                      : outboxPending > 0 || syncing
+                        ? t('settings.syncPending')
+                        : t('settings.syncOk')}
+                  </span>
+                  {lastSyncedAt && !syncError && (
+                    <span className="ms-auto text-[0.625rem] tabular-nums text-faint-foreground">
+                      {t('settings.lastSync', {
+                        time: new Date(lastSyncedAt).toLocaleTimeString(
+                          lang === 'ar' ? 'ar-DZ' : 'fr-FR',
+                          { hour: '2-digit', minute: '2-digit' },
+                        ),
+                      })}
+                    </span>
+                  )}
+                </div>
+
+                {syncError && (
+                  <p className="rounded-lg bg-perte-soft px-2.5 py-2 text-[0.6875rem] leading-snug text-perte">
+                    {t('settings.syncErrorDetail', { message: syncError.slice(0, 140) })}
+                  </p>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    void syncNow().then(() => {
+                      const error = useAppStore.getState().syncError
+                      toastManager.add({
+                        title: error ? t('toast.error') : t('toast.saved'),
+                        type: error ? 'error' : 'success',
+                      })
+                    })
+                  }
+                  className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-secondary text-caption font-semibold"
+                >
+                  <RefreshCwIcon className="size-4" aria-hidden="true" />
+                  {t('settings.syncNow')}
+                </button>
+
+                {confirmRestore ? (
+                  <div className="flex flex-col gap-2 rounded-xl bg-perte-soft p-3">
+                    <p className="text-[0.75rem] font-medium leading-snug text-perte">
+                      {t('settings.restoreCloudConfirm')}
+                    </p>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRestore(false)}
+                        className="h-10 flex-1 rounded-lg bg-card text-caption font-semibold"
+                      >
+                        {t('common.cancel')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmRestore(false)
+                          void restoreFromCloud().then((ok) => {
+                            toastManager.add({
+                              title: ok
+                                ? t('settings.restoreDone')
+                                : t('settings.restoreUnavailable'),
+                              type: ok ? 'success' : 'error',
+                            })
+                          })
+                        }}
+                        className="h-10 flex-1 rounded-lg bg-perte text-caption font-semibold text-white"
+                      >
+                        {t('settings.restoreCloud')}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRestore(true)}
+                    className="h-10 rounded-xl bg-secondary text-[0.75rem] font-semibold text-muted-foreground"
+                  >
+                    {t('settings.restoreCloud')}
+                  </button>
+                )}
+              </>
             )}
           </Card>
 
