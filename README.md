@@ -16,7 +16,7 @@
 ## Ce que fait l'application
 
 - **Vendre** â€” cockpit du jour (_Fayda nette_, _Caisse encaissée_, _Ras El Mal_), catalogue par familles, feuille de vente avec tailles en un tap, steppers de négociation, marge en direct, garde-fou _Perte_, paiement comptant ou _Avance / Sur Commande_, annulation immédiate.
-- **Journal** â€” _Caisse Attendue_ du tiroir, _Ã€ encaisser_ (avances et restes), _Sorties Caisse_ en deux taps, clôture avec comptage et écart, détail de vente, coÃ»t à saisir, échange de taille, remboursement.
+- **Journal** — _Caisse Attendue_ du tiroir, _À encaisser_ (avances et restes), _Sorties Caisse_ en deux taps, clôture avec comptage et écart, détail de vente, coût à saisir, échange de taille, remboursement, livraison.
 - **Bilans** â€” phrase claire « Aujourd'hui, vous avez gagné â€¦ », pont Ventes/Encaissé/Ras El Mal/Sorties, graphique lisible Caisse vs Fayda par jour, archive **Chaque article vendu** (toutes les lignes, même hors catalogue ou produit supprimé), classements.
 - **Réglages** â€” catalogue complet (familles, tailles, prix, _Ras El Mal_), langue ðŸ‡«ðŸ‡·/ðŸ‡¸ðŸ‡¦, thème clair/sombre/système, devise principale DA/MLAYEN, fond de caisse, sauvegarde JSON, inspecteur de synchronisation.
 - **Hors-ligne d'abord** â€” chaque écriture est persistée dans IndexedDB en quelques millisecondes puis poussée par une outbox idempotente. Le réseau n'est jamais dans le chemin d'une vente.
@@ -72,7 +72,7 @@ DEPLOY_CHECKLIST.md # mise en ligne en 5 minutes
 
 ## Règles non négociables
 
-Toutes les sommes sont des **entiers de dinars**. Le coÃ»t est **snapshoté** sur chaque ligne de vente : modifier le catalogue demain ne réécrit jamais la _Fayda_ d'hier. Les ventes et paiements sont immuables ; une correction produit un événement traçable. Le mode _Perte_ avertit et demande une confirmation longue + un motif, mais ne bloque jamais une vente.
+Toutes les sommes sont des **entiers de dinars**. Le coût est **snapshoté** sur chaque ligne de vente : modifier le catalogue demain ne réécrit jamais la _Fayda_ d'hier. Les ventes et paiements sont immuables ; une annulation crée un mouvement de remboursement et retire la vente des totaux, sans jamais rejouer la marge.
 
 ## Documentation
 
