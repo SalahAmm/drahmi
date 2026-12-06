@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   buildSaleViews,
@@ -78,6 +78,16 @@ function payment(
 
 const TODAY = '2026-12-03'
 const YESTERDAY = '2026-12-02'
+
+// `computeChartBuckets` derives "today" from the wall clock, so the fixtures
+// above only mean anything with the clock pinned to their day.
+beforeEach(() => {
+  vi.useFakeTimers({ now: new Date('2026-12-03T12:00:00.000Z') })
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 const sales: Sale[] = [
   sale({ id: 's1', businessDate: TODAY }),
