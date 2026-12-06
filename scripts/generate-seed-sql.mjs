@@ -10,11 +10,12 @@ const catalogue = JSON.parse(await readFile(path.join(root, 'src/data/catalogue.
 
 const uuid = (suffix) => `00000000-0000-4000-8000-${String(suffix).padStart(12, '0')}`
 const sqlString = (value) => `'${String(value).replaceAll("'", "''")}'`
+const familyOf = (model) => model.family ?? 'matelas'
 
 const productRows = catalogue.models
   .map((model, index) => {
     const id = uuid(101 + index)
-    return `    (${sqlString(id)}::uuid, ${sqlString(model.fr)}, ${sqlString(model.ar)}, 'matelas', ${sqlString(model.emblem)}, false, ${index})`
+    return `    (${sqlString(id)}::uuid, ${sqlString(model.fr)}, ${sqlString(model.ar)}, ${sqlString(familyOf(model))}, ${sqlString(model.emblem)}, false, ${index})`
   })
   .join(',\n')
 
@@ -22,20 +23,27 @@ const variantRows = []
 let variantIndex = 0
 for (const [modelIndex, model] of catalogue.models.entries()) {
   const productId = uuid(101 + modelIndex)
+  const availability = model.availability ?? 'stock'
   for (const [sizeIndex, size] of catalogue.sizes.entries()) {
-    const id = uuid(201 + variantIndex)
+    // A blank size means the model is not offered in it: no row, no guess.
     const price = model.prices[sizeIndex]
+    if (price == null) continue
+    const id = uuid(201 + variantIndex)
     variantRows.push(
-      `    (${sqlString(id)}::uuid, ${sqlString(productId)}::uuid, ${sqlString(size)}, ${price}::bigint, null::bigint, 'stock', ${sizeIndex === catalogue.defaultSizeIndex}, ${sizeIndex})`,
+      `    (${sqlString(id)}::uuid, ${sqlString(productId)}::uuid, ${sqlString(size)}, ${price}::bigint, null::bigint, ${sqlString(availability)}, ${sizeIndex === catalogue.defaultSizeIndex}, ${sizeIndex})`,
     )
     variantIndex += 1
   }
 }
 
-const seed = `-- Drahmi — starter catalogue: My Life Mattress (12 models × 5 sizes).
+const mattressCount = catalogue.models.filter((model) => familyOf(model) === 'matelas').length
+const bedCount = catalogue.models.filter((model) => familyOf(model) === 'lits').length
+
+const seed = `-- Drahmi — starter catalogue: My Life Mattress ${mattressCount} matelas + ${bedCount} lits
+-- ${catalogue.models.length} modèles, ${variantRows.length} tailles (catalogue.json v${catalogue.version}).
 -- Requires the single shop user to exist (Supabase Auth → Users → Add user).
--- Idempotent for a fresh database. Production existing catalogues are replaced
--- by scripts/apply-catalogue.mjs, not by this file.
+-- Idempotent by id. An existing production catalogue is completed on the device
+-- by mergeCatalogue() and pushed through the outbox, not by this file.
 --
 -- All purchase costs are intentionally NULL ("Coût à définir"): only the shop
 -- owner knows them. Fayda stays pending until he enters his costs in Réglages.
@@ -92,4 +100,6 @@ on conflict (id) do nothing;
 `
 
 await writeFile(path.join(root, 'supabase/seed.sql'), seed, 'utf8')
-console.log(`seed.sql written: ${catalogue.models.length} products, ${variantRows.length} variants`)
+console.log(
+  `seed.sql written: ${catalogue.models.length} products (${mattressCount} matelas, ${bedCount} lits), ${variantRows.length} variants`,
+)

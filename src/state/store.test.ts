@@ -307,12 +307,36 @@ describe('automatic pull gating', () => {
     const state = useAppStore.getState()
     expect(state.ready).toBe(true)
     expect(adapterMocks.fetchAll).toHaveBeenCalledTimes(1)
-    expect(state.products.map((product) => product.id)).toEqual(['remote-product'])
+    expect(state.products.map((product) => product.id)).toContain('remote-product')
     expect(state.sales.map((sale) => sale.id)).toEqual(['remote-sale'])
     expect(state.settings.shopName).toBe('Cloud Shop')
-    // A cloud snapshot must not echo back into the outbox.
-    expect(state.outboxPending).toBe(0)
-    expect((await loadSnapshot()).outboxPending).toBe(0)
+    // The import replaced the local catalogue, so the bundled models it lacked
+    // are merged back and queued — but the imported rows themselves must never
+    // echo back into the outbox.
+    const db = await getDb()
+    const queued = (await db.getAll('outbox')).filter((item) => item.syncedAt == null)
+    expect(
+      queued.some((item) => item.entityId === 'remote-product' || item.entityId === 'remote-sale'),
+    ).toBe(false)
+    expect(state.products).toHaveLength(31)
+    expect(state.products.filter((product) => product.family === 'lits')).toHaveLength(18)
+    expect(state.outboxPending).toBe(144)
+  })
+
+  it('completes a cloud snapshot that predates the bed catalogue', async () => {
+    adapterMocks.fetchAll.mockResolvedValue(remoteSnapshot())
+
+    await useAppStore.getState().init()
+    // A second boot must not duplicate the models the first one completed.
+    await useAppStore.getState().init()
+
+    const state = useAppStore.getState()
+    expect(adapterMocks.fetchAll).toHaveBeenCalledTimes(1)
+    expect(state.products).toHaveLength(31)
+    expect(state.products.filter((product) => product.family === 'lits')).toHaveLength(18)
+    expect(state.products.find((product) => product.nameFr === 'Niva')?.id).toBe(
+      '00000000-0000-4000-8000-000000000113',
+    )
   })
 
   it('never pulls while the outbox has pending local work', async () => {
@@ -323,7 +347,7 @@ describe('automatic pull gating', () => {
     await useAppStore.getState().init()
 
     expect(adapterMocks.fetchAll).not.toHaveBeenCalled()
-    expect(useAppStore.getState().products).toHaveLength(12)
+    expect(useAppStore.getState().products).toHaveLength(30)
     expect(useAppStore.getState().sales).toHaveLength(0)
   })
 

@@ -11,7 +11,7 @@ import { clearPinVerifier, storePinVerifier, verifyPinLocally } from '@/data/pin
 import * as repo from '@/data/repo'
 import type { Snapshot } from '@/data/repo'
 import { DEFAULT_SETTINGS } from '@/data/seed'
-import { ensureSeeded } from '@/data/seed-runner'
+import { ensureSeeded, mergeCatalogue } from '@/data/seed-runner'
 import type {
   Closing,
   Movement,
@@ -256,9 +256,19 @@ export const useAppStore = create<AppState>()((set, get) => {
         const remote = await adapter.fetchAll().catch(() => null)
         if (remote && remote.products.length > 0) {
           await applyRemoteSnapshot(remote)
+          // The cloud catalogue may predate the bundled one: completing the
+          // device here keeps the first online unlock consistent with `init`.
+          await mergeCatalogue()
           await reload()
         }
       }
+    }
+    // A catalogue merge done while the app was locked waits for this moment:
+    // the cloud session is proven, so pending rows can finally be pushed.
+    if (outcome === 'online' && adapter.kind === 'supabase' && get().outboxPending > 0) {
+      void get()
+        .syncNow()
+        .catch(() => undefined)
     }
   }
 
@@ -293,6 +303,13 @@ export const useAppStore = create<AppState>()((set, get) => {
             snapshot = await repo.loadSnapshot()
           }
         }
+        // Deliver the models added to the bundled catalogue since this device
+        // was seeded. Runs after the import gate so a cloud catalogue that
+        // predates the bundled one is completed too, not just a local seed.
+        // Local-first: rows land in IndexedDB now, the outbox sends them later.
+        if ((await mergeCatalogue()) > 0) {
+          snapshot = await repo.loadSnapshot()
+        }
         set({
           ...snapshot,
           ready: true,
@@ -302,6 +319,9 @@ export const useAppStore = create<AppState>()((set, get) => {
           adapterKind: adapter.kind,
           syncError: null,
         })
+        // A merge may have queued catalogue rows; drain them once the operator
+        // is already inside the app (a locked start syncs right after unlock).
+        if (get().unlocked) autoSync()
       } catch (error) {
         set({
           ready: true,

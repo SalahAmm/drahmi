@@ -17,7 +17,7 @@
 
 ## Ce que fait l'application
 
-- **Vendre** — cockpit du jour (_Fayda nette_, _Caisse encaissée_, _Ras El Mal_), catalogue **My Life Mattress** (12 modèles × 5 tailles), feuille de vente avec tailles en un tap, steppers de négociation, marge en direct, garde-fou _Perte_, paiement comptant ou _Avance / Sur Commande_, annulation immédiate.
+- **Vendre** — cockpit du jour (_Fayda nette_, _Caisse encaissée_, _Ras El Mal_), catalogue **My Life Mattress** (12 matelas × 5 tailles + 18 lits × 4 tailles), feuille de vente avec tailles en un tap, steppers de négociation, marge en direct, garde-fou _Perte_, paiement comptant ou _Avance / Sur Commande_, annulation immédiate.
 - **Journal** — _Caisse Attendue_ du tiroir, _À encaisser_ (avances et restes), _Sorties Caisse_ en deux taps, clôture avec comptage et écart, détail de vente, coût à saisir, échange de taille, remboursement, livraison.
 - **Bilans** — phrase claire « Aujourd'hui, vous avez gagné … », pont Ventes/Encaissé/Ras El Mal/Sorties, graphique lisible Caisse vs Fayda par jour, archive **Chaque article vendu** (toutes les lignes, même hors catalogue ou produit supprimé), classements.
 - **Réglages** — catalogue complet (familles, tailles, prix, _Ras El Mal_), **changement du code d’accès**, langue 🇫🇷/🇸🇦, thème clair/sombre/système, devise principale DA/MLAYEN, fond de caisse, sauvegarde JSON, inspecteur de synchronisation.

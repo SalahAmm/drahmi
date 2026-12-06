@@ -91,8 +91,8 @@ describe('local repository', () => {
 
   it('seeds the Algerian catalog once', async () => {
     const snapshot = await loadSnapshot()
-    expect(snapshot.products).toHaveLength(12)
-    expect(snapshot.variants.length).toBeGreaterThanOrEqual(60)
+    expect(snapshot.products).toHaveLength(30)
+    expect(snapshot.variants.length).toBeGreaterThanOrEqual(114)
     expect(snapshot.outboxPending).toBe(0)
   })
 

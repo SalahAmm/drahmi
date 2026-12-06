@@ -19,6 +19,12 @@ export interface Settings {
   onboarded: boolean
   createdAt: string
   version: number
+  /**
+   * Last bundled catalogue version merged into this device. Device-local only
+   * (never pushed to the cloud); absent on older backups, which simply makes
+   * the next merge run.
+   */
+  catalogueVersion?: number
 }
 
 export interface Product {

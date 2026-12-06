@@ -72,7 +72,7 @@ Tu peux aussi corriger une vente déjà passée : Journal → la vente → **Co�
 - **Résultat rêvé** : « Ce soir je sais combien j'ai gagné et combien il y a dans le tiroir. »
 - **Certitude** : chaque vente est enregistrée, même hors ligne, puis sauvegardée dans Supabase.
 - **Délai** : 3 taps, pas de clavier pour le prix, code en 6 chiffres.
-- **Effort** : catalogue prêt, 12 matelas, 5 tailles, français simple + arabe, grands boutons.
+- **Effort** : catalogue prêt, 12 matelas et 18 lits, 4 à 5 tailles, français simple + arabe, grands boutons.
 
 C'est pour ça que l'application ne demande pas de calcul mental : elle enlève le temps et l'effort, et rend le résultat certain. C'est exactement ce qui fait qu'on l'utilise tous les jours.
 

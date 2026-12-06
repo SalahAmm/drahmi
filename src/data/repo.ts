@@ -4,7 +4,6 @@ import type {
   Movement,
   MovementCategory,
   NewSaleInput,
-  OutboxItem,
   Payment,
   PaymentKind,
   Product,
@@ -15,6 +14,7 @@ import type {
 } from '@/domain/types'
 
 import { getDb, SETTINGS_KEY } from './db'
+import { outboxItem } from './outbox'
 import { DEFAULT_SETTINGS } from './seed'
 import { seedCatalog } from './seed-runner'
 
@@ -39,25 +39,6 @@ export interface ImportBackupOptions {
    * would otherwise echo every remote row back into the outbox.
    */
   requeue?: boolean
-}
-
-function outboxItem(
-  entity: string,
-  entityId: string,
-  op: 'upsert' | 'delete',
-  payload: unknown,
-): OutboxItem {
-  return {
-    id: crypto.randomUUID(),
-    entity,
-    entityId,
-    op,
-    payload,
-    createdAt: new Date().toISOString(),
-    attempts: 0,
-    lastError: null,
-    syncedAt: null,
-  }
 }
 
 export async function loadSnapshot(): Promise<Snapshot> {

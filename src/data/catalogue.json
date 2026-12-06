@@ -1,79 +1,235 @@
 {
-  "version": 2,
+  "version": 3,
   "sizes": ["90×190", "120×190", "140×190", "160×190", "180×200"],
   "defaultSizeIndex": 3,
   "models": [
     {
       "fr": "Vitality",
       "ar": "فيتاليتي",
+      "family": "matelas",
       "emblem": "springs",
       "prices": [14800, 25500, 32000, 42000, 48000]
     },
     {
       "fr": "Lombostat",
       "ar": "لومبوستات",
+      "family": "matelas",
       "emblem": "ortho",
       "prices": [39000, 48000, 59000, 66000, 72000]
     },
     {
       "fr": "Dynamic",
       "ar": "ديناميك",
+      "family": "matelas",
       "emblem": "springs",
       "prices": [44000, 58000, 64000, 72000, 79000]
     },
     {
       "fr": "Ortho Best",
       "ar": "أورثو بست",
+      "family": "matelas",
       "emblem": "ortho",
       "prices": [48000, 68000, 73000, 82000, 88000]
     },
     {
       "fr": "Magister",
       "ar": "ماجيستر",
+      "family": "matelas",
       "emblem": "springs",
       "prices": [47000, 65000, 72000, 76000, 86000]
     },
     {
       "fr": "Lombago Stop",
       "ar": "لومباغو ستوب",
+      "family": "matelas",
       "emblem": "ortho",
       "prices": [46000, 65000, 69000, 73000, 79000]
     },
     {
       "fr": "Soft Wave",
       "ar": "سوفت ويف",
+      "family": "matelas",
       "emblem": "springs",
       "prices": [29000, 35000, 45000, 49000, 58000]
     },
     {
       "fr": "Visco Life",
       "ar": "فيسكو لايف",
+      "family": "matelas",
       "emblem": "custom",
       "prices": [42000, 62000, 66000, 72000, 79000]
     },
     {
       "fr": "Magic Life",
       "ar": "ماجيك لايف",
+      "family": "matelas",
       "emblem": "custom",
       "prices": [47000, 68000, 72000, 78000, 88000]
     },
     {
       "fr": "Otho Spine",
       "ar": "أوثو سباين",
+      "family": "matelas",
       "emblem": "ortho",
       "prices": [52000, 76000, 79000, 88000, 98000]
     },
     {
       "fr": "El Fakhama",
       "ar": "الفخامة",
+      "family": "matelas",
       "emblem": "custom",
       "prices": [68000, 108000, 115000, 118000, 128000]
     },
     {
       "fr": "El Assala",
       "ar": "الأصالة",
+      "family": "matelas",
       "emblem": "custom",
       "prices": [88000, 118000, 142000, 148000, 158000]
+    },
+    {
+      "fr": "Niva",
+      "ar": "نيفا",
+      "family": "lits",
+      "emblem": "sommier",
+      "availability": "commande",
+      "prices": [null, null, null, 87000, 97000]
+    },
+    {
+      "fr": "HK",
+      "ar": "إتش كي",
+      "family": "lits",
+      "emblem": "sommier",
+      "availability": "commande",
+      "prices": [54000, 64000, null, 102000, 108000]
+    },
+    {
+      "fr": "PLAZMA",
+      "ar": "بلازما",
+      "family": "lits",
+      "emblem": "sommier",
+      "availability": "commande",
+      "prices": [null, null, null, 108000, 114000]
+    },
+    {
+      "fr": "2TETE",
+      "ar": "دو تيت",
+      "family": "lits",
+      "emblem": "sommier",
+      "availability": "commande",
+      "prices": [54000, 64000, null, 87000, 97000]
+    },
+    {
+      "fr": "Vénus",
+      "ar": "فينوس",
+      "family": "lits",
+      "emblem": "sommier",
+      "availability": "commande",
+      "prices": [null, null, null, 108000, 114000]
+    },
+    {
+      "fr": "Piano +",
+      "ar": "بيانو بلس",
+      "family": "lits",
+      "emblem": "sommier",
+      "availability": "commande",
+      "prices": [54000, 64000, null, 87000, 97000]
+    },
+    {
+      "fr": "LUCA +",
+      "ar": "لوكا بلس",
+      "family": "lits",
+      "emblem": "sommier",
+      "availability": "commande",
+      "prices": [null, null, null, 104000, 114000]
+    },
+    {
+      "fr": "Piano Lux",
+      "ar": "بيانو لوكس",
+      "family": "lits",
+      "emblem": "sommier",
+      "availability": "commande",
+      "prices": [48000, 58000, null, 87000, 97000]
+    },
+    {
+      "fr": "NOVA",
+      "ar": "نوفا",
+      "family": "lits",
+      "emblem": "sommier",
+      "availability": "commande",
+      "prices": [null, null, null, 128000, 135000]
+    },
+    {
+      "fr": "LUCA",
+      "ar": "لوكا",
+      "family": "lits",
+      "emblem": "sommier",
+      "availability": "commande",
+      "prices": [null, null, null, 104000, 114000]
+    },
+    {
+      "fr": "Luxury",
+      "ar": "لوكسوري",
+      "family": "lits",
+      "emblem": "sommier",
+      "availability": "commande",
+      "prices": [54000, 64000, null, 87000, 97000]
+    },
+    {
+      "fr": "BONDA",
+      "ar": "بوندا",
+      "family": "lits",
+      "emblem": "sommier",
+      "availability": "commande",
+      "prices": [null, null, null, 108000, 114000]
+    },
+    {
+      "fr": "Piano Pro",
+      "ar": "بيانو برو",
+      "family": "lits",
+      "emblem": "sommier",
+      "availability": "commande",
+      "prices": [54000, 64000, null, 87000, 97000]
+    },
+    {
+      "fr": "Flèche",
+      "ar": "فلاش",
+      "family": "lits",
+      "emblem": "sommier",
+      "availability": "commande",
+      "prices": [54000, 64000, null, 87000, 97000]
+    },
+    {
+      "fr": "IMO",
+      "ar": "إيمو",
+      "family": "lits",
+      "emblem": "sommier",
+      "availability": "commande",
+      "prices": [54000, 64000, null, 87000, 97000]
+    },
+    {
+      "fr": "Piano",
+      "ar": "بيانو",
+      "family": "lits",
+      "emblem": "sommier",
+      "availability": "commande",
+      "prices": [54000, 64000, null, 87000, 97000]
+    },
+    {
+      "fr": "PRADA",
+      "ar": "برادا",
+      "family": "lits",
+      "emblem": "sommier",
+      "availability": "commande",
+      "prices": [null, null, null, 118000, 135000]
+    },
+    {
+      "fr": "ADIDAS",
+      "ar": "أديداس",
+      "family": "lits",
+      "emblem": "sommier",
+      "availability": "commande",
+      "prices": [null, null, null, 108000, 114000]
     }
   ]
 }
