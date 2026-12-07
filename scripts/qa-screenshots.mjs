@@ -7,7 +7,7 @@
  * to `.qa-screenshots/` (gitignored).
  */
 import { spawn } from 'node:child_process'
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 import { chromium } from '@playwright/test'
@@ -136,6 +136,31 @@ async function openProduct(page, name) {
   await page.waitForTimeout(500)
 }
 
+/**
+ * Downloads the "Bilan des ventes" PDF through the real UI and records its
+ * magic bytes, so a broken or empty document fails QA instead of shipping.
+ */
+async function downloadReportPdf(page, filename) {
+  const downloadPromise = page.waitForEvent('download', { timeout: 60_000 })
+  await page
+    .getByRole('button', { name: /Télécharger le PDF|تحميل ملف PDF/ })
+    .first()
+    .click()
+  const download = await downloadPromise
+  const target = path.join(OUT, filename)
+  await download.saveAs(target)
+  const bytes = await readFile(target)
+  const text = bytes.toString('latin1')
+  results.push({
+    label: `pdf-${filename}`,
+    bytes: bytes.length,
+    header: text.slice(0, 5),
+    pages: (text.match(/\/Type \/Page[^s]/g) ?? []).length,
+    a4: /\/MediaBox \[0 0 595\.28 841\.89\]/.test(text),
+    filename: download.suggestedFilename(),
+  })
+}
+
 async function runPass(browser, options) {
   const { width, height, theme, lang = 'fr', canonical } = options
   const context = await browser.newContext({
@@ -253,6 +278,17 @@ async function runPass(browser, options) {
     await page.waitForTimeout(300)
     await measure(page, 'bilans-390-light')
 
+    await page
+      .getByRole('button', { name: /Bilan des ventes/ })
+      .first()
+      .click()
+    await page.waitForTimeout(800)
+    await shot(page, '11e-bilan-ventes-light')
+    await measure(page, 'report-390-light')
+    await downloadReportPdf(page, 'bilan-ventes-fr.pdf')
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(400)
+
     await page.getByRole('button', { name: 'Réglages' }).click()
     await page.getByText('Entrez votre code').waitFor({ timeout: 10_000 })
     await tapPin(page, '123456')
@@ -280,6 +316,15 @@ async function runPass(browser, options) {
     await page.screenshot({ path: path.join(OUT, '12b-bilans-sold-items-dark.png') })
     await page.evaluate(() => window.scrollTo(0, 0))
     await measure(page, 'bilans-390-dark')
+
+    await page
+      .getByRole('button', { name: /Bilan des ventes/ })
+      .first()
+      .click()
+    await page.waitForTimeout(800)
+    await shot(page, '12c-bilan-ventes-dark')
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(400)
   }
 
   if (canonical && theme === 'light' && lang === 'fr') {
@@ -298,6 +343,15 @@ async function runPass(browser, options) {
     await page.waitForTimeout(700)
     await shot(page, '16-bilans-overview-ar')
     await measure(page, 'bilans-390-ar')
+    await page
+      .getByRole('button', { name: /حصيلة المبيعات/ })
+      .first()
+      .click()
+    await page.waitForTimeout(800)
+    await shot(page, '16c-bilan-ventes-ar')
+    await downloadReportPdf(page, 'bilan-ventes-ar.pdf')
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(400)
     await page.getByRole('button', { name: 'القطع', exact: true }).click()
     await page.waitForTimeout(300)
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
@@ -350,7 +404,13 @@ async function main() {
       (row) =>
         row.overflowX > 0 ||
         row.clippedHeadings > 0 ||
-        (row.label === 'vendu-button' && row.height < 56),
+        (row.label === 'vendu-button' && row.height < 56) ||
+        (String(row.label).startsWith('pdf-') &&
+          (row.bytes < 20_000 ||
+            row.header !== '%PDF-' ||
+            row.pages < 2 ||
+            row.a4 !== true ||
+            !/^drahmi-bilan-\d{4}\.pdf$/.test(String(row.filename)))),
     )
     await writeFile(
       path.join(OUT, 'report.json'),

@@ -167,6 +167,8 @@ describe('period metrics', () => {
 
     expect(metrics.ca).toBe(88_000) // s1 + s3, canceled s4 excluded
     expect(metrics.rasElMal).toBe(28_000) // unknown cost excluded
+    expect(metrics.faydaBrute).toBe(10_000) // s1 margin only; pending s3 excluded
+    expect(metrics.marginReversals).toBe(0)
     expect(metrics.pendingCostCount).toBe(1)
     expect(metrics.pendingCostValue).toBe(50_000)
     expect(metrics.encaisse).toBe(48_000) // canceled sale's payment is excluded
@@ -192,6 +194,8 @@ describe('period metrics', () => {
       marginDeltaDa: -3_000,
     }
     const metrics = computeMetrics(views, payments, [...movements, refund], settings, TODAY, TODAY)
+    expect(metrics.faydaBrute).toBe(10_000)
+    expect(metrics.marginReversals).toBe(-3_000)
     expect(metrics.faydaNette).toBe(5_000)
   })
 

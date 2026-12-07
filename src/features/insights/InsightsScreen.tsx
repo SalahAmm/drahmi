@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react'
-import { ChevronDownIcon } from 'lucide-react'
+import { ChevronDownIcon, ChevronRightIcon, FileDownIcon } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 
 import { FilterTabs } from '@/components/controls'
@@ -17,6 +17,8 @@ import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { usePeriodMetrics, useSaleViews, useTopEntries } from '@/state/hooks'
 import { useAppStore } from '@/state/store'
+
+import { RevenueReport } from './RevenueReport'
 
 type FeedFilter = 'all' | 'matelas' | 'lits' | 'pending' | 'loss'
 type FeedTab = 'items' | 'rankings'
@@ -44,6 +46,7 @@ export function InsightsScreen() {
   const [filter, setFilter] = useState<FeedFilter>('all')
   const [visible, setVisible] = useState(10)
   const [expanded, setExpanded] = useState<string | null>(null)
+  const [reportOpen, setReportOpen] = useState(false)
 
   useEffect(() => {
     const todayBucket =
@@ -207,6 +210,26 @@ export function InsightsScreen() {
         </div>
       </section>
 
+      <button
+        type="button"
+        onClick={() => setReportOpen(true)}
+        className="flex w-full items-center gap-3 rounded-[1.5rem] bg-card p-4 text-start shadow-card transition-transform active:scale-[0.99]"
+      >
+        <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-fayda-soft text-fayda">
+          <FileDownIcon className="size-5" aria-hidden="true" />
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="text-body font-semibold">{t('report.title')}</span>
+          <span className="truncate text-caption text-muted-foreground">
+            {t('report.openHint')}
+          </span>
+        </span>
+        <ChevronRightIcon
+          className="size-4 shrink-0 text-muted-foreground rtl:rotate-180"
+          aria-hidden="true"
+        />
+      </button>
+
       <section className="rounded-[1.5rem] bg-card p-4 shadow-card">
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -346,6 +369,20 @@ export function InsightsScreen() {
           <Rankings models={topModels} sizes={topSizes} lang={lang} />
         )}
       </section>
+
+      <AnimatePresence>
+        {reportOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="fixed inset-0 z-50 bg-background"
+          >
+            <RevenueReport onClose={() => setReportOpen(false)} />
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   )
 }

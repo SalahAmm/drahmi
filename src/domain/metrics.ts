@@ -72,6 +72,8 @@ export interface PeriodMetrics {
   sorties: number
   caisseAttendue: number
   rasElMal: number
+  faydaBrute: number
+  marginReversals: number
   faydaNette: number
   charges: number
   nbVentes: number
@@ -149,6 +151,8 @@ export function computeMetrics(
     sorties,
     caisseAttendue: settings.floatDa + encaisse - sorties,
     rasElMal,
+    faydaBrute,
+    marginReversals,
     faydaNette,
     charges,
     nbVentes,

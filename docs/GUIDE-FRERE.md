@@ -42,8 +42,19 @@ C'est enregistré, même sans réseau. Pour négocier, utilise −1 000 / −2 0
 - **Aujourd'hui / 7 jours / Ce mois / Tout**.
 - La grande phrase dit combien tu as gagné.
 - **Chaque article vendu** montre tout ce qui est sorti, même les articles supprimés du catalogue.
+- **Bilan des ventes** ouvre le détail **mois par mois et année par année**, avec un **PDF** à partager.
 
-## 7. Les coûts d'achat (important)
+## 7. Bilan des ventes en PDF
+
+1. **Bilans → Bilan des ventes**.
+2. Choisis l'année en haut de l'écran.
+3. Chaque mois montre **Total vendu**, **Encaissé**, **Fayda**, **Ras El Mal** et **Sorties**.
+4. Touche **Télécharger le PDF** : le téléphone propose de l'envoyer (WhatsApp, Fichiers…) ou de l'enregistrer.
+5. Le PDF fonctionne **sans réseau** et s'écrit dans la langue de l'application.
+
+**العربية باختصار:** من « الحسابات » افتح « حصيلة المبيعات »، اختر السنة، ثم « تحميل ملف PDF ». الملف يعمل دون شبكة ويكون بلغة التطبيق.
+
+## 8. Les coûts d'achat (important)
 
 Au début, les coûts sont **vides** : l'application connaît le prix de vente, pas ton prix d'achat.
 Tant que le coût n'est pas saisi :
@@ -55,7 +66,7 @@ Tant que le coût n'est pas saisi :
 Pour les saisir : **Réglages → Coûts d'achat → choisir le matelas → entrer le Ras El Mal par taille → Enregistrer**.
 Tu peux aussi corriger une vente déjà passée : Journal → la vente → **Coût**.
 
-## 8. Sauvegarde et synchronisation
+## 9. Sauvegarde et synchronisation
 
 - En haut : **Synchronisé** = tout est dans Supabase.
 - **En attente de synchro** = garde l'application ouverte quelques secondes.
@@ -65,7 +76,7 @@ Tu peux aussi corriger une vente déjà passée : Journal → la vente → **Co�
 
 **العربية باختصار:** التطبيق يحفظ كل بيعة محلياً ويرسلها إلى السحابة عند الاتصال. إن ظهر « في انتظار المزامنة » اتركه متصلاً قليلاً. لا تحذف الأيقونة ولا بيانات Safari.
 
-## 9. Pourquoi c'est facile — Alex Hormozi
+## 10. Pourquoi c'est facile — Alex Hormozi
 
 > **Valeur = (résultat rêvé × certitude) ÷ (délai × effort)**
 
@@ -76,7 +87,7 @@ Tu peux aussi corriger une vente déjà passée : Journal → la vente → **Co�
 
 C'est pour ça que l'application ne demande pas de calcul mental : elle enlève le temps et l'effort, et rend le résultat certain. C'est exactement ce qui fait qu'on l'utilise tous les jours.
 
-## 10. Ce qu'il ne faut pas faire
+## 11. Ce qu'il ne faut pas faire
 
 - Ne pas l'utiliser dans un onglet Safari.
 - Ne pas laisser une journée se terminer avec **« En attente de synchro »** sans la remettre en ligne.
