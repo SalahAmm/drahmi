@@ -19,7 +19,7 @@
 
 - **Vendre** — cockpit du jour (_Fayda nette_, _Caisse encaissée_, _Ras El Mal_), catalogue **My Life Mattress** (12 matelas × 5 tailles + 18 lits × 4 tailles), feuille de vente avec tailles en un tap, steppers de négociation, marge en direct, garde-fou _Perte_, paiement comptant ou _Avance / Sur Commande_, annulation immédiate.
 - **Journal** — _Caisse Attendue_ du tiroir, _À encaisser_ (avances et restes), _Sorties Caisse_ en deux taps, clôture avec comptage et écart, détail de vente, coût à saisir, échange de taille, remboursement, livraison.
-- **Bilans** — phrase claire « Aujourd'hui, vous avez gagné … », pont Ventes/Encaissé/Ras El Mal/Sorties, graphique lisible Caisse vs Fayda par jour, archive **Chaque article vendu** (toutes les lignes, même hors catalogue ou produit supprimé), classements, et **Bilan des ventes** mois par mois / année par année avec **export PDF hors ligne** (FR et AR).
+- **Bilans** — phrase claire « Aujourd'hui, vous avez gagné … », pont Ventes/Encaissé/Ras El Mal/Sorties, graphique lisible Caisse vs Fayda _avec le montant qui s'affiche quand on touche une barre_, archive **Chaque article vendu** (toutes les lignes, même hors catalogue ou produit supprimé) avec **suppression d'une vente saisie par erreur** (trace gardée au Journal, rétablissement possible), classements, et **Bilan des ventes** mois par mois / année par année avec **export PDF hors ligne** (FR et AR).
 - **Réglages** — catalogue complet (familles, tailles, prix, _Ras El Mal_), **changement du code d’accès**, langue 🇫🇷/🇸🇦, thème clair/sombre/système, devise principale DA/MLAYEN, fond de caisse, sauvegarde JSON, inspecteur de synchronisation.
 - **Hors-ligne d'abord** — chaque écriture est persistée dans IndexedDB en quelques millisecondes puis poussée par une outbox idempotente. Le réseau n'est jamais dans le chemin d'une vente.
 - **Bilingue** — interface française simple + arabe complet en RTL, avec les termes du comptoir algérien : _Fayda_, _Ras El Mal_, _El Baki_, _Avance_, _Sur Commande_, _Masrouf_, _Sortie Caisse_.
@@ -82,7 +82,7 @@ DEPLOY_CHECKLIST.md # mise en ligne en 5 minutes
 
 ## Règles non négociables
 
-Toutes les sommes sont des **entiers de dinars**. Le coût est **snapshoté** sur chaque ligne de vente : modifier le catalogue demain ne réécrit jamais la _Fayda_ d'hier. Les ventes et paiements sont immuables ; une annulation crée un mouvement de remboursement et retire la vente des totaux, sans jamais rejouer la marge.
+Toutes les sommes sont des **entiers de dinars**. Le coût est **snapshoté** sur chaque ligne de vente : modifier le catalogue demain ne réécrit jamais la _Fayda_ d'hier. Les ventes et paiements sont immuables ; une annulation crée un mouvement de remboursement et retire la vente des totaux, sans jamais rejouer la marge. Une vente saisie par erreur se retire par une **correction traçable** : elle sort des bilans et de la caisse sans mouvement, reste au Journal et peut être rétablie.
 
 ## Documentation
 

@@ -137,6 +137,28 @@ async function openProduct(page, name) {
 }
 
 /**
+ * Expands sold-archive rows until one offers the correction action and opens
+ * the "delete this mistake" sheet. The sheet is only captured, never confirmed,
+ * so later captures keep the same totals. Fails loudly: a missing capture is a
+ * QA regression, not a silent skip.
+ */
+async function openDeleteSheet(page) {
+  const rows = page.locator('[data-sold-line]')
+  const count = await rows.count()
+  for (let index = 0; index < count; index += 1) {
+    await rows.nth(index).click()
+    await page.waitForTimeout(320)
+    const deleteButtons = page.locator('[data-delete-sale]')
+    if ((await deleteButtons.count()) > 0) {
+      await deleteButtons.first().click()
+      await page.waitForTimeout(520)
+      return
+    }
+  }
+  throw new Error('QA: no deletable sold row found')
+}
+
+/**
  * Downloads the "Bilan des ventes" PDF through the real UI and records its
  * magic bytes, so a broken or empty document fails QA instead of shipping.
  */
@@ -266,9 +288,32 @@ async function runPass(browser, options) {
     }
     await page.screenshot({ path: path.join(OUT, '11b-bilans-chart-selected.png') })
 
+    // Monthly and yearly views: pressing a bar shows its amount in a bubble.
+    await page.getByRole('button', { name: 'Ce mois' }).click()
+    await page.waitForTimeout(450)
+    await page.locator('[data-chart-bucket]').last().click()
+    await page.waitForTimeout(450)
+    await page.screenshot({ path: path.join(OUT, '11f-bilans-chart-week-callout.png') })
+
+    await page.getByRole('button', { name: 'Tout' }).first().click()
+    await page.waitForTimeout(450)
+    const allBars = page.locator('[data-chart-bucket]')
+    if ((await allBars.count()) > 2) await allBars.nth(2).click()
+    await page.waitForTimeout(450)
+    await page.screenshot({ path: path.join(OUT, '11g-bilans-chart-month-callout.png') })
+
+    await page.getByRole('button', { name: "Aujourd'hui" }).first().click()
+    await page.waitForTimeout(450)
+
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
     await page.waitForTimeout(700)
     await page.screenshot({ path: path.join(OUT, '11c-bilans-sold-items.png') })
+
+    // Deleting a sale entered by mistake: the sheet only, never confirmed.
+    await openDeleteSheet(page)
+    await page.screenshot({ path: path.join(OUT, '11h-bilans-delete-sheet.png') })
+    await page.getByRole('button', { name: 'Fermer', exact: true }).first().click()
+    await page.waitForTimeout(400)
 
     await page.getByRole('button', { name: 'Meilleures ventes' }).click()
     await page.waitForTimeout(500)
@@ -311,9 +356,16 @@ async function runPass(browser, options) {
     await page.getByRole('button', { name: 'Bilans', exact: true }).click()
     await page.waitForTimeout(700)
     await shot(page, '12-bilans-overview-dark')
+    await page.locator('[data-chart-bucket]').last().click()
+    await page.waitForTimeout(450)
+    await page.screenshot({ path: path.join(OUT, '12d-bilans-chart-callout-dark.png') })
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
     await page.waitForTimeout(700)
     await page.screenshot({ path: path.join(OUT, '12b-bilans-sold-items-dark.png') })
+    await openDeleteSheet(page)
+    await page.screenshot({ path: path.join(OUT, '12e-bilans-delete-sheet-dark.png') })
+    await page.getByRole('button', { name: 'Fermer', exact: true }).first().click()
+    await page.waitForTimeout(400)
     await page.evaluate(() => window.scrollTo(0, 0))
     await measure(page, 'bilans-390-dark')
 
@@ -343,6 +395,9 @@ async function runPass(browser, options) {
     await page.waitForTimeout(700)
     await shot(page, '16-bilans-overview-ar')
     await measure(page, 'bilans-390-ar')
+    await page.locator('[data-chart-bucket]').last().click()
+    await page.waitForTimeout(450)
+    await page.screenshot({ path: path.join(OUT, '16d-bilans-chart-callout-ar.png') })
     await page
       .getByRole('button', { name: /حصيلة المبيعات/ })
       .first()
@@ -357,6 +412,10 @@ async function runPass(browser, options) {
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
     await page.waitForTimeout(700)
     await page.screenshot({ path: path.join(OUT, '16b-bilans-sold-items-ar.png') })
+    await openDeleteSheet(page)
+    await page.screenshot({ path: path.join(OUT, '16e-bilans-delete-sheet-ar.png') })
+    await page.getByRole('button', { name: 'إغلاق', exact: true }).first().click()
+    await page.waitForTimeout(400)
     await page.evaluate(() => window.scrollTo(0, 0))
     await page.getByRole('button', { name: 'البيع', exact: true }).click()
     await page.waitForTimeout(500)

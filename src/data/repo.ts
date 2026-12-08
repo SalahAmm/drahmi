@@ -1,4 +1,5 @@
 import { businessDateOf } from '@/domain/dates'
+import { buildSaleViews, canVoidSale } from '@/domain/metrics'
 import type {
   Closing,
   Movement,
@@ -208,6 +209,9 @@ export async function cancelSale(
     ...sale,
     canceledAt: iso,
     cancelReason: note,
+    // Explicit on purpose: a refund stays a refund even if this sale was once
+    // deleted by mistake and then restored (the cloud row must be overwritten).
+    cancelKind: 'refund',
     updatedAt: iso,
   }
   tx.objectStore('sales').put(canceled)
@@ -230,6 +234,64 @@ export async function cancelSale(
     tx.objectStore('outbox').put(outboxItem('movement', movement.id, 'upsert', movement))
   }
 
+  await tx.done
+}
+
+/**
+ * Removes a sale the operator entered by mistake from every total.
+ *
+ * Traceable and cash-free by design: the row, its lines and its payments are
+ * kept (rule "aucune suppression dure"), the sale is marked canceled with
+ * `cancelKind: 'mistake'`, and no cash movement is written. The sale's
+ * payments stop counting as drawer cash (see `expectedDrawer`), which is what
+ * "delete" means for a data-entry mistake.
+ */
+export async function voidMistakenSale(saleId: string): Promise<void> {
+  const db = await getDb()
+  const tx = db.transaction(['sales', 'lines', 'payments', 'outbox'], 'readwrite')
+  const sale = await tx.objectStore('sales').get(saleId)
+  if (!sale) throw new Error('Vente introuvable')
+  if (sale.canceledAt != null) throw new Error('Vente déjà annulée')
+
+  const saleLines = await tx.objectStore('lines').index('by-sale').getAll(saleId)
+  const salePayments = await tx.objectStore('payments').index('by-sale').getAll(saleId)
+  const view = buildSaleViews([sale], saleLines, salePayments)[0]
+  if (!view || !canVoidSale(view)) {
+    throw new Error('Vente à perte : suppression impossible')
+  }
+
+  const iso = new Date().toISOString()
+  const voided: Sale = {
+    ...sale,
+    canceledAt: iso,
+    cancelReason: 'Erreur de saisie',
+    cancelKind: 'mistake',
+    updatedAt: iso,
+  }
+  tx.objectStore('sales').put(voided)
+  tx.objectStore('outbox').put(outboxItem('sale', saleId, 'upsert', voided))
+  await tx.done
+}
+
+/** Puts a sale deleted by mistake back into the totals and the drawer. */
+export async function restoreVoidedSale(saleId: string): Promise<void> {
+  const db = await getDb()
+  const tx = db.transaction(['sales', 'outbox'], 'readwrite')
+  const sale = await tx.objectStore('sales').get(saleId)
+  if (!sale) throw new Error('Vente introuvable')
+  if (sale.cancelKind !== 'mistake') {
+    throw new Error('Seule une suppression par erreur peut être rétablie')
+  }
+
+  const restored: Sale = {
+    ...sale,
+    canceledAt: null,
+    cancelReason: null,
+    cancelKind: null,
+    updatedAt: new Date().toISOString(),
+  }
+  tx.objectStore('sales').put(restored)
+  tx.objectStore('outbox').put(outboxItem('sale', saleId, 'upsert', restored))
   await tx.done
 }
 

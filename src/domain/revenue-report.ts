@@ -105,12 +105,23 @@ function candidateYears(
   currentYear: number,
 ): number[] {
   const years = new Set<number>([currentYear])
+  // A sale deleted as a data-entry mistake must not create an empty year: it
+  // never happened. A refunded sale, on the other hand, did trade that year.
+  const mistakeIds = new Set(
+    views
+      .filter((view) => view.canceled && view.cancelKind === 'mistake')
+      .map((view) => view.sale.id),
+  )
   const collect = (businessDate: string) => {
     const year = yearOfBusinessDate(businessDate)
     if (year !== null) years.add(year)
   }
-  for (const view of views) collect(view.sale.businessDate)
-  for (const payment of payments) collect(payment.businessDate)
+  for (const view of views) {
+    if (!mistakeIds.has(view.sale.id)) collect(view.sale.businessDate)
+  }
+  for (const payment of payments) {
+    if (!mistakeIds.has(payment.saleId)) collect(payment.businessDate)
+  }
   for (const movement of movements) collect(movement.businessDate)
   return [...years].sort((left, right) => right - left)
 }

@@ -6,7 +6,7 @@ import { FilterTabs, SectionLabel } from '@/components/controls'
 import { ProductEmblem } from '@/components/brand'
 import { toastManager } from '@/components/ui/toast'
 import { formatDateShort, formatLongDay, formatTime, todayKey } from '@/domain/dates'
-import { expectedDrawer } from '@/domain/metrics'
+import { expectedDrawer, mistakeVoidedSaleIds } from '@/domain/metrics'
 import { formatDa, formatM, sizeText } from '@/domain/money'
 import type { MovementCategory, SaleView } from '@/domain/types'
 import { useI18n } from '@/i18n'
@@ -41,7 +41,12 @@ export function JournalScreen() {
   const [sheet, setSheet] = useState<'sortie' | 'closing' | null>(null)
 
   const today = todayKey(settings.dayStartHour)
-  const todayPayments = payments.filter((payment) => payment.businessDate === today)
+  // A sale deleted as a data-entry mistake was never cash: its payments must
+  // not appear in the drawer nor in the copied closing.
+  const notCash = useMemo(() => mistakeVoidedSaleIds(views), [views])
+  const todayPayments = payments.filter(
+    (payment) => payment.businessDate === today && !notCash.has(payment.saleId),
+  )
   const todayMovements = movements.filter((movement) => movement.businessDate === today)
   const encaisse = todayPayments.reduce((sum, payment) => sum + payment.amountDa, 0)
   const sorties = todayMovements
@@ -50,7 +55,7 @@ export function JournalScreen() {
   const refunds = todayMovements
     .filter((movement) => movement.category === 'remboursement')
     .reduce((sum, movement) => sum + movement.amountDa, 0)
-  const expected = expectedDrawer(payments, movements, settings, today)
+  const expected = expectedDrawer(views, payments, movements, settings, today)
   const closing = closings
     .filter((item) => item.businessDate === today)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
@@ -434,7 +439,12 @@ function getSaleStatus(
   view: SaleView,
   t: ReturnType<typeof useI18n>['t'],
 ): { label: string; tone: 'paid' | 'pending' | 'neutral' } {
-  if (view.canceled) return { label: t('journal.canceled'), tone: 'neutral' }
+  if (view.canceled) {
+    return {
+      label: t(view.cancelKind === 'mistake' ? 'journal.deletedMistake' : 'journal.canceled'),
+      tone: 'neutral',
+    }
+  }
   if (view.costPending) return { label: t('sheet.costPending'), tone: 'pending' }
   if (view.sale.orderState === 'ordered' || view.sale.orderState === 'workshop') {
     return { label: t('journal.order'), tone: 'pending' }

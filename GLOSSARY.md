@@ -24,6 +24,9 @@ Une vente d'un article fabriqué par l'atelier après la commande du client. Son
 **Vente** :
 Une transaction finalisée où de la marchandise est cédée à un client à un prix négocié, avec un règlement. Une **Vente** peut laisser un **Reste**.
 
+**Vente supprimée (erreur de saisie)** :
+Une **Vente** enregistrée par erreur (mauvaise touche, doublon) et retirée des **Bilans** et de la **Caisse**. Elle ne crée aucun mouvement de caisse, reste visible dans le **Journal** comme trace et peut être rétablie. Elle ne peut être ni une **Vente** à perte ni un **Retour**.
+
 **Fayda** :
 Ce que la boutique gagne réellement sur une **Vente** : le prix de vente moins le **Ras El Mal**. Les charges de fonctionnement et les pertes de la journée sont retranchées au niveau de la **Fayda Nette** du jour, pas de la vente.
 

@@ -1,4 +1,5 @@
 import type {
+  CancelKind,
   Closing,
   Movement,
   OutboxItem,
@@ -231,8 +232,8 @@ function serialize(entity: Entity, payload: unknown, shopId: string): RemoteRow 
         sort_order: value.sortOrder,
         updated_at: value.updatedAt,
       })
-    case 'sale':
-      return withShop(shopId, {
+    case 'sale': {
+      const row = withShop(shopId, {
         id: value.id,
         created_at: value.createdAt,
         business_date: value.businessDate,
@@ -245,6 +246,12 @@ function serialize(entity: Entity, payload: unknown, shopId: string): RemoteRow 
         cancel_reason: value.cancelReason,
         updated_at: value.updatedAt,
       })
+      // `cancel_kind` only exists after migration 002. Only a deletion by
+      // mistake needs the column: a normal sale and a classic refund keep the
+      // historical payload, so a lagging migration never blocks everyday sync.
+      if (value.cancelKind === 'mistake') row.cancel_kind = 'mistake'
+      return row
+    }
     case 'sale_line':
       return withShop(shopId, {
         id: value.id,
@@ -311,6 +318,20 @@ function toNumber(value: unknown, fallback = 0): number {
 
 function toStringOrNull(value: unknown): string | null {
   return typeof value === 'string' ? value : null
+}
+
+/**
+ * The stored kind is only trusted when the row is consistent: a live sale has
+ * no kind, and a refund movement proves the cancellation was a return. An old
+ * app version can leave a stale `mistake` behind after a restore; normalising
+ * here keeps a refund from ever being read as a data-entry mistake.
+ */
+function cancelKindOf(row: RemoteRow, refundedSaleIds: Set<string>): CancelKind | null {
+  if (row.canceled_at == null) return null
+  if (refundedSaleIds.has(String(row.id))) return 'refund'
+  if (row.cancel_kind === 'mistake') return 'mistake'
+  if (row.cancel_kind === 'refund') return 'refund'
+  return null
 }
 
 export class SupabaseAdapter implements BackendAdapter {
@@ -600,6 +621,12 @@ export class SupabaseAdapter implements BackendAdapter {
       const setting = settingsRows[0]
       if (!setting) return null
 
+      const refundedSaleIds = new Set(
+        movements
+          .filter((row) => row.category === 'remboursement' && typeof row.sale_id === 'string')
+          .map((row) => String(row.sale_id)),
+      )
+
       return {
         settings: {
           shopName: String(setting.shop_name ?? 'Literie & Lits'),
@@ -645,6 +672,7 @@ export class SupabaseAdapter implements BackendAdapter {
           deliveryDate: toStringOrNull(row.delivery_date),
           canceledAt: toStringOrNull(row.canceled_at),
           cancelReason: toStringOrNull(row.cancel_reason),
+          cancelKind: cancelKindOf(row, refundedSaleIds),
           updatedAt: String(row.updated_at ?? row.created_at),
         })),
         lines: lines.map((row) => ({

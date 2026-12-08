@@ -289,6 +289,7 @@ export function SaleDetailSheet({
   const updateLine = useAppStore((state) => state.updateLine)
   const updateSale = useAppStore((state) => state.updateSale)
   const cancelSale = useAppStore((state) => state.cancelSale)
+  const restoreVoidedSale = useAppStore((state) => state.restoreVoidedSale)
   const settings = useAppStore((state) => state.settings)
 
   const view = useMemo<SaleView | undefined>(() => {
@@ -415,6 +416,20 @@ export function SaleDetailSheet({
     onClose()
   }
 
+  /** Puts a sale deleted by mistake back into the totals and the drawer. */
+  const restore = async () => {
+    if (!view) return
+    setBusy(true)
+    try {
+      await restoreVoidedSale(view.sale.id)
+      toastManager.add({ title: t('journal.restored'), type: 'success' })
+      onClose()
+    } catch {
+      toastManager.add({ title: t('toast.error'), type: 'error' })
+      setBusy(false)
+    }
+  }
+
   return (
     <Drawer open={open} onOpenChange={(next) => !next && onClose()}>
       <DrawerPopup showBar className="max-h-[94svh]">
@@ -451,8 +466,17 @@ export function SaleDetailSheet({
                 tone="neutral"
               />
             )}
-            {view.canceled && <StatusChip label={t('journal.canceled')} tone="danger" />}
-            {view.costPending && <StatusChip label={t('sheet.costPending')} tone="warning" />}
+            {view.canceled && (
+              <StatusChip
+                label={t(
+                  view.cancelKind === 'mistake' ? 'journal.deletedMistake' : 'journal.canceled',
+                )}
+                tone="danger"
+              />
+            )}
+            {view.costPending && !view.canceled && (
+              <StatusChip label={t('sheet.costPending')} tone="warning" />
+            )}
             {!view.canceled && view.resteDa === 0 && (
               <StatusChip label={t('journal.paid')} tone="success" />
             )}
@@ -463,6 +487,12 @@ export function SaleDetailSheet({
               />
             )}
           </div>
+
+          {view.canceled && view.cancelKind === 'mistake' && (
+            <p className="rounded-xl bg-secondary/60 px-3 py-2 text-[0.6875rem] leading-snug text-muted-foreground">
+              {t('journal.deletedMistakeNote')}
+            </p>
+          )}
 
           <div className="flex flex-col gap-2">
             <SectionLabel>{t('journal.lines')}</SectionLabel>
@@ -480,17 +510,19 @@ export function SaleDetailSheet({
                     {line.discountDa > 0 ? ` · −${formatDa(line.discountDa)}` : ''}
                   </p>
                   {line.costDa == null ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCostLineId(line.id)
-                        setCostDigits('')
-                        setPanel('cost')
-                      }}
-                      className="mt-1 text-[0.625rem] font-semibold text-capital underline underline-offset-2"
-                    >
-                      {t('journal.resolveCost')}
-                    </button>
+                    view.canceled ? null : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCostLineId(line.id)
+                          setCostDigits('')
+                          setPanel('cost')
+                        }}
+                        className="mt-1 text-[0.625rem] font-semibold text-capital underline underline-offset-2"
+                      >
+                        {t('journal.resolveCost')}
+                      </button>
+                    )
                   ) : (
                     <p className="mt-0.5 text-[0.625rem] text-faint-foreground">
                       {t('journal.costHint')} {formatDa(line.costDa)}
@@ -710,6 +742,17 @@ export function SaleDetailSheet({
                 )}
               </AnimatePresence>
             </div>
+          )}
+
+          {view.canceled && view.cancelKind === 'mistake' && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void restore()}
+              className="h-12 w-full rounded-xl bg-secondary text-caption font-semibold text-foreground disabled:opacity-40"
+            >
+              {t('journal.restoreSale')}
+            </button>
           )}
 
           <AnimatePresence initial={false}>

@@ -59,9 +59,46 @@ export function buildSaleViews(sales: Sale[], lines: SaleLine[], payments: Payme
       marginDa,
       marginPct: totalDa > 0 && !costPending ? (marginDa / totalDa) * 100 : 0,
       canceled: sale.canceledAt != null,
+      // A kind only means something while the sale is actually canceled: an old
+      // device or the cloud can leave a live sale carrying a stale marker.
+      cancelKind: sale.canceledAt != null ? (sale.cancelKind ?? null) : null,
       pendingCostLines,
     }
   })
+}
+
+/**
+ * Sales canceled as a data-entry mistake. Their payments are not cash: the
+ * operator never received the money, so they must stay out of the drawer.
+ * Legacy rows (no `cancelKind`) are refunds and keep the historical behaviour.
+ */
+export function mistakeVoidedSaleIds(views: SaleView[]): Set<string> {
+  return new Set(
+    views
+      .filter((view) => view.canceled && view.cancelKind === 'mistake')
+      .map((view) => view.sale.id),
+  )
+}
+
+/** Why a sale cannot be deleted from Bilans; null when it can. */
+export type VoidBlock = 'canceled' | 'loss' | 'line'
+
+/**
+ * A sale may be deleted when it is a plain, live sale: not already canceled,
+ * not a loss, and no line sold under its cost. A loss keeps the Journal
+ * return/refund flow so profit is never quietly hidden.
+ */
+export function voidSaleBlock(view: SaleView): VoidBlock | null {
+  if (view.canceled) return 'canceled'
+  if (view.marginDa < 0) return 'loss'
+  const underCost = view.lines.some(
+    (line) => line.costDa != null && lineNet(line) - line.costDa * line.qty < 0,
+  )
+  return underCost ? 'line' : null
+}
+
+export function canVoidSale(view: SaleView): boolean {
+  return voidSaleBlock(view) === null
 }
 
 export interface PeriodMetrics {
@@ -183,6 +220,7 @@ export function computeDailySeries(
   for (const date of eachDay(from, to)) {
     base.set(date, { date, ca: 0, encaisse: 0, fayda: 0, sorties: 0 })
   }
+  const canceledIds = new Set(views.filter((view) => view.canceled).map((view) => view.sale.id))
 
   for (const view of views) {
     if (view.canceled) continue
@@ -193,6 +231,7 @@ export function computeDailySeries(
   }
 
   for (const payment of payments) {
+    if (canceledIds.has(payment.saleId)) continue
     const point = base.get(payment.businessDate)
     if (point) point.encaisse += payment.amountDa
   }
@@ -312,6 +351,7 @@ export function computeChartBuckets(
   const today = todayKey(settings.dayStartHour)
   const range = rangeFor(period, settings.dayStartHour)
   const buckets = new Map<string, ChartBucket>()
+  const canceledIds = new Set(views.filter((view) => view.canceled).map((view) => view.sale.id))
 
   const add = (bucket: ChartBucket) => buckets.set(bucket.key, bucket)
 
@@ -333,7 +373,10 @@ export function computeChartBuckets(
     for (const view of views) {
       if (!view.canceled) months.add(view.sale.businessDate.slice(0, 7))
     }
-    for (const payment of payments) months.add(payment.businessDate.slice(0, 7))
+    // A deleted sale must not leave an empty month bar behind.
+    for (const payment of payments) {
+      if (!canceledIds.has(payment.saleId)) months.add(payment.businessDate.slice(0, 7))
+    }
     const ordered = [...months].sort()
     const kept = ordered.slice(-12)
     for (const month of kept) {
@@ -406,8 +449,6 @@ export function computeChartBuckets(
     }
     return buckets.get(dateKey)
   }
-
-  const canceledIds = new Set(views.filter((view) => view.canceled).map((view) => view.sale.id))
 
   for (const view of views) {
     if (view.canceled) continue
@@ -490,14 +531,23 @@ export function computeSoldItems(views: SaleView[], from: string, to: string): S
   )
 }
 
+/**
+ * What should physically sit in the drawer at the end of a business date:
+ * the float, plus every payment received, minus every cash movement.
+ * Payments of a sale deleted as a data-entry mistake are not cash and are
+ * excluded; a refunded sale keeps both its payment and its refund movement, so
+ * the two cancel each other out exactly as before.
+ */
 export function expectedDrawer(
+  views: SaleView[],
   payments: Payment[],
   movements: Movement[],
   settings: Settings,
   businessDate: string,
 ): number {
+  const notCash = mistakeVoidedSaleIds(views)
   const encaisse = payments
-    .filter((payment) => payment.businessDate === businessDate)
+    .filter((payment) => payment.businessDate === businessDate && !notCash.has(payment.saleId))
     .reduce((sum, payment) => sum + payment.amountDa, 0)
   const sorties = movements
     .filter((movement) => movement.businessDate === businessDate)

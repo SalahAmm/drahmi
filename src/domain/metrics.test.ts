@@ -2,11 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   buildSaleViews,
+  canVoidSale,
   computeChartBuckets,
   computeMetrics,
   computeSoldItems,
   computeTop,
   expectedDrawer,
+  mistakeVoidedSaleIds,
+  voidSaleBlock,
 } from './metrics'
 import type { Movement, Payment, Sale, SaleLine, Settings } from './types'
 
@@ -209,7 +212,8 @@ describe('period metrics', () => {
   })
 
   it('keeps the drawer expectation consistent with openings', () => {
-    const expected = expectedDrawer(payments, movements, settings, TODAY)
+    const views = buildSaleViews(sales, lines, payments)
+    const expected = expectedDrawer(views, payments, movements, settings, TODAY)
     expect(expected).toBe(36_000)
   })
   it('builds readable chart buckets for every period', () => {
@@ -240,5 +244,120 @@ describe('period metrics', () => {
     expect(items.some((item) => item.marginDa === null)).toBe(true)
     expect(items.reduce((sum, item) => sum + item.priceDa, 0)).toBe(88_000)
     expect(items[0]?.family).toBe('matelas')
+  })
+})
+
+describe('mistake deletion', () => {
+  const mistaken = sale({
+    id: 'm1',
+    businessDate: TODAY,
+    canceledAt: `${TODAY}T11:00:00.000Z`,
+    cancelReason: 'Erreur de saisie',
+    cancelKind: 'mistake',
+  })
+  const refunded = sale({
+    id: 'r1',
+    businessDate: TODAY,
+    canceledAt: `${TODAY}T11:00:00.000Z`,
+    cancelReason: 'Défaut',
+  })
+  const mistakenLine = line('m1', 40_000, 30_000, 'm1-line')
+  const refundedLine = line('r1', 30_000, 20_000, 'r1-line')
+  const mistakenPayment = payment('m1', 40_000, TODAY, 'mp1')
+  const refundedPayment = payment('r1', 30_000, TODAY, 'rp1')
+  const refundMovement: Movement = {
+    id: 'rm1',
+    category: 'remboursement',
+    amountDa: 30_000,
+    createdAt: `${TODAY}T12:00:00.000Z`,
+    businessDate: TODAY,
+    note: 'Défaut',
+    saleId: 'r1',
+    marginDeltaDa: null,
+  }
+
+  function counterpartViews() {
+    return buildSaleViews(
+      [mistaken, refunded],
+      [mistakenLine, refundedLine],
+      [mistakenPayment, refundedPayment],
+    )
+  }
+
+  it('flags only the mistaken sale, never a refund or a legacy cancellation', () => {
+    expect(mistakeVoidedSaleIds(counterpartViews())).toEqual(new Set(['m1']))
+    const legacy = buildSaleViews(
+      [sale({ id: 'l1', businessDate: TODAY, canceledAt: `${TODAY}T11:00:00.000Z` })],
+      [line('l1', 20_000, 15_000, 'l1-line')],
+      [payment('l1', 20_000, TODAY, 'lp1')],
+    )
+    expect(mistakeVoidedSaleIds(legacy)).toEqual(new Set())
+  })
+
+  it('keeps a mistaken payment out of the drawer and nets a refund exactly', () => {
+    const views = counterpartViews()
+    const drawer = expectedDrawer(
+      views,
+      [mistakenPayment, refundedPayment],
+      [refundMovement],
+      settings,
+      TODAY,
+    )
+    // float only: the mistaken payment is not cash, and the refund cancels its own payment.
+    expect(drawer).toBe(5_000)
+  })
+
+  it('drops a mistaken sale from totals, archive, chart and rankings but keeps the row', () => {
+    const views = counterpartViews()
+    const metrics = computeMetrics(views, [], [], settings, TODAY, TODAY)
+    expect(metrics.ca).toBe(0)
+    expect(metrics.encaisse).toBe(0)
+    expect(metrics.nbVentes).toBe(0)
+    expect(computeSoldItems(views, TODAY, TODAY)).toHaveLength(0)
+    expect(computeChartBuckets(views, [], [], '7d', settings).every((b) => b.ca === 0)).toBe(true)
+    expect(computeTop(views, TODAY, TODAY, 'product')).toHaveLength(0)
+    expect(views.find((view) => view.sale.id === 'm1')?.canceled).toBe(true)
+  })
+
+  it('allows deleting a normal sale, refuses a loss and any line under cost', () => {
+    const normal = buildSaleViews(
+      [sale({ id: 'n1', businessDate: TODAY })],
+      [line('n1', 38_000, 28_000, 'n1-line')],
+      [],
+    )[0]
+    expect(normal && voidSaleBlock(normal)).toBeNull()
+    expect(normal && canVoidSale(normal)).toBe(true)
+
+    const unknownCost = buildSaleViews(
+      [sale({ id: 'u1', businessDate: TODAY })],
+      [line('u1', 38_000, null, 'u1-line')],
+      [],
+    )[0]
+    expect(unknownCost && canVoidSale(unknownCost)).toBe(true)
+
+    const loss = buildSaleViews(
+      [sale({ id: 'x1', businessDate: TODAY })],
+      [line('x1', 26_000, 28_000, 'x1-line')],
+      [],
+    )[0]
+    expect(loss && voidSaleBlock(loss)).toBe('loss')
+    expect(loss && canVoidSale(loss)).toBe(false)
+
+    const oneLineLoss = buildSaleViews(
+      [sale({ id: 'x2', businessDate: TODAY })],
+      [line('x2', 60_000, 50_000, 'x2-a'), line('x2', 20_000, 25_000, 'x2-b')],
+      [],
+    )[0]
+    // The sale is profitable overall, but one line is sold under its cost.
+    expect(oneLineLoss && voidSaleBlock(oneLineLoss)).toBe('line')
+    expect(oneLineLoss && canVoidSale(oneLineLoss)).toBe(false)
+
+    const alreadyCanceled = buildSaleViews(
+      [sale({ id: 'x3', businessDate: TODAY, canceledAt: `${TODAY}T11:00:00.000Z` })],
+      [line('x3', 38_000, 28_000, 'x3-line')],
+      [],
+    )[0]
+    expect(alreadyCanceled && voidSaleBlock(alreadyCanceled)).toBe('canceled')
+    expect(alreadyCanceled && canVoidSale(alreadyCanceled)).toBe(false)
   })
 })

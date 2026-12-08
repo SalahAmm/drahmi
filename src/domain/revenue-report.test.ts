@@ -359,6 +359,25 @@ describe('revenue report', () => {
     expect(monthOf(year, 3).metrics.encaisse).toBe(0)
   })
 
+  it('drops the year of a sale deleted by mistake', () => {
+    const deleted = sale({
+      id: 'm1',
+      businessDate: '2023-04-12',
+      canceledAt: '2023-04-13T08:00:00.000Z',
+      cancelReason: 'Erreur de saisie',
+      cancelKind: 'mistake',
+    })
+    const report = reportFor(
+      [deleted],
+      [line('m1', { unitPriceDa: 20_000, costDa: 15_000 })],
+      [payment({ saleId: 'm1', amountDa: 20_000, businessDate: '2023-04-12' })],
+    )
+
+    // It never happened: neither the sale nor its payment may create the year.
+    expect(report.years.map((entry) => entry.year)).not.toContain(2023)
+    expect(report.years.map((entry) => entry.year)).toContain(CURRENT_YEAR)
+  })
+
   it('counts an unknown line cost in ca and pending, never in Ras El Mal or Fayda', () => {
     const report = reportFor(
       [sale({ id: 's1', businessDate: '2024-06-15' })],

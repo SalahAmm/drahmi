@@ -41,8 +41,18 @@ C'est enregistré, même sans réseau. Pour négocier, utilise −1 000 / −2 0
 
 - **Aujourd'hui / 7 jours / Ce mois / Tout**.
 - La grande phrase dit combien tu as gagné.
+- **Touche une barre du graphique** : le montant exact du jour, de la semaine ou du mois s'affiche sur la barre.
 - **Chaque article vendu** montre tout ce qui est sorti, même les articles supprimés du catalogue.
 - **Bilan des ventes** ouvre le détail **mois par mois et année par année**, avec un **PDF** à partager.
+
+### J'ai enregistré une vente par erreur
+
+1. **Bilans → Chaque article vendu**, touche la ligne de l'article.
+2. Touche **Supprimer la vente**, lis le récapitulatif, confirme.
+3. Elle disparaît des bilans et de la caisse. Le Journal garde la trace, et **Rétablir la vente** la remet en place.
+4. Une vente à perte ne se supprime pas : passe par **Journal → Retour / remboursement**.
+
+**العربية باختصار:** من « الحسابات → كل قطعة انباعت » اضغط على القطعة ثم « حذف البيع ». تختفي من الحسابات ومن الصندوق، وتبقى في اليومية مع إمكانية الاسترجاع. البيع بخسارة لا يُحذف: استعمل « إرجاع / استرداد » في اليومية.
 
 ## 7. Bilan des ventes en PDF
 

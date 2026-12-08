@@ -43,7 +43,7 @@ Avant toute modification : lire `README.md`, `DESIGN_SYSTEM.md`, `GLOSSARY.md` e
 7. **Prix doubles.** Toute somme affichée montre les DA en premier (ou Mlayen selon le réglage) et la conversion en Mlayen en dessous, avec `tabular-nums` sur tous les chiffres.
 8. **Couleurs sémantiques.** Émeraude = _Fayda_ / succès ; ambre = _Ras El Mal_ / avance en attente ; cramoisi réservé aux ventes sous le coût (`Perte !`) et aux sorties de caisse.
 9. **Mobile iPhone uniquement d'abord.** 390 × 844 est le viewport de référence. Pas de débordement horizontal, boutons principaux ≥ 48 px (`VENDU` ≥ 56 px), zones de sécurité iOS respectées, pas d'occlusion par la barre d'onglets.
-10. **Aucune suppression dure.** Ventes et paiements sont immuables ; annulation, retour ou échange produisent des événements traçables.
+10. **Aucune suppression dure.** Ventes et paiements sont immuables ; annulation, retour ou échange produisent des événements traçables. Une vente saisie par erreur est marquée supprimée (`cancel_kind = 'mistake'`) : elle sort des bilans et de la caisse sans mouvement de caisse, reste visible dans le Journal comme trace et peut être rétablie. Une vente à perte ne se supprime pas.
 
 ## Architecture cible (décidée dans le brief)
 

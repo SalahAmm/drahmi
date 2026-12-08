@@ -1,4 +1,4 @@
-﻿import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { OutboxItem } from '@/domain/types'
 
@@ -259,6 +259,98 @@ describe('SupabaseAdapter.fetchAll pagination', () => {
     await expect(new SupabaseAdapter(SUPABASE_URL).fetchAll()).resolves.toBeNull()
   })
 
+  it('maps cancel_kind back to a typed cancel reason and never trusts a live sale', async () => {
+    seedSession()
+    const saleRow = (id: string, extra: Record<string, unknown> = {}) => ({
+      id,
+      shop_id: 'shop-user',
+      created_at: CREATED_AT,
+      business_date: '2026-01-01',
+      client_name: null,
+      client_phone: null,
+      note: null,
+      order_state: null,
+      delivery_date: null,
+      canceled_at: CREATED_AT,
+      cancel_reason: 'Erreur de saisie',
+      updated_at: CREATED_AT,
+      ...extra,
+    })
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const table = requestUrl(input).pathname.split('/').pop()
+      if (table === 'shop_settings') return jsonResponse([settingsRow()])
+      if (table === 'sales') {
+        return jsonResponse([
+          saleRow('sale-mistake', { cancel_kind: 'mistake' }),
+          saleRow('sale-refund', { cancel_kind: 'refund' }),
+          saleRow('sale-legacy'),
+          // A restored deletion can leave a stale marker on a live sale.
+          saleRow('sale-live', { cancel_kind: 'mistake', canceled_at: null }),
+        ])
+      }
+      return jsonResponse([])
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const snapshot = await new SupabaseAdapter(SUPABASE_URL).fetchAll()
+
+    expect(snapshot?.sales.map((sale) => sale.cancelKind)).toEqual([
+      'mistake',
+      'refund',
+      null,
+      null,
+    ])
+  })
+
+  it('reads a refund movement as a return even when the stored kind is stale', async () => {
+    seedSession()
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const table = requestUrl(input).pathname.split('/').pop()
+      if (table === 'shop_settings') return jsonResponse([settingsRow()])
+      if (table === 'sales') {
+        return jsonResponse([
+          {
+            id: 'sale-refunded',
+            shop_id: 'shop-user',
+            created_at: CREATED_AT,
+            business_date: '2026-01-01',
+            client_name: null,
+            client_phone: null,
+            note: null,
+            order_state: null,
+            delivery_date: null,
+            canceled_at: CREATED_AT,
+            cancel_reason: 'Défaut',
+            cancel_kind: 'mistake',
+            updated_at: CREATED_AT,
+          },
+        ])
+      }
+      if (table === 'cash_movements') {
+        return jsonResponse([
+          {
+            id: 'movement-1',
+            shop_id: 'shop-user',
+            category: 'remboursement',
+            amount_da: 38_000,
+            note: 'Défaut',
+            sale_id: 'sale-refunded',
+            margin_delta_da: null,
+            created_at: CREATED_AT,
+            business_date: '2026-01-01',
+            updated_at: CREATED_AT,
+          },
+        ])
+      }
+      return jsonResponse([])
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const snapshot = await new SupabaseAdapter(SUPABASE_URL).fetchAll()
+
+    expect(snapshot?.sales[0]?.cancelKind).toBe('refund')
+  })
+
   it('does not touch the network without a cloud session', async () => {
     const fetchMock = vi.fn<typeof fetch>()
     vi.stubGlobal('fetch', fetchMock)
@@ -415,6 +507,61 @@ describe('SupabaseAdapter.pushOutbox', () => {
     expect(result.syncedIds).toEqual([])
     expect(result.failures.map((failure) => failure.id)).toEqual(items.map((item) => item.id))
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('sends cancel_kind only for a deletion by mistake', async () => {
+    seedSession()
+    const posts: { table: string; body: Record<string, unknown>[] }[] = []
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const table = requestUrl(input).pathname.split('/').pop() ?? ''
+      posts.push({
+        table,
+        body: typeof init?.body === 'string' ? JSON.parse(init.body) : [],
+      })
+      return jsonResponse([])
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const normal = outboxItem({
+      entity: 'sale',
+      entityId: 'sale-1',
+      payload: salePayload('sale-1'),
+      createdAt: '2026-01-01T10:00:00.000Z',
+    })
+    const mistake = outboxItem({
+      entity: 'sale',
+      entityId: 'sale-2',
+      payload: {
+        ...salePayload('sale-2'),
+        canceledAt: '2026-01-01T11:00:00.000Z',
+        cancelReason: 'Erreur de saisie',
+        cancelKind: 'mistake',
+      },
+      createdAt: '2026-01-01T11:00:00.000Z',
+    })
+    const refund = outboxItem({
+      entity: 'sale',
+      entityId: 'sale-3',
+      payload: {
+        ...salePayload('sale-3'),
+        canceledAt: '2026-01-01T12:00:00.000Z',
+        cancelReason: 'Défaut',
+        cancelKind: 'refund',
+      },
+      createdAt: '2026-01-01T12:00:00.000Z',
+    })
+
+    await new SupabaseAdapter(SUPABASE_URL).pushOutbox([normal, mistake, refund])
+
+    const saleBodies = posts
+      .filter((post) => post.table === 'sales')
+      .flatMap((post) => post.body ?? [])
+    expect(saleBodies).toHaveLength(3)
+    // A normal sale and a classic refund keep the historical payload: a lagging
+    // migration can never block everyday sync, only a deletion waits for it.
+    expect(saleBodies[0]).not.toHaveProperty('cancel_kind')
+    expect(saleBodies[1]?.cancel_kind).toBe('mistake')
+    expect(saleBodies[2]).not.toHaveProperty('cancel_kind')
   })
 })
 

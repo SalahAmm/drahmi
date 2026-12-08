@@ -1,24 +1,28 @@
 import { AnimatePresence, motion } from 'motion/react'
-import { ChevronDownIcon, ChevronRightIcon, FileDownIcon } from 'lucide-react'
+import { ChevronDownIcon, ChevronRightIcon, FileDownIcon, Trash2Icon } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 
 import { FilterTabs } from '@/components/controls'
 import { ProductEmblem } from '@/components/brand'
-import { formatDayLabel, formatDayShort, formatTime, keyToDate, todayKey } from '@/domain/dates'
+import { formatDayLabel, formatTime, todayKey } from '@/domain/dates'
 import {
   computeChartBuckets,
   computeSoldItems,
+  voidSaleBlock,
   type ChartBucket,
   type SoldItemEntry,
 } from '@/domain/metrics'
 import { formatDa, formatM, formatNumber, sizeText } from '@/domain/money'
-import type { Period } from '@/domain/types'
+import type { Period, SaleView } from '@/domain/types'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { usePeriodMetrics, useSaleViews, useTopEntries } from '@/state/hooks'
 import { useAppStore } from '@/state/store'
 
+import { DeleteSaleSheet } from './DeleteSaleSheet'
 import { RevenueReport } from './RevenueReport'
+import { SpendChart } from './SpendChart'
+import { bucketLabel } from './chart-labels'
 
 type FeedFilter = 'all' | 'matelas' | 'lits' | 'pending' | 'loss'
 type FeedTab = 'items' | 'rankings'
@@ -40,6 +44,12 @@ export function InsightsScreen() {
   const soldItems = useMemo(() => computeSoldItems(views, range.from, range.to), [views, range])
   const topModels = useTopEntries(period, 'product')
   const topSizes = useTopEntries(period, 'size')
+  // The sold archive lists single lines; deleting applies to the whole sale, so
+  // every row needs its sale view to offer (or deny) the correction.
+  const viewsBySale = useMemo(
+    () => new Map<string, SaleView>(views.map((view) => [view.sale.id, view])),
+    [views],
+  )
 
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [tab, setTab] = useState<FeedTab>('items')
@@ -47,6 +57,7 @@ export function InsightsScreen() {
   const [visible, setVisible] = useState(10)
   const [expanded, setExpanded] = useState<string | null>(null)
   const [reportOpen, setReportOpen] = useState(false)
+  const [deleteView, setDeleteView] = useState<SaleView | null>(null)
 
   useEffect(() => {
     const todayBucket =
@@ -352,6 +363,8 @@ export function InsightsScreen() {
                 lang={lang}
                 expanded={expanded}
                 onToggle={(id) => setExpanded((current) => (current === id ? null : id))}
+                saleViews={viewsBySale}
+                onDelete={(saleId) => setDeleteView(viewsBySale.get(saleId) ?? null)}
               />
             )}
 
@@ -383,6 +396,12 @@ export function InsightsScreen() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      <DeleteSaleSheet
+        open={deleteView !== null}
+        view={deleteView}
+        onClose={() => setDeleteView(null)}
+      />
     </div>
   )
 }
@@ -411,210 +430,22 @@ function MiniStat({
   )
 }
 
-function bucketLabel(
-  bucket: ChartBucket,
-  lang: 'fr' | 'ar',
-  t: ReturnType<typeof useI18n>['t'],
-): string {
-  if (bucket.kind === 'hour') {
-    return t(
-      bucket.key === '0'
-        ? 'insights.morning'
-        : bucket.key === '1'
-          ? 'insights.noon'
-          : bucket.key === '2'
-            ? 'insights.afternoon'
-            : 'insights.evening',
-    )
-  }
-  if (bucket.kind === 'week') {
-    return t('insights.week', { n: bucket.key.slice(1) })
-  }
-  if (bucket.kind === 'month') {
-    return new Intl.DateTimeFormat(lang === 'ar' ? 'ar-DZ' : 'fr-FR', {
-      month: 'long',
-      numberingSystem: 'latn',
-    }).format(keyToDate(`${bucket.key}-01`))
-  }
-  return formatDayLabel(bucket.startKey, lang)
-}
-
-function axisLabel(bucket: ChartBucket, lang: 'fr' | 'ar', period: Period): string {
-  if (period === 'month') return `S${bucket.key.slice(1)}`
-  if (bucket.kind === 'day') return formatDayShort(bucket.startKey, lang)
-  if (bucket.kind === 'month') {
-    return new Intl.DateTimeFormat(lang === 'ar' ? 'ar-DZ' : 'fr-FR', {
-      month: 'short',
-      numberingSystem: 'latn',
-    }).format(keyToDate(`${bucket.key}-01`))
-  }
-  return bucket.kind === 'week' ? `S${bucket.key.slice(1)}` : bucket.key
-}
-
-function SpendChart({
-  buckets,
-  lang,
-  selectedKey,
-  onSelect,
-  period,
-}: {
-  buckets: ChartBucket[]
-  lang: 'fr' | 'ar'
-  selectedKey: string | null
-  onSelect: (key: string) => void
-  period: Period
-}) {
-  const { t } = useI18n()
-  const width = 340
-  const height = 174
-  const top = 26
-  const bottom = 22
-  const innerHeight = height - top - bottom
-  const innerWidth = width - 16
-  const slotWidth = innerWidth / Math.max(1, buckets.length)
-  const maxValue = Math.max(
-    1,
-    ...buckets.map((bucket) => Math.max(bucket.encaisse, Math.max(0, bucket.fayda))),
-  )
-  const baseline = top + innerHeight
-  const barWidth = Math.min(22, slotWidth * 0.48)
-
-  const points = buckets
-    .map((bucket, index) => {
-      const x = 8 + index * slotWidth + slotWidth / 2
-      const value = Math.max(0, bucket.fayda)
-      const y = baseline - (value / maxValue) * innerHeight
-      return `${x},${y}`
-    })
-    .join(' ')
-
-  return (
-    <div dir="ltr" className="mt-2">
-      <svg
-        width="100%"
-        height={height}
-        viewBox={`0 0 ${width} ${height}`}
-        role="group"
-        aria-label={t('insights.chartTitle')}
-        className="block"
-      >
-        <line
-          x1="4"
-          x2={width - 4}
-          y1={baseline}
-          y2={baseline}
-          stroke="var(--border)"
-          strokeWidth="1"
-        />
-        <polyline
-          points={points}
-          fill="none"
-          stroke="var(--fayda)"
-          strokeWidth="2.5"
-          strokeLinejoin="round"
-          strokeLinecap="round"
-        />
-
-        {buckets.map((bucket, index) => {
-          const center = 8 + index * slotWidth + slotWidth / 2
-          const selected = bucket.key === selectedKey
-          const encaisseHeight = (bucket.encaisse / maxValue) * innerHeight
-          const barTop = baseline - encaisseHeight
-          const faydaY = baseline - (Math.max(0, bucket.fayda) / maxValue) * innerHeight
-          const label = bucketLabel(bucket, lang, t)
-          const showAmount = buckets.length <= 7 || selected
-          return (
-            <g
-              key={bucket.key}
-              data-chart-bucket={bucket.key}
-              role="button"
-              tabIndex={0}
-              aria-label={`${label}: ${formatDa(bucket.encaisse)} ${t('insights.legendIn')}, ${formatDa(bucket.fayda)} ${t('insights.legendRest')}`}
-              aria-pressed={selected}
-              onClick={() => onSelect(bucket.key)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.preventDefault()
-                  onSelect(bucket.key)
-                }
-              }}
-              className="cursor-pointer outline-none"
-            >
-              <rect
-                x={center - slotWidth / 2}
-                y={0}
-                width={slotWidth}
-                height={height}
-                fill="transparent"
-              />
-              <rect
-                x={center - barWidth / 2}
-                y={barTop}
-                width={barWidth}
-                height={Math.max(2, encaisseHeight)}
-                rx={Math.min(5, barWidth / 2)}
-                fill="var(--fayda-bright)"
-                opacity={selected ? 0.9 : 0.45}
-              />
-              <circle
-                cx={center}
-                cy={faydaY}
-                r={selected ? 3.4 : 2.2}
-                fill="var(--fayda)"
-                opacity={selected ? 1 : 0.75}
-              />
-              {bucket.encaisse > 0 && showAmount && (
-                <text
-                  x={index === buckets.length - 1 ? width - 8 : index === 0 ? 8 : center}
-                  y={Math.max(10, barTop - 5)}
-                  textAnchor={
-                    index === buckets.length - 1 ? 'end' : index === 0 ? 'start' : 'middle'
-                  }
-                  fontSize="9"
-                  fontWeight={selected ? '700' : '500'}
-                  fill={selected ? 'var(--foreground)' : 'var(--faint-foreground)'}
-                  style={{ fontVariantNumeric: 'tabular-nums' }}
-                >
-                  {formatNumber(bucket.encaisse)}
-                </text>
-              )}
-              <text
-                x={index === buckets.length - 1 ? width - 8 : index === 0 ? 8 : center}
-                y={height - 7}
-                textAnchor={index === buckets.length - 1 ? 'end' : index === 0 ? 'start' : 'middle'}
-                fontSize="9"
-                fill={selected ? 'var(--foreground)' : 'var(--faint-foreground)'}
-                fontWeight={selected ? '700' : '500'}
-                style={{ fontVariantNumeric: 'tabular-nums' }}
-              >
-                {period === 'month'
-                  ? `S${bucket.key.slice(1)}`
-                  : bucket.kind === 'day'
-                    ? lang === 'ar'
-                      ? String(Number(bucket.startKey.slice(8, 10)))
-                      : formatDayShort(bucket.startKey, lang)
-                    : axisLabel(bucket, lang, period)}
-              </text>
-            </g>
-          )
-        })}
-      </svg>
-    </div>
-  )
-}
-
 function SoldList({
   items,
   allItems,
   lang,
   expanded,
   onToggle,
+  saleViews,
+  onDelete,
 }: {
   items: SoldItemEntry[]
   allItems: SoldItemEntry[]
   lang: 'fr' | 'ar'
   expanded: string | null
   onToggle: (id: string) => void
+  saleViews: Map<string, SaleView>
+  onDelete: (saleId: string) => void
 }) {
   const { t } = useI18n()
   const groups = useMemo(() => {
@@ -663,6 +494,8 @@ function SoldList({
                   lang={lang}
                   expanded={expanded === item.lineId}
                   onToggle={() => onToggle(item.lineId)}
+                  saleView={saleViews.get(item.saleId)}
+                  onDelete={() => onDelete(item.saleId)}
                 />
               ))}
             </div>
@@ -678,18 +511,24 @@ function SoldRow({
   lang,
   expanded,
   onToggle,
+  saleView,
+  onDelete,
 }: {
   item: SoldItemEntry
   lang: 'fr' | 'ar'
   expanded: boolean
   onToggle: () => void
+  saleView: SaleView | undefined
+  onDelete: () => void
 }) {
   const { t } = useI18n()
   const loss = item.marginDa !== null && item.marginDa < 0
+  const blocked = saleView ? voidSaleBlock(saleView) : 'canceled'
   return (
     <div className="border-t border-hairline/70 first:border-t-0">
       <button
         type="button"
+        data-sold-line={item.lineId}
         onClick={onToggle}
         className="flex w-full items-center gap-3 px-3 py-2.5 text-start"
       >
@@ -743,14 +582,38 @@ function SoldRow({
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             className="overflow-hidden"
           >
-            <div className="grid grid-cols-2 gap-x-4 gap-y-1 bg-secondary/50 px-3 pb-2.5 text-[0.6875rem]">
-              <span className="text-muted-foreground">{formatTime(item.saleCreatedAt, lang)}</span>
-              <span className="text-end tabular-nums text-muted-foreground">
-                {t('journal.reste')} {formatDa(item.resteDa)}
-              </span>
-              <span className="col-span-2 text-muted-foreground">
-                {t('journal.sale')} · {formatDayLabel(item.businessDate, lang)}
-              </span>
+            <div className="flex flex-col gap-2 bg-secondary/50 px-3 pb-2.5">
+              <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[0.6875rem]">
+                <span className="text-muted-foreground">
+                  {formatTime(item.saleCreatedAt, lang)}
+                </span>
+                <span className="text-end tabular-nums text-muted-foreground">
+                  {t('journal.reste')} {formatDa(item.resteDa)}
+                </span>
+                <span className="col-span-2 text-muted-foreground">
+                  {t('journal.sale')} · {formatDayLabel(item.businessDate, lang)}
+                </span>
+              </div>
+              {blocked === null ? (
+                <div className="flex flex-col gap-1">
+                  <button
+                    type="button"
+                    data-delete-sale
+                    onClick={onDelete}
+                    className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-perte-soft text-[0.75rem] font-semibold text-perte transition-transform active:scale-[0.99]"
+                  >
+                    <Trash2Icon className="size-3.5" aria-hidden="true" />
+                    {t('insights.deleteSale')}
+                  </button>
+                  <p className="text-center text-[0.5625rem] text-faint-foreground">
+                    {t('insights.deleteSaleHint')}
+                  </p>
+                </div>
+              ) : (
+                <p className="text-[0.625rem] leading-snug text-muted-foreground">
+                  {t(blocked === 'line' ? 'insights.deleteBlockedLine' : 'insights.deleteBlocked')}
+                </p>
+              )}
             </div>
           </motion.div>
         )}

@@ -3,11 +3,25 @@ import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { businessDateOf, todayKey } from '@/domain/dates'
-import { buildSaleViews, computeMetrics, computeSoldItems } from '@/domain/metrics'
+import {
+  buildSaleViews,
+  computeMetrics,
+  computeSoldItems,
+  expectedDrawer,
+  mistakeVoidedSaleIds,
+} from '@/domain/metrics'
 import type { NewSaleInput, Settings } from '@/domain/types'
 
 import { getDb } from './db'
-import { cancelSale, createSale, deleteProduct, loadSnapshot, setLineCost } from './repo'
+import {
+  cancelSale,
+  createSale,
+  deleteProduct,
+  loadSnapshot,
+  restoreVoidedSale,
+  setLineCost,
+  voidMistakenSale,
+} from './repo'
 import { ensureSeeded, seedCatalog } from './seed-runner'
 import { DEFAULT_SETTINGS } from './seed'
 
@@ -214,5 +228,120 @@ describe('local repository', () => {
       todayKey(0),
     )
     expect(afterMetrics.faydaNette).toBe(0)
+  })
+
+  it('deletes a mistaken sale from totals and drawer without a cash movement', async () => {
+    const { product, variant } = await firstVariant()
+    const saleId = await createSale(
+      avanceSale(variant.id, product.id, 38_000, 28_000, 38_000),
+      settings,
+    )
+    const today = todayKey(0)
+
+    const before = await loadSnapshot()
+    const beforeViews = buildSaleViews(before.sales, before.lines, before.payments)
+    expect(expectedDrawer(beforeViews, before.payments, before.movements, settings, today)).toBe(
+      38_000,
+    )
+
+    await voidMistakenSale(saleId)
+
+    const after = await loadSnapshot()
+    const sale = after.sales.find((item) => item.id === saleId)
+    expect(sale?.canceledAt).toBeTruthy()
+    expect(sale?.cancelKind).toBe('mistake')
+    expect(sale?.cancelReason).toBe('Erreur de saisie')
+
+    // Nothing is hard-deleted and no cash movement is invented.
+    expect(after.lines.filter((line) => line.saleId === saleId)).toHaveLength(1)
+    expect(after.payments.filter((payment) => payment.saleId === saleId)).toHaveLength(1)
+    expect(after.movements.filter((movement) => movement.saleId === saleId)).toHaveLength(0)
+
+    // The row is queued for the cloud as an update, never as a delete.
+    const db = await getDb()
+    const queued = (await db.getAll('outbox')).filter((item) => item.entityId === saleId)
+    expect(queued.length).toBeGreaterThan(0)
+    expect(queued.every((item) => item.op === 'upsert')).toBe(true)
+    expect(queued.some((item) => item.syncedAt == null)).toBe(true)
+
+    const afterViews = buildSaleViews(after.sales, after.lines, after.payments)
+    expect(mistakeVoidedSaleIds(afterViews)).toEqual(new Set([saleId]))
+    expect(expectedDrawer(afterViews, after.payments, after.movements, settings, today)).toBe(0)
+    expect(computeSoldItems(afterViews, today, today)).toHaveLength(0)
+    const metrics = computeMetrics(
+      afterViews,
+      after.payments,
+      after.movements,
+      settings,
+      today,
+      today,
+    )
+    expect(metrics.ca).toBe(0)
+    expect(metrics.encaisse).toBe(0)
+    expect(metrics.faydaNette).toBe(0)
+
+    // Deleting twice is refused, not silently ignored.
+    await expect(voidMistakenSale(saleId)).rejects.toThrow('Vente déjà annulée')
+  })
+
+  it('restores a sale deleted by mistake with its cash and its archive row', async () => {
+    const { product, variant } = await firstVariant()
+    const saleId = await createSale(
+      avanceSale(variant.id, product.id, 38_000, 28_000, 38_000),
+      settings,
+    )
+    const today = todayKey(0)
+    await voidMistakenSale(saleId)
+    await restoreVoidedSale(saleId)
+
+    const restored = await loadSnapshot()
+    const sale = restored.sales.find((item) => item.id === saleId)
+    expect(sale?.canceledAt).toBeNull()
+    expect(sale?.cancelKind).toBeNull()
+
+    const views = buildSaleViews(restored.sales, restored.lines, restored.payments)
+    expect(computeSoldItems(views, today, today)).toHaveLength(1)
+    expect(expectedDrawer(views, restored.payments, restored.movements, settings, today)).toBe(
+      38_000,
+    )
+
+    // Restoring a classic refund cancellation is refused: it is not a mistake.
+    await cancelSale(saleId, 38_000, 'Défaut', settings)
+    await expect(restoreVoidedSale(saleId)).rejects.toThrow('Seule une suppression par erreur')
+  })
+
+  it('refuses to delete a sale sold under its cost', async () => {
+    const { product, variant } = await firstVariant()
+    const saleId = await createSale(
+      avanceSale(variant.id, product.id, 26_000, 28_000, 26_000),
+      settings,
+    )
+
+    await expect(voidMistakenSale(saleId)).rejects.toThrow('perte')
+
+    const after = await loadSnapshot()
+    expect(after.sales.find((item) => item.id === saleId)?.canceledAt).toBeNull()
+    expect(after.movements).toHaveLength(0)
+  })
+
+  it('keeps a real refund a refund even after a restored deletion', async () => {
+    const { product, variant } = await firstVariant()
+    const saleId = await createSale(
+      avanceSale(variant.id, product.id, 38_000, 28_000, 38_000),
+      settings,
+    )
+    const today = todayKey(0)
+
+    await voidMistakenSale(saleId)
+    await restoreVoidedSale(saleId)
+    await cancelSale(saleId, 38_000, 'Défaut', settings)
+
+    const snapshot = await loadSnapshot()
+    expect(snapshot.sales.find((item) => item.id === saleId)?.cancelKind).toBe('refund')
+
+    const views = buildSaleViews(snapshot.sales, snapshot.lines, snapshot.payments)
+    expect(mistakeVoidedSaleIds(views)).toEqual(new Set())
+    // The payment stays cash and the refund movement cancels it out: float only.
+    expect(expectedDrawer(views, snapshot.payments, snapshot.movements, settings, today)).toBe(0)
   })
 })

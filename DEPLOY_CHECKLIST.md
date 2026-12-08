@@ -14,7 +14,18 @@ Drahmi fonctionne déjà **100 % hors-ligne** sur l'iPhone (mode local, code `12
 2. **Authentication → Users → Add user** : email `shop@drahmi.local`, mot de passe fort, cochez **Auto Confirm User**. Notez ce mot de passe : il servira uniquement au serveur.
 3. **SQL Editor → New query** : collez le contenu de `supabase/migrations/001_initial_schema.sql`, puis **Run**. Attendez « Success ».
 4. Nouvelle query : collez `supabase/seed.sql`, puis **Run**. Les 7 familles de produits et 18 tailles sont créées.
-5. **Project Settings → API** : notez `Project URL` et `anon public key`.
+5. Nouvelle query : collez `supabase/migrations/002_sale_cancel_kind.sql`, puis **Run** (colonne de la suppression « erreur de saisie »).
+6. **Project Settings → API** : notez `Project URL` et `anon public key`.
+
+## 1 bis. Mettre à jour une base existante (migrations)
+
+À chaque version qui ajoute une colonne, exécutez le fichier de migration correspondant dans **SQL Editor → New query → Run**, **avant** de déployer l'application (le fichier est idempotent, il peut être relancé sans risque).
+
+| Migration                  | Version                                   | Rôle                                              |
+| -------------------------- | ----------------------------------------- | ------------------------------------------------- |
+| `002_sale_cancel_kind.sql` | suppression d'une vente saisie par erreur | ajoute `sales.cancel_kind` (`refund` / `mistake`) |
+
+Tant que cette migration n'est pas exécutée, l'application continue de vendre et de synchroniser normalement ; seule la suppression d'une vente pour erreur reste en attente de synchronisation (Réglages → Synchronisation affiche l'erreur).
 
 ## 2. Vercel (2 minutes)
 
@@ -71,6 +82,7 @@ Copiez la ligne `pbkdf2$sha256$...` dans `ACCESS_CODE_HASH`. Ce hash n'est jamai
 | Application vide côté cloud                  | RLS / mauvais utilisateur           | vérifier que les données ont été créées par le même user Supabase    |
 | « Local prêt » au lieu de « Cloud connecté » | `VITE_SUPABASE_*` absentes du build | ajouter les variables **avant** le build puis redéployer             |
 | Ancienne version affichée                    | service worker                      | fermer/réouvrir l'application ; un toast « Nouvelle version » suffit |
+| Vente supprimée qui reste en attente         | migration `002` non exécutée        | exécuter `002_sale_cancel_kind.sql` puis Synchroniser                |
 
 ## Ce qui reste local par choix
 

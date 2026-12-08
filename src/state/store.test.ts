@@ -501,3 +501,25 @@ describe('syncNow', () => {
     expect((await db.get('outbox', 'first'))?.attempts).toBe(1)
   })
 })
+
+describe('mistake deletion', () => {
+  it('marks the sale deleted, then restores it, through the store', async () => {
+    const saleId = await createSale(saleInput(), { ...DEFAULT_SETTINGS, dayStartHour: 0 })
+    await useAppStore.getState().refresh()
+    expect(useAppStore.getState().sales).toHaveLength(1)
+
+    await useAppStore.getState().voidMistakenSale(saleId)
+
+    const voided = useAppStore.getState().sales[0]
+    expect(voided?.id).toBe(saleId)
+    expect(voided?.cancelKind).toBe('mistake')
+    expect(voided?.canceledAt).toBeTruthy()
+
+    await useAppStore.getState().restoreVoidedSale(saleId)
+
+    const restored = useAppStore.getState().sales[0]
+    expect(restored?.id).toBe(saleId)
+    expect(restored?.cancelKind).toBeNull()
+    expect(restored?.canceledAt).toBeNull()
+  })
+})

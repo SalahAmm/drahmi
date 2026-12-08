@@ -9,6 +9,13 @@ export type Emblem =
 export type OrderState = 'ordered' | 'workshop' | 'ready' | 'delivered'
 export type Period = 'today' | '7d' | 'month' | 'all'
 
+/**
+ * Why a sale stopped counting. `refund` is a real return: the cash movement
+ * exists. `mistake` is a data-entry correction: the sale never happened, so no
+ * cash movement is written and its payments are kept out of the drawer.
+ */
+export type CancelKind = 'refund' | 'mistake'
+
 export interface Settings {
   shopName: string
   language: Language
@@ -63,6 +70,12 @@ export interface Sale {
   deliveryDate: string | null
   canceledAt: string | null
   cancelReason: string | null
+  /**
+   * Only meaningful while `canceledAt` is set. Absent/null on legacy rows and
+   * on a classic refund cancellation keeps the historical behaviour: the
+   * payment stays in the drawer.
+   */
+  cancelKind?: CancelKind | null
   updatedAt: string
 }
 
@@ -141,6 +154,7 @@ export interface SaleView {
   marginDa: number
   marginPct: number
   canceled: boolean
+  cancelKind: CancelKind | null
   pendingCostLines: number
 }
 

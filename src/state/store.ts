@@ -160,6 +160,10 @@ export interface AppState {
     marginDeltaDa?: number | null
   }) => Promise<void>
   cancelSale: (saleId: string, refundDa: number, note: string) => Promise<void>
+  /** Deletes a mistaken sale from the totals and the drawer, traceably. */
+  voidMistakenSale: (saleId: string) => Promise<void>
+  /** Puts a sale deleted by mistake back into the totals and the drawer. */
+  restoreVoidedSale: (saleId: string) => Promise<void>
   updateSale: (saleId: string, patch: Partial<Sale>) => Promise<void>
   setLineCost: (lineId: string, costDa: number | null) => Promise<void>
   updateLine: (
@@ -415,6 +419,16 @@ export const useAppStore = create<AppState>()((set, get) => {
 
     cancelSale: async (saleId, refundDa, note) => {
       await repo.cancelSale(saleId, refundDa, note, get().settings)
+      await get().refresh()
+    },
+
+    voidMistakenSale: async (saleId) => {
+      await repo.voidMistakenSale(saleId)
+      await get().refresh()
+    },
+
+    restoreVoidedSale: async (saleId) => {
+      await repo.restoreVoidedSale(saleId)
       await get().refresh()
     },
 
