@@ -76,10 +76,12 @@ export function App() {
 
   useEffect(() => {
     const flush = () => {
-      const state = useAppStore.getState()
-      if (state.adapterKind === 'supabase' && state.outboxPending > 0) {
-        void state.syncNow().catch(() => undefined)
-      }
+      // `flushNow` ignores the 15 s cooldown: a sale that failed while offline
+      // must leave on the first correct opportunity, without a relaunch.
+      void useAppStore
+        .getState()
+        .flushNow()
+        .catch(() => undefined)
       // The linked shop's catalogue is a mirror: refresh it when the phone gets
       // its network back, so the employee sells the owner's current prices.
       if (isVendeur()) {
@@ -88,8 +90,15 @@ export function App() {
         })
       }
     }
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') flush()
+    }
     window.addEventListener('online', flush)
-    return () => window.removeEventListener('online', flush)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.removeEventListener('online', flush)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [])
 
   useThemeEffect()

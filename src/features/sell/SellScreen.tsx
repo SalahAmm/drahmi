@@ -32,6 +32,9 @@ type CategoryFilter = 'all' | CategoryId
  */
 type CatalogueState = 'idle' | 'syncing' | 'offline' | 'empty'
 
+/** How often the mirror is re-read while the app stays in the foreground. */
+const CATALOGUE_REFRESH_MS = 5 * 60_000
+
 export function SellScreen() {
   const { t, lang } = useI18n()
   const products = useAppStore((state) => state.products)
@@ -99,10 +102,11 @@ export function SellScreen() {
   }, [vendeur, products.length])
 
   // The mirror is read once at launch: refresh it quietly when the phone comes
-  // back to the foreground. Non-forced, so the 5 min TTL still throttles it.
+  // back to the foreground, and every five minutes while the app stays open.
+  // Both calls are non-forced, so the 5 min TTL still throttles them.
   useEffect(() => {
     if (!vendeur) return
-    const onVisibilityChange = () => {
+    const syncCatalogue = () => {
       if (document.visibilityState !== 'visible') return
       void syncVendeurCatalogue()
         .then((result) => {
@@ -115,8 +119,12 @@ export function SellScreen() {
         })
         .catch(() => undefined)
     }
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
+    const timer = window.setInterval(syncCatalogue, CATALOGUE_REFRESH_MS)
+    document.addEventListener('visibilitychange', syncCatalogue)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', syncCatalogue)
+    }
   }, [vendeur])
 
   // A category can disappear (renamed list restored, custom category removed):

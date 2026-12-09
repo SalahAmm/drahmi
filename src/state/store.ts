@@ -42,6 +42,23 @@ const ADMIN_WINDOW_MS = 5 * 60_000
  */
 const AUTO_SYNC_COOLDOWN_MS = 15_000
 let lastAutoSyncAt = 0
+/** Size of the queue at the last attempted push: new work bypasses the cooldown. */
+let lastAttemptPending = 0
+/** One pending retry: failed rows must not wait for the next user gesture. */
+let syncRetryTimer: ReturnType<typeof setTimeout> | null = null
+
+/**
+ * Test hook: forgets the cooldown and any scheduled retry, so a suite can start
+ * from a clean scheduler. Never called by the application.
+ */
+export function resetAutoSyncState(): void {
+  lastAutoSyncAt = 0
+  lastAttemptPending = 0
+  if (syncRetryTimer !== null) {
+    clearTimeout(syncRetryTimer)
+    syncRetryTimer = null
+  }
+}
 
 interface LockState {
   attempts: number
@@ -239,6 +256,12 @@ export interface AppState {
   deleteProduct: (productId: string) => Promise<void>
   syncNow: () => Promise<void>
   /**
+   * Pushes a pending queue immediately, ignoring the auto-sync cooldown. Wired
+   * to the `online` event and to the return to the foreground: the operator must
+   * never have to relaunch the app to upload a sale.
+   */
+  flushNow: () => Promise<void>
+  /**
    * Destructive recovery: wipes local data and imports the cloud snapshot.
    * The caller must have asked the operator to confirm (no confirmation is
    * done here, this is the store primitive).
@@ -259,13 +282,30 @@ export const useAppStore = create<AppState>()((set, get) => {
     return snapshot
   }
 
-  const autoSync = (): void => {
+  const scheduleSyncRetry = (): void => {
+    if (syncRetryTimer !== null) return
+    syncRetryTimer = setTimeout(() => {
+      syncRetryTimer = null
+      autoSync(true)
+    }, AUTO_SYNC_COOLDOWN_MS)
+  }
+
+  const autoSync = (force = false): void => {
     // Local-first: the UI never waits on the network. When the cloud is
     // configured, pending rows drain after they are persisted locally.
     const { adapterKind, outboxPending, syncing } = get()
     if (adapterKind !== 'supabase' || outboxPending === 0 || syncing) return
-    if (Date.now() - lastAutoSyncAt < AUTO_SYNC_COOLDOWN_MS) return
+    // A cooldown protects a *failing* queue from hammering the network on every
+    // keystroke. It must never swallow new work: when the queue grew since the
+    // last attempt, the rows are brand new and deserve an immediate push.
+    const grew = outboxPending > lastAttemptPending
+    if (!force && !grew && Date.now() - lastAutoSyncAt < AUTO_SYNC_COOLDOWN_MS) return
     lastAutoSyncAt = Date.now()
+    lastAttemptPending = outboxPending
+    if (syncRetryTimer !== null) {
+      clearTimeout(syncRetryTimer)
+      syncRetryTimer = null
+    }
     void get()
       .syncNow()
       .catch(() => undefined)
@@ -783,6 +823,19 @@ export const useAppStore = create<AppState>()((set, get) => {
       } catch {
         // Keep the last known state; the next refresh will reload.
       }
+      // Whatever is left is a failure or a dead network: retry on a short timer
+      // instead of waiting for the next sale or an app restart.
+      if (get().outboxPending > 0 && get().adapterKind === 'supabase') {
+        scheduleSyncRetry()
+      } else {
+        lastAttemptPending = 0
+      }
+    },
+
+    flushNow: async () => {
+      const { adapterKind, outboxPending, syncing } = get()
+      if (adapterKind !== 'supabase' || outboxPending === 0 || syncing) return
+      await get().syncNow()
     },
 
     restoreFromCloud: async () => {

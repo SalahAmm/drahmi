@@ -116,6 +116,18 @@ delete from public.sales where shop_id = '<uid vendeur>';
 
 Contrôler ensuite : `sales`, `sale_lines`, `sale_payments` de cette boutique à 0, les ventes du propriétaire inchangées, la ligne `shop_links` toujours présente (l'onglet reste). Le téléphone de l'employé n'a jamais reçu ces tickets s'ils ont été créés côté cloud ; sinon, il faut aussi les retirer localement en réinitialisant son application.
 
+## Synchronisation (les deux applications)
+
+La file d'envoi (outbox) est vidée, **sans action de l'opérateur**, dans ces cas :
+
+- après chaque écriture (vente, paiement, sortie, produit) — une file qui vient de grossir est poussée immédiatement, même dans la fenêtre de 15 s ;
+- au retour au premier plan et au retour du réseau (`online`) ;
+- après chaque déverrouillage ;
+- **repise automatique toutes les 15 s** tant qu'il reste des lignes en attente (échec, réseau mort), tant que l'app est ouverte ;
+- bouton « Synchroniser » des Réglages pour le propriétaire.
+
+Côté vendeur, le miroir du catalogue est relu à l'ouverture, au déverrouillage, au retour au premier plan, au retour du réseau et **toutes les 5 minutes** tant que l'app reste ouverte (TTL de 5 min). Une pastille « En attente de synchro » qui reste allumée plus de 30 s alors que le réseau est bon signale un vrai refus serveur : ouvrir Réglages → Synchronisation (propriétaire) ou consulter les logs Vercel.
+
 ## Changer le code d’accès
 
 Le propriétaire le change lui-même dans **Réglages → Code d’accès → Changer le code** (6 chiffres, connexion requise). Le hash est écrit dans `public.shop_credentials` ; l’ancien code cesse immédiatement de fonctionner en ligne.

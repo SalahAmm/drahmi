@@ -195,4 +195,21 @@ describe('SellScreen vendeur catalogue', () => {
       expect(screen.getByRole('button', { name: /Réessayer/ })).toBeEnabled()
     })
   })
+
+  it('refreshes the mirror every five minutes while the app stays open', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      renderSellScreen()
+      catalogue.sync.mockClear()
+
+      await act(async () => {
+        vi.advanceTimersByTime(5 * 60_000)
+      })
+
+      expect(catalogue.sync).toHaveBeenCalledTimes(1)
+      expect(catalogue.sync).toHaveBeenCalledWith()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

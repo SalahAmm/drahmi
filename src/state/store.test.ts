@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   adapter,
@@ -50,7 +50,7 @@ vi.mock('@/data/adapter', async (importOriginal) => {
 })
 
 // Imported after the mock so the store binds to the fake cloud adapter.
-import { useAppStore } from './store'
+import { resetAutoSyncState, useAppStore } from './store'
 
 const PIN = '123456'
 const OTHER_PIN = '7654321'
@@ -207,6 +207,7 @@ async function markEverythingSynced(): Promise<void> {
 beforeEach(async () => {
   localStorage.clear()
   clearPinVerifier()
+  resetAutoSyncState()
   await clearDatabase()
   await seedCatalog()
 
@@ -863,5 +864,90 @@ describe('mistake deletion', () => {
     expect(restored?.id).toBe(saleId)
     expect(restored?.cancelKind).toBeNull()
     expect(restored?.canceledAt).toBeNull()
+  })
+})
+
+describe('auto sync scheduler', () => {
+  beforeEach(() => {
+    resetAutoSyncState()
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    resetAutoSyncState()
+  })
+
+  it('pushes a row written inside the cooldown without waiting', async () => {
+    adapterMocks.pushOutbox.mockImplementation(async (items) => ({
+      syncedIds: items.map((item) => item.id),
+      failures: [],
+    }))
+    const db = await getDb()
+
+    await db.put('outbox', outboxItem('first'))
+    await useAppStore.getState().refresh()
+    await vi.waitFor(() => expect(adapterMocks.pushOutbox).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(useAppStore.getState().syncing).toBe(false))
+
+    // Same 15 s window, but the queue just grew: this is brand-new work.
+    await db.put('outbox', outboxItem('second'))
+    await useAppStore.getState().refresh()
+    await vi.waitFor(() => expect(adapterMocks.pushOutbox).toHaveBeenCalledTimes(2))
+  })
+
+  it('keeps the cooldown on a failed queue that did not grow', async () => {
+    const db = await getDb()
+    await db.put('outbox', outboxItem('bad'))
+    adapterMocks.pushOutbox.mockResolvedValue({
+      syncedIds: [],
+      failures: [{ id: 'bad', error: 'boom' }],
+    })
+
+    await useAppStore.getState().refresh()
+    await vi.waitFor(() => expect(adapterMocks.pushOutbox).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(useAppStore.getState().syncing).toBe(false))
+
+    await useAppStore.getState().refresh()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(adapterMocks.pushOutbox).toHaveBeenCalledTimes(1)
+  })
+
+  it('schedules a 15 s retry while rows remain, and that retry pushes', async () => {
+    const timeoutSpy = vi.spyOn(globalThis, 'setTimeout')
+    const db = await getDb()
+    await db.put('outbox', outboxItem('bad'))
+    adapterMocks.pushOutbox
+      .mockResolvedValueOnce({ syncedIds: [], failures: [{ id: 'bad', error: 'boom' }] })
+      .mockResolvedValueOnce({ syncedIds: ['bad'], failures: [] })
+
+    await useAppStore.getState().refresh()
+    await vi.waitFor(() => expect(adapterMocks.pushOutbox).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(useAppStore.getState().syncing).toBe(false))
+
+    const retry = timeoutSpy.mock.calls.find(([, delay]) => delay === 15_000)
+    expect(retry).toBeTruthy()
+    const retryCallback = retry?.[0]
+    expect(typeof retryCallback).toBe('function')
+    if (typeof retryCallback === 'function') retryCallback()
+
+    await vi.waitFor(() => expect(adapterMocks.pushOutbox).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(useAppStore.getState().outboxPending).toBe(0))
+  })
+
+  it('flushNow pushes immediately and does nothing on an empty queue', async () => {
+    adapterMocks.pushOutbox.mockImplementation(async (items) => ({
+      syncedIds: items.map((item) => item.id),
+      failures: [],
+    }))
+
+    await useAppStore.getState().flushNow()
+    expect(adapterMocks.pushOutbox).not.toHaveBeenCalled()
+
+    const db = await getDb()
+    await db.put('outbox', outboxItem('row'))
+    // The store keeps the queue size in memory; a flush reads the rows itself.
+    useAppStore.setState({ outboxPending: 1 })
+    await useAppStore.getState().flushNow()
+    expect(adapterMocks.pushOutbox).toHaveBeenCalledTimes(1)
   })
 })
