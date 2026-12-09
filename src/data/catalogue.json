@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "sizes": ["90×190", "120×190", "140×190", "160×190", "180×200"],
   "defaultSizeIndex": 3,
   "models": [
@@ -91,7 +91,7 @@
       "fr": "Niva",
       "ar": "نيفا",
       "family": "lits",
-      "emblem": "sommier",
+      "emblem": "lit",
       "availability": "commande",
       "prices": [null, null, null, 87000, 97000]
     },
@@ -99,7 +99,7 @@
       "fr": "HK",
       "ar": "إتش كي",
       "family": "lits",
-      "emblem": "sommier",
+      "emblem": "lit",
       "availability": "commande",
       "prices": [54000, 64000, null, 102000, 108000]
     },
@@ -107,7 +107,7 @@
       "fr": "PLAZMA",
       "ar": "بلازما",
       "family": "lits",
-      "emblem": "sommier",
+      "emblem": "lit",
       "availability": "commande",
       "prices": [null, null, null, 108000, 114000]
     },
@@ -115,7 +115,7 @@
       "fr": "2TETE",
       "ar": "دو تيت",
       "family": "lits",
-      "emblem": "sommier",
+      "emblem": "lit",
       "availability": "commande",
       "prices": [54000, 64000, null, 87000, 97000]
     },
@@ -123,7 +123,7 @@
       "fr": "Vénus",
       "ar": "فينوس",
       "family": "lits",
-      "emblem": "sommier",
+      "emblem": "lit",
       "availability": "commande",
       "prices": [null, null, null, 108000, 114000]
     },
@@ -131,7 +131,7 @@
       "fr": "Piano +",
       "ar": "بيانو بلس",
       "family": "lits",
-      "emblem": "sommier",
+      "emblem": "lit",
       "availability": "commande",
       "prices": [54000, 64000, null, 87000, 97000]
     },
@@ -139,7 +139,7 @@
       "fr": "LUCA +",
       "ar": "لوكا بلس",
       "family": "lits",
-      "emblem": "sommier",
+      "emblem": "lit",
       "availability": "commande",
       "prices": [null, null, null, 104000, 114000]
     },
@@ -147,7 +147,7 @@
       "fr": "Piano Lux",
       "ar": "بيانو لوكس",
       "family": "lits",
-      "emblem": "sommier",
+      "emblem": "lit",
       "availability": "commande",
       "prices": [48000, 58000, null, 87000, 97000]
     },
@@ -155,7 +155,7 @@
       "fr": "NOVA",
       "ar": "نوفا",
       "family": "lits",
-      "emblem": "sommier",
+      "emblem": "lit",
       "availability": "commande",
       "prices": [null, null, null, 128000, 135000]
     },
@@ -163,7 +163,7 @@
       "fr": "LUCA",
       "ar": "لوكا",
       "family": "lits",
-      "emblem": "sommier",
+      "emblem": "lit",
       "availability": "commande",
       "prices": [null, null, null, 104000, 114000]
     },
@@ -171,7 +171,7 @@
       "fr": "Luxury",
       "ar": "لوكسوري",
       "family": "lits",
-      "emblem": "sommier",
+      "emblem": "lit",
       "availability": "commande",
       "prices": [54000, 64000, null, 87000, 97000]
     },
@@ -179,7 +179,7 @@
       "fr": "BONDA",
       "ar": "بوندا",
       "family": "lits",
-      "emblem": "sommier",
+      "emblem": "lit",
       "availability": "commande",
       "prices": [null, null, null, 108000, 114000]
     },
@@ -187,7 +187,7 @@
       "fr": "Piano Pro",
       "ar": "بيانو برو",
       "family": "lits",
-      "emblem": "sommier",
+      "emblem": "lit",
       "availability": "commande",
       "prices": [54000, 64000, null, 87000, 97000]
     },
@@ -195,7 +195,7 @@
       "fr": "Flèche",
       "ar": "فلاش",
       "family": "lits",
-      "emblem": "sommier",
+      "emblem": "lit",
       "availability": "commande",
       "prices": [54000, 64000, null, 87000, 97000]
     },
@@ -203,7 +203,7 @@
       "fr": "IMO",
       "ar": "إيمو",
       "family": "lits",
-      "emblem": "sommier",
+      "emblem": "lit",
       "availability": "commande",
       "prices": [54000, 64000, null, 87000, 97000]
     },
@@ -211,7 +211,7 @@
       "fr": "Piano",
       "ar": "بيانو",
       "family": "lits",
-      "emblem": "sommier",
+      "emblem": "lit",
       "availability": "commande",
       "prices": [54000, 64000, null, 87000, 97000]
     },
@@ -219,7 +219,7 @@
       "fr": "PRADA",
       "ar": "برادا",
       "family": "lits",
-      "emblem": "sommier",
+      "emblem": "lit",
       "availability": "commande",
       "prices": [null, null, null, 118000, 135000]
     },
@@ -227,7 +227,7 @@
       "fr": "ADIDAS",
       "ar": "أديداس",
       "family": "lits",
-      "emblem": "sommier",
+      "emblem": "lit",
       "availability": "commande",
       "prices": [null, null, null, 108000, 114000]
     }

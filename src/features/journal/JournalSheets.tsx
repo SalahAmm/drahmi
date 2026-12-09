@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react'
-import { XIcon } from 'lucide-react'
+import { Trash2Icon, XIcon } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 
 import { Numpad, SectionLabel } from '@/components/controls'
@@ -15,9 +15,10 @@ import {
 } from '@/components/ui/drawer'
 import { toastManager } from '@/components/ui/toast'
 import { formatTime, todayKey } from '@/domain/dates'
-import { buildSaleViews } from '@/domain/metrics'
+import { buildSaleViews, voidSaleBlock } from '@/domain/metrics'
 import { digitsToAmount, formatDa, formatPct, sizeText } from '@/domain/money'
 import type { MovementCategory, SaleView } from '@/domain/types'
+import { useVoidSale } from '@/features/sales/useVoidSale'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { useAppStore } from '@/state/store'
@@ -291,6 +292,7 @@ export function SaleDetailSheet({
   const cancelSale = useAppStore((state) => state.cancelSale)
   const restoreVoidedSale = useAppStore((state) => state.restoreVoidedSale)
   const settings = useAppStore((state) => state.settings)
+  const { voidSale, busy: voidBusy } = useVoidSale()
 
   const view = useMemo<SaleView | undefined>(() => {
     if (!saleId) return undefined
@@ -303,7 +305,9 @@ export function SaleDetailSheet({
     )[0]
   }, [saleId, sales, lines, payments])
 
-  const [panel, setPanel] = useState<'collect' | 'exchange' | 'refund' | 'cost' | null>(null)
+  const [panel, setPanel] = useState<'collect' | 'exchange' | 'refund' | 'cost' | 'delete' | null>(
+    null,
+  )
   const [collectDigits, setCollectDigits] = useState('')
   const [costDigits, setCostDigits] = useState('')
   const [costLineId, setCostLineId] = useState<string | null>(null)
@@ -348,6 +352,9 @@ export function SaleDetailSheet({
     : []
   const exchangeVariant = productVariants.find((variant) => variant.id === exchangeVariantId)
   const oldNet = firstLine ? firstLine.unitPriceDa * firstLine.qty - firstLine.discountDa : 0
+  // A live sale may still be undeletable: a loss or a line sold under its cost
+  // keeps the refund flow, so profit is never quietly hidden.
+  const deleteBlocked = voidSaleBlock(view)
 
   const collect = async () => {
     const amount = digitsToAmount(collectDigits)
@@ -428,6 +435,11 @@ export function SaleDetailSheet({
       toastManager.add({ title: t('toast.error'), type: 'error' })
       setBusy(false)
     }
+  }
+
+  /** Deletes a live sale entered by mistake; the sheet stays open on purpose. */
+  const confirmDelete = async () => {
+    if (await voidSale(view.sale.id)) setPanel(null)
   }
 
   return (
@@ -738,6 +750,58 @@ export function SaleDetailSheet({
                     >
                       {t('journal.refundAndCancel')}
                     </button>
+                  </AnimatePresencePanel>
+                )}
+              </AnimatePresence>
+
+              {deleteBlocked === null ? (
+                <div className="flex flex-col gap-1">
+                  <button
+                    type="button"
+                    data-delete-sale
+                    onClick={() => setPanel(panel === 'delete' ? null : 'delete')}
+                    className="flex h-12 w-full items-center justify-center gap-1.5 rounded-xl bg-perte-soft text-caption font-semibold text-perte"
+                  >
+                    <Trash2Icon className="size-4" aria-hidden="true" />
+                    {t('journal.deleteSale')}
+                  </button>
+                  <p className="text-center text-[0.625rem] text-faint-foreground">
+                    {t('journal.deleteSaleHint')}
+                  </p>
+                </div>
+              ) : (
+                <p className="rounded-xl bg-capital-soft px-3 py-2 text-[0.6875rem] leading-snug text-capital">
+                  {t(
+                    deleteBlocked === 'line'
+                      ? 'insights.deleteBlockedLine'
+                      : 'insights.deleteBlocked',
+                  )}
+                </p>
+              )}
+
+              <AnimatePresence initial={false}>
+                {panel === 'delete' && (
+                  <AnimatePresencePanel>
+                    <p className="text-caption leading-snug">{t('insights.deleteSheetBody')}</p>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={voidBusy}
+                        onClick={() => setPanel(null)}
+                        className="h-11 flex-1 rounded-xl bg-card text-caption font-semibold text-foreground disabled:opacity-40"
+                      >
+                        {t('common.cancel')}
+                      </button>
+                      <button
+                        type="button"
+                        data-delete-confirm
+                        disabled={voidBusy}
+                        onClick={() => void confirmDelete()}
+                        className="h-11 flex-1 rounded-xl bg-perte text-caption font-semibold text-white disabled:opacity-40"
+                      >
+                        {t('journal.deleteConfirm')}
+                      </button>
+                    </div>
                   </AnimatePresencePanel>
                 )}
               </AnimatePresence>

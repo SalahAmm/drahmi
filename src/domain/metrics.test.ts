@@ -243,7 +243,34 @@ describe('period metrics', () => {
     expect(items).toHaveLength(2)
     expect(items.some((item) => item.marginDa === null)).toBe(true)
     expect(items.reduce((sum, item) => sum + item.priceDa, 0)).toBe(88_000)
-    expect(items[0]?.family).toBe('matelas')
+    expect(items[0]?.categoryId).toBe('matelas')
+  })
+
+  it('classifies a sold line by its category snapshot, never by its emblem', () => {
+    const customSale = sale({ id: 'custom-sale', businessDate: TODAY })
+    const customLine: SaleLine = {
+      ...line('custom-sale', 12_000, 8_000, 'custom-line'),
+      nameFr: 'Table de chevet',
+      nameAr: 'طاولة سرير',
+      emblem: 'ortho',
+      categoryId: 'autre',
+    }
+    const views = buildSaleViews([customSale], [customLine], [])
+    const items = computeSoldItems(views, TODAY, TODAY, new Map([['p1', 'matelas']]))
+
+    expect(items).toHaveLength(1)
+    expect(items[0]?.categoryId).toBe('autre')
+  })
+
+  it('falls back to the product category, then to the emblem, on legacy lines', () => {
+    const legacySale = sale({ id: 'legacy-sale', businessDate: TODAY })
+    const legacyLine = line('legacy-sale', 20_000, 15_000, 'legacy-line')
+    const views = buildSaleViews([legacySale], [legacyLine], [])
+
+    expect(computeSoldItems(views, TODAY, TODAY, new Map([['p1', 'lits']]))[0]?.categoryId).toBe(
+      'lits',
+    )
+    expect(computeSoldItems(views, TODAY, TODAY)[0]?.categoryId).toBe('matelas')
   })
 })
 

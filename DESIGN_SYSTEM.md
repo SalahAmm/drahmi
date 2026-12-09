@@ -12,7 +12,7 @@
 | Langues               | Français (défaut) et arabe RTL complet, bascule immédiate                  |
 | Mode                  | Light + Dark, thème « Système » par défaut                                 |
 
-**Concept de design :** _un carnet de comptoir rendu tactile._ Papier chaud, chiffres à l'encre, un seul signal émeraude pour la _Fayda_, ambre pour le _Ras El Mal_, cramoisi réservé à l'argent perdu. La précision d'une caisse enregistreuse, la douceur d'un carnet de boutique.
+**Concept de design :** _un carnet de comptoir rendu tactile._ Papier chaud, chiffres à l'encre, un seul signal émeraude pour la _Fayda_, ambre pour le _Prix d'achat_, cramoisi réservé à l'argent perdu. La précision d'une caisse enregistreuse, la douceur d'un carnet de boutique.
 
 **Design Read :** « une application de caisse mobile pour un commerçant algérien, minimaliste chaleureuse, typographie géométrique lisible, emeraude/ambre/cramoisi disciplinaires, motion douce et physique, construite pour iPhone hors-ligne. »
 
@@ -26,7 +26,7 @@
   - **Linear** → alignement au pixel, micro-typo, densité sans bruit.
   - **Apple Wallet / HIG** → feuilles qui glissent, zones sûres, cibles ≥ 44 pt, tab bar translucide.
   - **Stripe** → retenue de la couleur, un accent, zéro décoration gratuite.
-- **Signature de marque :** emblèmes vectoriels de produits dessinés sur mesure (matelas orthopédique, ressorts, capitonné, lit coffre, sommier, oreillers, sur mesure) + le logo « matelas » à barres émeraude/ambre.
+- **Signature de marque :** emblèmes vectoriels de produits dessinés sur mesure (matelas orthopédique, ressorts, capitonné, lit coffre, sommier, oreillers, lit, tête de lit, table de chevet, armoire, commode, sur mesure) + le logo « matelas » à barres émeraude/ambre.
 
 ## 3. Color system
 
@@ -45,27 +45,31 @@
 | `--primary`                    | `#047857`             | CTA, VENDU, succès               |
 | `--primary-bright`             | `#10b981`             | accents, jauges                  |
 | `--fayda` / `--fayda-soft`     | `#047857` / `#e7f6ef` | profit                           |
-| `--capital` / `--capital-soft` | `#b45309` / `#fdf1df` | Ras El Mal, avance en attente    |
+| `--capital` / `--capital-soft` | `#b45309` / `#fdf1df` | Prix d'achat, avance en attente  |
 | `--perte` / `--perte-soft`     | `#b91c1c` / `#fdeaea` | perte, sortie caisse             |
 | `--ink-surface`                | `#101418`             | tuile « Vente libre », snackbars |
 | `--ink-foreground`             | `#f7f7f5`             | texte sur encre                  |
+| `--shimmer-highlight`          | `#ffffff / 72 %`      | balayage du `Skeleton` (clair)   |
 
 ### Tokens (dark, dérivés non inversés)
 
-| Token                | Valeur                      |
-| -------------------- | --------------------------- |
-| `--background`       | `#0b0c0e` (obsidienne)      |
-| `--card`             | `#141619`                   |
-| `--surface-raised`   | `#1a1d21`                   |
-| `--foreground`       | `#f3f4f6`                   |
-| `--muted-foreground` | `#a2a9b4`                   |
-| `--border`           | `#23262b`                   |
-| `--primary`          | `#10b981` (texte `#04120c`) |
-| `--fayda`            | `#34d399`                   |
-| `--capital`          | `#fbbf24`                   |
-| `--perte`            | `#f87171`                   |
+| Token                 | Valeur                      |
+| --------------------- | --------------------------- |
+| `--background`        | `#0b0c0e` (obsidienne)      |
+| `--card`              | `#141619`                   |
+| `--surface-raised`    | `#1a1d21`                   |
+| `--foreground`        | `#f3f4f6`                   |
+| `--muted-foreground`  | `#a2a9b4`                   |
+| `--border`            | `#23262b`                   |
+| `--primary`           | `#10b981` (texte `#04120c`) |
+| `--fayda`             | `#34d399`                   |
+| `--capital`           | `#fbbf24`                   |
+| `--perte`             | `#f87171`                   |
+| `--shimmer-highlight` | `#ffffff / 8 %`             |
 
-**Contrastes vérifiés par calcul (WCAG AA) :** encre/canvas 17,24:1 · muted/carte 6,26:1 · Fayda/carte 5,48:1 · Ras El Mal/carte 5,02:1 · Perte/carte 6,47:1 · blanc/primaire 5,48:1 en clair · encre sombre/primaire 7,55:1 en sombre · muted sombre/carte 7,66:1. Tous ≥ 4,5:1.
+**Contrastes vérifiés par calcul (WCAG AA) :** encre/canvas 17,24:1 · muted/carte 6,26:1 · Fayda/carte 5,48:1 · Prix d'achat/carte 5,02:1 · Perte/carte 6,47:1 · blanc/primaire 5,48:1 en clair · encre sombre/primaire 7,55:1 en sombre · muted sombre/carte 7,66:1. Tous ≥ 4,5:1.
+
+**Alias interne :** les tokens `--capital`, `--capital-bright`, `--capital-soft` (et les classes `text-capital`, `bg-capital-soft`) gardent leur nom historique mais désignent désormais le **Prix d'achat** / **سعر الشراء**. Ne pas les renommer tant que les sauvegardes, le cloud et les tests s'y réfèrent : seul le libellé affiché change (voir ADR 0008).
 
 **Discipline :** le cramoisi n'existe que pour l'argent perdu ou sorti. L'ambre n'est jamais décoratif. L'émeraude n'est jamais une décoration de fond. Tout montant est isolé en LTR (`FSI…PDI`) pour rester lisible en arabe.
 
@@ -104,20 +108,21 @@
 
 ## 6. Component system
 
-Base unique : **shadcn/ui sur Base UI**, composants **coss ui** copiés dans le dépôt (`button`, `drawer`, `toast`, `scroll-area`, `spinner`). Pas de Radix, pas de second système.
+Base unique : **shadcn/ui sur Base UI**, composants **coss ui** copiés dans le dépôt (`button`, `drawer`, `toast`, `scroll-area`, `spinner`), plus la primitive maison **`skeleton`** (shimmer) dans `src/components/ui/`. Pas de Radix, pas de second système.
 
-| Composant       | Spécification                                                                           |
-| --------------- | --------------------------------------------------------------------------------------- |
-| `Button` (coss) | hauteurs 36/40/44 ; primaire émeraude, ghost, destructive ; focus-visible ring 2 px     |
-| CTA VENDU       | 64 px, 2 lignes (eyebrow + montant), émeraude ; mode perte : cramoisi + maintien 700 ms |
-| `FilterTabs`    | segmented animé, boutons 40 px, indicateur spring, compteur optionnel                   |
-| `Numpad`        | touches 52 px, `000` + `⌫`, press spring 0,94, jamais de clavier iOS                    |
-| `PinPad`        | 7 points, touches rondes 72 px, secousse 450 ms, verrouillage après 5 essais            |
-| Montants        | `MoneyDual` (primaire + secondaire), `font-variant-numeric`, isolation bidi             |
-| Feuilles        | `Drawer` coss, header/panel/footer, fermeture visible + swipe                           |
-| Snackbar        | encre, texte blanc, action émeraude, au-dessus du dock, 5 s                             |
-| États           | vide dessiné (emblème + phrase d'action), skeleton, erreur avec reprise                 |
-| Formulaires     | label au-dessus, erreur sous le champ, `inputMode` correct, focus ring                  |
+| Composant       | Spécification                                                                                                                    |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `Button` (coss) | hauteurs 36/40/44 ; primaire émeraude, ghost, destructive ; focus-visible ring 2 px                                              |
+| CTA VENDU       | 64 px, 2 lignes (eyebrow + montant), émeraude ; mode perte : cramoisi + maintien 700 ms                                          |
+| `FilterTabs`    | segmented animé, boutons 40 px, indicateur spring, compteur optionnel ; options de catégories fournies par `resolveCategories()` |
+| `Numpad`        | touches 52 px, `000` + `⌫`, press spring 0,94, jamais de clavier iOS                                                             |
+| `PinPad`        | 7 points, touches rondes 72 px, secousse 450 ms, verrouillage après 5 essais                                                     |
+| Montants        | `MoneyDual` (primaire + secondaire), `font-variant-numeric`, isolation bidi                                                      |
+| Feuilles        | `Drawer` coss, header/panel/footer, fermeture visible + swipe                                                                    |
+| Snackbar        | encre, texte blanc, action émeraude, au-dessus du dock, 5 s                                                                      |
+| `Skeleton`      | blocs `bg-secondary` aux dimensions finales + balayage `.shimmer` (1,6 s, `transform` seul), `aria-hidden`, zéro CLS             |
+| États           | vide dessiné (emblème + phrase d'action), skeleton shimmer (jamais de roue pour un contenu qui arrive), erreur avec reprise      |
+| Formulaires     | label au-dessus, erreur sous le champ, `inputMode` correct, focus ring                                                           |
 
 ## 7. Card & section style
 
@@ -131,6 +136,9 @@ Base unique : **shadcn/ui sur Base UI**, composants **coss ui** copiés dans le 
 
 - **Chrome UI : Lucide** (une seule famille), stroke 1,8–2,2, tailles 16/18/20/24.
 - **Produits : SVG bespoke** dessinés dans le dépôt (`ProductEmblem`), 2 tons émeraude/ambre, 48 px de viewBox, jamais d'emoji structurel.
+- **14 marques disponibles**, dans l'ordre du sélecteur : `ortho`, `springs`, `kids`, `matelas` · `capitonne`, `coffre`, `sommier`, `lit`, `teteDeLit` · `pillow`, `chevet`, `armoire`, `commode` · `custom` (générique).
+- **Marques nommées** : chaque marque a un libellé i18n `emblem.*` (FR + AR), donc une icône n'est jamais muette dans le sélecteur. Les six nouvelles — `matelas`, `lit`, `chevet`, `armoire`, `commode`, `teteDeLit` — arrivent avec leur libellé complet.
+- Une **marque inconnue** (ancienne ligne cloud, valeur future) retombe sur `custom` : jamais de SVG vide ni d'icône cassée.
 - Icônes porteuses d'action toujours avec libellé accessible.
 
 ## 9. Image & asset rules
@@ -143,9 +151,10 @@ Base unique : **shadcn/ui sur Base UI**, composants **coss ui** copiés dans le 
 
 - **Durées :** 140 ms (micro), 220 ms (standard), 340 ms (entrée de feuille) ; easing `cubic-bezier(.22,1,.36,1)`, sorties plus rapides.
 - **Motion principale :** ressort pour les sélections (`layoutId`), translation des feuilles, compteurs de légende, jauges de marge, toast.
+- **Skeleton shimmer :** balayage horizontal de 1,6 s en boucle (utilitaire `.shimmer`, `--animate-shimmer`, `ease-in-out`), en `transform` uniquement, sur des blocs neutres aux dimensions finales. Il remplace la roue de chargement pour un contenu qui arrive ; une action déjà lancée garde son spinner dans le bouton, jamais une roue plein écran.
 - **Feedback immédiat :** `active:scale-[0.99]`, touches du pavé numérique `whileTap` 0,94.
-- **Réduction du mouvement :** respectée (`motion-reduce`, Playwright QA en `reduce`) ; aucune information portée par le mouvement seul.
-- **Performance :** uniquement `transform`/`opacity` ; pas de blur animé ; `prefers-reduced-motion` testé.
+- **Réduction du mouvement :** respectée (`motion-reduce`, Playwright QA en `reduce`) ; le shimmer se fige (aucune animation, opacité 0,5) ; aucune information portée par le mouvement seul.
+- **Performance :** les transitions d'interface n'animent que `transform`/`opacity` ; le seul balayage autorisé est le shimmer de `Skeleton` (`transform` sur `::after`, 1,6 s) ; pas de blur animé ; `prefers-reduced-motion` testé.
 
 ## 11. Accessibility rules
 
@@ -154,6 +163,7 @@ Base unique : **shadcn/ui sur Base UI**, composants **coss ui** copiés dans le 
 - `:focus-visible` uniquement, jamais `outline:none` ; focus piégé dans les feuilles et restauré à la fermeture.
 - Aria-labels sur les boutons icône, `aria-pressed` sur les filtres, `aria-current="page"` sur le dock.
 - Aucune information par la couleur seule : les montants sont toujours écrits, les statuts ont un libellé.
+- Blocs de chargement `aria-hidden` : l'information est portée par un libellé (`auth.checking`, en `sr-only`), jamais par le balayage seul.
 - RTL complet : direction logique (`ms-`, `me-`, `start-`, `end-`), montants isolés LTR, tailles `160×190` isolées LTR.
 - Textes en arabe réel, pas de translittération à l'écran.
 
@@ -169,7 +179,7 @@ Base unique : **shadcn/ui sur Base UI**, composants **coss ui** copiés dans le 
 
 ## 13. Future page instructions
 
-Tout nouvel écran réutilise les tokens ci-dessus, les primitives `src/components/ui/*`, les contrôles `src/components/controls.tsx` et les emblèmes `ProductEmblem`. Aucune nouvelle couleur, aucun nouveau rayon, aucune nouvelle police. Toute nouvelle donnée doit passer par le repository et l'outbox, jamais écrire directement dans IndexedDB. Toute copie française doit rester courte et simple (français de base) et être traduite en arabe dans le dictionnaire typé.
+Tout nouvel écran réutilise les tokens ci-dessus, les primitives `src/components/ui/*`, les contrôles `src/components/controls.tsx` et les emblèmes `ProductEmblem`. Aucune nouvelle couleur, aucun nouveau rayon, aucune nouvelle police. Tout chargement de contenu réutilise la primitive `Skeleton` (shimmer) et non une roue plein écran. Toute nouvelle donnée doit passer par le repository et l'outbox, jamais écrire directement dans IndexedDB. Toute copie française doit rester courte et simple (français de base) et être traduite en arabe dans le dictionnaire typé.
 
 ## 14. Update policy
 

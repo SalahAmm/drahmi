@@ -1,10 +1,30 @@
 export type Language = 'fr' | 'ar'
 export type ThemeMode = 'light' | 'dark' | 'system'
 export type CurrencyEmphasis = 'da' | 'm'
-export type Family = 'matelas' | 'lits' | 'autre'
+/** A product category id. The three default ids are `matelas`, `lits`, `autre`. */
+export type CategoryId = string
+/**
+ * Legacy name of `CategoryId`. Kept because products have always stored their
+ * category in `Product.family` (IndexedDB rows, backups and the Supabase
+ * `products.family` column). A family IS a category.
+ */
+export type Family = CategoryId
 export type Availability = 'stock' | 'commande'
 export type Emblem =
-  'ortho' | 'springs' | 'kids' | 'capitonne' | 'coffre' | 'sommier' | 'pillow' | 'custom'
+  | 'ortho'
+  | 'springs'
+  | 'kids'
+  | 'capitonne'
+  | 'coffre'
+  | 'sommier'
+  | 'pillow'
+  | 'custom'
+  | 'matelas'
+  | 'lit'
+  | 'chevet'
+  | 'armoire'
+  | 'commode'
+  | 'teteDeLit'
 
 export type OrderState = 'ordered' | 'workshop' | 'ready' | 'delivered'
 export type Period = 'today' | '7d' | 'month' | 'all'
@@ -15,6 +35,14 @@ export type Period = 'today' | '7d' | 'month' | 'all'
  * cash movement is written and its payments are kept out of the drawer.
  */
 export type CancelKind = 'refund' | 'mistake'
+
+/** One product category. Persisted in `Settings.categories`. */
+export interface Category {
+  id: CategoryId
+  nameFr: string
+  nameAr: string
+  sortOrder: number
+}
 
 export interface Settings {
   shopName: string
@@ -32,12 +60,24 @@ export interface Settings {
    * the next merge run.
    */
   catalogueVersion?: number
+  /**
+   * Operator-defined categories. Absent on v1 backups and on a cloud row that
+   * predates categories: `resolveCategories()` then returns the three defaults.
+   */
+  categories?: Category[]
+  /**
+   * Set once a cloud snapshot has been imported into this device. Device-local
+   * only (never pushed): it stops a catalogue-only device from pulling the whole
+   * cloud again on every unlock.
+   */
+  remoteImportedAt?: string
 }
 
 export interface Product {
   id: string
   nameFr: string
   nameAr: string
+  /** Category id. Field name kept from v1 for IndexedDB/cloud compatibility. */
   family: Family
   emblem: Emblem
   pinned: boolean
@@ -92,6 +132,12 @@ export interface SaleLine {
   discountDa: number
   costDa: number | null
   qty: number
+  /**
+   * Category snapshot at sale time. Absent on v1 lines (and on a cloud row that
+   * predates migration 005): readers fall back to the product's category, then
+   * to the emblem.
+   */
+  categoryId?: string | null
 }
 
 export type PaymentKind = 'total' | 'avance' | 'reste'
@@ -169,6 +215,8 @@ export interface NewSaleLineInput {
   discountDa: number
   costDa: number | null
   qty: number
+  /** Category snapshot, resolved from the product at sale time. */
+  categoryId: string
 }
 
 export interface NewSaleInput {

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { OfflineUnlockError, type PushResult, type RemoteSnapshot } from '@/data/adapter'
 import { getDb, SETTINGS_KEY } from '@/data/db'
-import { clearPinVerifier, hasPinVerifier } from '@/data/pin-verifier'
+import { clearPinVerifier, hasPinVerifier, storePinVerifier } from '@/data/pin-verifier'
 import { createSale, loadSnapshot, markOutboxSynced } from '@/data/repo'
 import { DEFAULT_SETTINGS } from '@/data/seed'
 import { seedCatalog } from '@/data/seed-runner'
@@ -56,6 +56,7 @@ function saleInput(): NewSaleInput {
         discountDa: 0,
         costDa: 28_000,
         qty: 1,
+        categoryId: 'autre',
       },
     ],
     clientName: 'Karim',
@@ -132,6 +133,23 @@ function remoteSnapshot(): RemoteSnapshot {
     movements: [],
     closings: [],
   }
+}
+
+/**
+ * A cloud snapshot whose settings are exactly the shipped defaults: without the
+ * `remoteImportedAt` marker it would look pristine (and importable) forever.
+ */
+function defaultSettingsSnapshot(): RemoteSnapshot {
+  return {
+    ...remoteSnapshot(),
+    settings: { ...DEFAULT_SETTINGS },
+    sales: [],
+  }
+}
+
+/** Lets the local-first unlock's background import run before asserting on it. */
+function waitForBackground(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 150))
 }
 
 async function clearDatabase(): Promise<void> {
@@ -257,6 +275,151 @@ describe('offline unlock', () => {
     await expect(useAppStore.getState().unlock(OTHER_PIN)).resolves.toBe(false)
     expect(hasPinVerifier()).toBe(false)
     expect(useAppStore.getState().lock.attempts).toBe(1)
+  })
+})
+
+describe('local-first unlock', () => {
+  it('opens from the verifier without waiting on the cloud', async () => {
+    await storePinVerifier(PIN)
+    // A dead cloud: the verify request never resolves. The unlock must not
+    // await it — the local verifier already proved the code.
+    adapterMocks.verifyPin.mockReturnValue(new Promise<boolean>(() => {}))
+
+    await expect(useAppStore.getState().unlock(PIN)).resolves.toBe(true)
+
+    expect(useAppStore.getState().unlocked).toBe(true)
+    expect(localStorage.getItem(SESSION_KEY)).toBe('1')
+    expect(useAppStore.getState().lock).toEqual({ attempts: 0, until: 0 })
+    // The session refresh is attempted in the background, not awaited.
+    expect(adapterMocks.verifyPin).toHaveBeenCalled()
+  })
+
+  it('rejects a wrong PIN against the verifier without touching the network', async () => {
+    await storePinVerifier(PIN)
+
+    await expect(useAppStore.getState().unlock(OTHER_PIN)).resolves.toBe(false)
+
+    expect(adapterMocks.verifyPin).not.toHaveBeenCalled()
+    expect(useAppStore.getState().unlocked).toBe(false)
+    expect(useAppStore.getState().lock.attempts).toBe(1)
+    expect(hasPinVerifier()).toBe(true)
+  })
+
+  it('opens the admin gate from the verifier without network, session or import', async () => {
+    await storePinVerifier(PIN)
+
+    await expect(useAppStore.getState().unlockAdmin(PIN)).resolves.toBe(true)
+
+    expect(useAppStore.getState().isAdmin()).toBe(true)
+    expect(useAppStore.getState().lock).toEqual({ attempts: 0, until: 0 })
+    // Local verifier only: no cloud check, no cloud pull, no session write.
+    expect(adapterMocks.verifyPin).not.toHaveBeenCalled()
+    expect(adapterMocks.fetchAll).not.toHaveBeenCalled()
+  })
+})
+
+describe('one-time post-unlock import', () => {
+  it('imports the cloud snapshot on the first-ever unlock and stamps it', async () => {
+    adapterMocks.verifyPin.mockResolvedValue(true)
+    adapterMocks.fetchAll.mockResolvedValue(defaultSettingsSnapshot())
+
+    await expect(useAppStore.getState().unlock(PIN)).resolves.toBe(true)
+
+    expect(adapterMocks.fetchAll).toHaveBeenCalledTimes(1)
+    const state = useAppStore.getState()
+    expect(state.settings.remoteImportedAt).toBeTruthy()
+    expect(state.products.map((product) => product.id)).toContain('remote-product')
+    expect(hasPinVerifier()).toBe(true)
+  })
+
+  it('does not pull again on a later unlock once the snapshot was imported', async () => {
+    adapterMocks.verifyPin.mockResolvedValue(true)
+    // Settings identical to the defaults: only `remoteImportedAt` can stop the
+    // second pull.
+    adapterMocks.fetchAll.mockResolvedValue(defaultSettingsSnapshot())
+    await useAppStore.getState().unlock(PIN)
+    expect(adapterMocks.fetchAll).toHaveBeenCalledTimes(1)
+    expect(useAppStore.getState().settings.remoteImportedAt).toBeTruthy()
+    // The catalogue completion queued rows; drain them so the outbox is not the
+    // reason the pull is skipped.
+    await markEverythingSynced()
+
+    useAppStore.getState().lockNow()
+    adapterMocks.fetchAll.mockClear()
+
+    await expect(useAppStore.getState().unlock(PIN)).resolves.toBe(true)
+    await waitForBackground()
+
+    expect(adapterMocks.fetchAll).not.toHaveBeenCalled()
+    expect(useAppStore.getState().settings.remoteImportedAt).toBeTruthy()
+  })
+
+  it('never imports over a sale recorded while the cloud was answering', async () => {
+    adapterMocks.verifyPin.mockResolvedValue(true)
+    let resolveFetch!: (snapshot: RemoteSnapshot | null) => void
+    adapterMocks.fetchAll.mockReturnValue(
+      new Promise<RemoteSnapshot | null>((resolve) => {
+        resolveFetch = resolve
+      }),
+    )
+
+    const unlocking = useAppStore.getState().unlock(PIN)
+    await vi.waitFor(() => expect(adapterMocks.fetchAll).toHaveBeenCalled())
+
+    // The shop is already interactive: the operator records his first sale
+    // while the cloud is still answering. The import must not wipe it.
+    await createSale(saleInput(), { ...DEFAULT_SETTINGS, dayStartHour: 0 })
+    await useAppStore.getState().refresh()
+
+    resolveFetch(remoteSnapshot())
+    await unlocking
+
+    expect(useAppStore.getState().sales).toHaveLength(1)
+    expect(useAppStore.getState().settings.remoteImportedAt).toBeUndefined()
+  })
+
+  it('stamps an empty cloud snapshot so a catalogue-only device stops pulling', async () => {
+    adapterMocks.verifyPin.mockResolvedValue(true)
+    const empty: RemoteSnapshot = {
+      ...defaultSettingsSnapshot(),
+      products: [],
+      variants: [],
+    }
+    adapterMocks.fetchAll.mockResolvedValue(empty)
+
+    await useAppStore.getState().unlock(PIN)
+
+    expect(adapterMocks.fetchAll).toHaveBeenCalledTimes(1)
+    expect(useAppStore.getState().settings.remoteImportedAt).toBeTruthy()
+
+    useAppStore.getState().lockNow()
+    adapterMocks.fetchAll.mockClear()
+
+    await useAppStore.getState().unlock(PIN)
+    await waitForBackground()
+
+    expect(adapterMocks.fetchAll).not.toHaveBeenCalled()
+  })
+
+  it('never auto-imports over custom categories', async () => {
+    const db = await getDb()
+    await db.put(
+      'settings',
+      {
+        ...DEFAULT_SETTINGS,
+        categories: [
+          ...(DEFAULT_SETTINGS.categories ?? []),
+          { id: 'salon', nameFr: 'Salon', nameAr: 'صالون', sortOrder: 3 },
+        ],
+      },
+      SETTINGS_KEY,
+    )
+    adapterMocks.fetchAll.mockResolvedValue(remoteSnapshot())
+
+    await useAppStore.getState().init()
+
+    expect(adapterMocks.fetchAll).not.toHaveBeenCalled()
+    expect(useAppStore.getState().settings.categories).toHaveLength(4)
   })
 })
 

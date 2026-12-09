@@ -4,6 +4,7 @@ import { lazy, memo, Suspense, useEffect, useState, type ComponentType } from 'r
 
 import { StatusPill } from '@/components/controls'
 import { Wordmark } from '@/components/brand'
+import { Skeleton } from '@/components/ui/skeleton'
 import { SellScreen } from '@/features/sell/SellScreen'
 import { useI18n, type I18nKey } from '@/i18n'
 import { cn } from '@/lib/utils'
@@ -23,6 +24,11 @@ const LazySettings = lazy(() =>
     default: module.SettingsScreen,
   })),
 )
+
+/** Fetch the settings chunk before the gear press opens the panel. */
+function preloadSettings(): void {
+  void import('@/features/settings/SettingsScreen')
+}
 
 // Memoized tab roots: switching tabs only toggles visibility, it does not
 // re-render an entire screen and its metrics/charts.
@@ -45,9 +51,24 @@ const TABS: {
 function TabSkeleton() {
   return (
     <div className="flex flex-col gap-3 px-4 pt-4" aria-hidden="true">
-      <div className="h-10 animate-pulse rounded-2xl bg-secondary" />
-      <div className="h-44 animate-pulse rounded-[1.5rem] bg-secondary" />
-      <div className="h-28 animate-pulse rounded-[1.5rem] bg-secondary" />
+      <Skeleton className="h-10 rounded-2xl" />
+      <Skeleton className="h-44 rounded-[1.5rem]" />
+      <Skeleton className="h-28 rounded-[1.5rem]" />
+    </div>
+  )
+}
+
+/** Placeholder for the settings panel: its header plus the first card rows. */
+function SettingsSkeleton() {
+  return (
+    <div className="safe-top flex flex-col gap-3 px-4 pt-4" aria-hidden="true">
+      <div className="flex items-center justify-between gap-3 pb-1">
+        <Skeleton className="h-5 w-32" />
+        <Skeleton className="size-11 rounded-full" />
+      </div>
+      <Skeleton className="h-24 rounded-[1.5rem]" />
+      <Skeleton className="h-24 rounded-[1.5rem]" />
+      <Skeleton className="h-24 rounded-[1.5rem]" />
     </div>
   )
 }
@@ -70,12 +91,17 @@ export function AppShell() {
 
   useEffect(() => {
     // Warm the other tabs after the shop is interactive, without blocking it.
-    const timeout = window.setTimeout(() => {
+    const tabs = window.setTimeout(() => {
       void import('@/features/journal/JournalScreen')
       void import('@/features/insights/InsightsScreen')
-      void import('@/features/settings/SettingsScreen')
     }, 1500)
-    return () => window.clearTimeout(timeout)
+    // Settings is one tap away behind the gear and heavier than the tabs:
+    // fetch its chunk early so the panel opens without a placeholder flash.
+    const settings = window.setTimeout(preloadSettings, 300)
+    return () => {
+      window.clearTimeout(tabs)
+      window.clearTimeout(settings)
+    }
   }, [])
 
   return (
@@ -88,6 +114,7 @@ export function AppShell() {
             <button
               type="button"
               aria-label={t('nav.settings')}
+              onPointerDown={preloadSettings}
               onClick={() => setSettingsOpen(true)}
               className="grid size-11 place-items-center rounded-full bg-secondary text-foreground transition-transform active:scale-95"
             >
@@ -173,7 +200,7 @@ export function AppShell() {
             transition={{ duration: 0.2 }}
             className="fixed inset-0 z-50 bg-background"
           >
-            <Suspense fallback={<TabSkeleton />}>
+            <Suspense fallback={<SettingsSkeleton />}>
               <ErrorBoundary>
                 <LazySettings onClose={() => setSettingsOpen(false)} />
               </ErrorBoundary>

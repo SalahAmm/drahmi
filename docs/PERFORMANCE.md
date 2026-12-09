@@ -33,6 +33,32 @@ Le Chromium non bridé reste à 60 fps (16,7 ms/frame). WebKit headless n'est pa
 - Les formateurs `Intl.NumberFormat` sont créés une fois (plus de `new Intl...` par montant).
 - Après un envoi cloud, seul l'état de la file est relu, plus tout le snapshot IndexedDB.
 
+## Déblocage et Réglages local-first
+
+Trois causes expliquaient l'attente à l'ouverture de l'application :
+
+1. **Vérification réseau à chaque code.** L'écran de verrouillage appelait `/api/verify-pin` avant d'ouvrir : hors couverture, chaque déverrouillage attendait le délai réseau, alors que l'appareil savait déjà que le code était bon.
+2. **Le portail Réglages rejouait le chemin d'acceptation complet.** Le second code (Réglages) refaisait session, import et synchronisation avant d'afficher l'écran, pour un simple contrôle d'accès local.
+3. **Aucun marqueur d'import cloud.** Un appareil déjà provisionné relançait la comparaison et l'import complet du snapshot cloud à chaque déverrouillage : lecture disque, réécriture puis synchronisation.
+
+Le correctif est local-first de bout en bout :
+
+- Au dernier déverrouillage en ligne, l'appareil conserve un **vérificateur** dérivé du code. Les ouvertures suivantes vérifient le code **sur l'appareil**, immédiatement ; la session cloud est rafraîchie **en arrière-plan**. Un refus réseau n'empêche plus d'entrer, et la vérification serveur reste la seule autorité pour créer ou remplacer ce vérificateur : changer le code en ligne invalide l'ancien.
+- **Réglages** vérifie le code **localement**, sans réseau, sans écriture de session, sans import ni re-dérivation PBKDF2 : l'écran s'affiche immédiatement, même en mode avion.
+- `Settings.remoteImportedAt` est un marqueur **local, jamais poussé** : une fois le snapshot cloud importé, l'appareil ne le retire plus à chaque ouverture. Seul un appareil réellement neuf (aucune vente, aucune écriture en attente, réglages intacts) autorise encore un import automatique ; la restauration manuelle reste le chemin explicite.
+
+## Politique de shimmer
+
+Le chargement d'un écran ne montre plus de roue qui tourne. À la place, un **skeleton shimmer** (`Skeleton`, utilitaire `.shimmer`) :
+
+- blocs neutres aux dimensions finales (fond `secondary`, rayons et hauteurs de la carte réelle) : zéro saut de mise en page à l'arrivée du contenu ;
+- balayage horizontal en boucle de 1,6 s (`--animate-shimmer`, `ease-in-out`), porté par le `transform` d'un `::after` — jamais de blur ni de largeur animée, donc pas de repaint plein écran ;
+- blocs `aria-hidden`, information portée par un libellé de chargement (`auth.checking`, en `sr-only`) ;
+- `prefers-reduced-motion` fige le balayage (animation coupée, opacité 0,5) ;
+- une action déjà lancée garde son spinner dans son bouton ; un contenu qui arrive utilise un skeleton. Jamais de roue plein écran.
+
+Ces corrections retirent des allers-retours réseau du chemin critique : elles ne changent pas les frames, elles suppriment l'attente avant la première frame utile.
+
 ## Budgets cibles (téléphone réel)
 
 - Démarrage à froid : < 2 s jusqu'à l'écran de code.
@@ -44,5 +70,6 @@ Le Chromium non bridé reste à 60 fps (16,7 ms/frame). WebKit headless n'est pa
 ## Reste à valider
 
 - Test sur l'iPhone 17 Pro Max réel : démarrage, 10 changements d'onglet, 5 ouvertures de fiche, 3-tap sale, arabe, hors-ligne.
+- Mesurer sur l'iPhone réel le temps d'ouverture du code et des Réglages en mode avion (vérificateur local) et vérifier qu'aucune roue de chargement ne subsiste.
 - Si le téléphone réel stutters encore, profiler Safari puis cibler : `layoutId` des filtres/dock, `backdrop-blur` permanent, purge des animations d'entrée. Ne pas dégrader le design avant d'avoir cette mesure.
 - Profil « low-power » Android (désactiver blur/animations) non activé pour l'instant : l'iPhone est la cible, l'Android reste utilisable en best-effort.

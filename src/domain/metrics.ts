@@ -1,3 +1,4 @@
+import { categoryOfEmblem } from './categories'
 import { eachDay, isInRange, rangeFor, todayKey } from './dates'
 import type {
   Movement,
@@ -487,7 +488,8 @@ export interface SoldItemEntry {
   nameFr: string
   nameAr: string
   emblem: SaleLine['emblem']
-  family: 'matelas' | 'lits' | 'autre'
+  /** Category snapshot of the line, or the product's current category. */
+  categoryId: string
   sizeLabel: string
   qty: number
   priceDa: number
@@ -496,14 +498,20 @@ export interface SoldItemEntry {
   resteDa: number
 }
 
-export function familyOfEmblem(emblem: SaleLine['emblem']): 'matelas' | 'lits' | 'autre' {
-  if (emblem === 'ortho' || emblem === 'springs' || emblem === 'kids') return 'matelas'
-  if (emblem === 'capitonne' || emblem === 'coffre' || emblem === 'sommier') return 'lits'
-  return 'autre'
-}
-
-/** Every sold line, newest first — the receipt archive, cancellations excluded. */
-export function computeSoldItems(views: SaleView[], from: string, to: string): SoldItemEntry[] {
+/**
+ * Every sold line, newest first — the receipt archive, cancellations excluded.
+ *
+ * The category is the one snapshotted on the line at sale time. Only legacy
+ * lines (before `categoryId`) fall back to the product's current category, and
+ * only when the product is gone does the emblem decide. This is what keeps a
+ * product sold in "Autres" out of "Matelas" in the Bilans archive.
+ */
+export function computeSoldItems(
+  views: SaleView[],
+  from: string,
+  to: string,
+  categoryByProductId: ReadonlyMap<string, string> = new Map(),
+): SoldItemEntry[] {
   const items: SoldItemEntry[] = []
   for (const view of views) {
     if (view.canceled || !isInRange(view.sale.businessDate, from, to)) continue
@@ -516,7 +524,10 @@ export function computeSoldItems(views: SaleView[], from: string, to: string): S
         nameFr: line.nameFr,
         nameAr: line.nameAr,
         emblem: line.emblem,
-        family: familyOfEmblem(line.emblem),
+        categoryId:
+          line.categoryId ??
+          (line.productId ? categoryByProductId.get(line.productId) : undefined) ??
+          categoryOfEmblem(line.emblem),
         sizeLabel: line.sizeLabel,
         qty: line.qty,
         priceDa: lineNet(line),

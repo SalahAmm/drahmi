@@ -4,7 +4,7 @@ How the engineering skills should consume this repo's domain documentation when 
 
 ## Before exploring, read these
 
-- **`GLOSSARY.md`** at the repo root — the single source of truth for shop vocabulary (_Fayda_, _Ras El Mal_, _Avance_, _Reste_, _Sur Commande_…).
+- **`GLOSSARY.md`** at the repo root — the single source of truth for shop vocabulary (_Fayda_, _Prix d'achat_, _Catégorie_, _Avance_, _Reste_, _Sur Commande_…).
 - **`docs/adr/`** — read ADRs that touch the area you are about to work in.
 
 If any of these files do not exist, **proceed silently**. Don't flag their absence and don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.

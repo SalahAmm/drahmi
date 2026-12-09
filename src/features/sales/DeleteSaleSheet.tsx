@@ -1,5 +1,5 @@
 import { Trash2Icon, XIcon } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { ProductEmblem } from '@/components/brand'
 import { SectionLabel } from '@/components/controls'
@@ -12,14 +12,14 @@ import {
   DrawerPopup,
   DrawerTitle,
 } from '@/components/ui/drawer'
-import { toastManager } from '@/components/ui/toast'
 import { formatDayLabel, formatTime } from '@/domain/dates'
 import { lineNet, voidSaleBlock } from '@/domain/metrics'
 import { formatDa, sizeText } from '@/domain/money'
 import type { SaleView } from '@/domain/types'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
-import { useAppStore } from '@/state/store'
+
+import { useVoidSale } from './useVoidSale'
 
 /**
  * Confirms the deletion of one mistaken sale. The deletion is a traceable
@@ -37,11 +37,7 @@ export function DeleteSaleSheet({
   onClose: () => void
 }) {
   const { t, lang } = useI18n()
-  const voidMistakenSale = useAppStore((state) => state.voidMistakenSale)
-  const restoreVoidedSale = useAppStore((state) => state.restoreVoidedSale)
-  const [busy, setBusy] = useState(false)
-  // A state update is not synchronous: the ref stops a same-frame double tap.
-  const pending = useRef(false)
+  const { voidSale, busy } = useVoidSale()
 
   // Keep the last snapshot so the sheet keeps its content during the closing
   // animation, even though the parent clears `view` immediately.
@@ -49,45 +45,13 @@ export function DeleteSaleSheet({
   useEffect(() => {
     if (view) setLastView(view)
   }, [view])
-  useEffect(() => {
-    pending.current = false
-    setBusy(false)
-  }, [view?.sale.id])
 
   const shown = view ?? lastView
   const blocked = shown ? voidSaleBlock(shown) : 'canceled'
 
   const confirm = async () => {
-    if (!shown || pending.current || blocked !== null) return
-    pending.current = true
-    const saleId = shown.sale.id
-    setBusy(true)
-    try {
-      await voidMistakenSale(saleId)
-      toastManager.add({
-        title: t('insights.deleted'),
-        type: 'info',
-        timeout: 6000,
-        actionProps: {
-          children: t('insights.undoDelete'),
-          onClick: () => {
-            void restoreVoidedSale(saleId)
-              .then(() => {
-                toastManager.add({ title: t('insights.deletedUndone'), type: 'success' })
-              })
-              .catch(() => {
-                // The sale may have been refunded meanwhile: nothing to restore.
-                toastManager.add({ title: t('toast.error'), type: 'error' })
-              })
-          },
-        },
-      })
-      onClose()
-    } catch {
-      toastManager.add({ title: t('toast.error'), type: 'error' })
-      pending.current = false
-      setBusy(false)
-    }
+    if (!shown || blocked !== null) return
+    if (await voidSale(shown.sale.id)) onClose()
   }
 
   return (

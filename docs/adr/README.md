@@ -16,3 +16,7 @@ Une décision est enregistrée seulement si elle est **difficile à inverser**, 
 - [0004 — Bilingue FR/AR complet, français simple](./0004-bilingual-fr-ar-simple-french.md)
 - [0005 — Graphiques SVG sur mesure](./0005-bespoke-svg-charts.md)
 - [0006 — Suppression traçable d'une vente saisie par erreur](./0006-vente-supprimee-erreur-saisie.md)
+- [0007 — Catégories personnalisées, catégorie snapshotée](./0007-categories-personnalisees.md)
+- [0008 — « Ras El Mal » renommé « Prix d'achat », alias internes](./0008-prix-achat.md)
+
+L'ADR 0004 reste un document historique : ses exemples de vocabulaire comptoir (`رأس المال`) ont été renommés depuis (voir 0008).

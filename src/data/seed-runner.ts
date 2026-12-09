@@ -76,13 +76,20 @@ export async function seedCatalog(): Promise<void> {
 
 /**
  * Delivers models added to the bundled catalogue to a device that was seeded
- * with an older version. Additive by construction: only models whose
- * `family + nameFr` is absent are inserted, nothing existing is touched, and
- * the new rows are queued so the cloud receives them too. Runs once per
- * catalogue version; returns the number of products added.
+ * with an older version. Additive by construction: a bundled row is inserted
+ * only when neither its stable id nor its `family + nameFr` is already present,
+ * nothing existing is overwritten, and the new rows are queued so the cloud
+ * receives them too. Runs once per catalogue version; returns the number of
+ * rows added or upgraded.
  *
- * Rows use the bundled stable ids, so every device inserting the same model
- * targets the same cloud row instead of creating a duplicate.
+ * The stable-id test is what protects a model the operator moved to another
+ * category or renamed: re-inserting it by id would silently reset its category,
+ * its prices and its purchase costs. `family + nameFr` still prevents a
+ * duplicate when the operator created the same model himself under another id.
+ *
+ * A version bump may also carry a one-time cosmetic upgrade: bundled beds that
+ * still wear the legacy `sommier` mark receive the new `lit` mark. Any other
+ * icon is preserved.
  *
  * Known limit: a bundled model the operator deletes stays deleted only until
  * the next catalogue version bump.
@@ -92,18 +99,30 @@ export async function mergeCatalogue(): Promise<number> {
   const settings = (await db.get('settings', SETTINGS_KEY)) ?? DEFAULT_SETTINGS
   if ((settings.catalogueVersion ?? 0) >= CATALOGUE_VERSION) return 0
 
+  const now = new Date().toISOString()
   const existing = await db.getAll('products')
+  const existingById = new Map(existing.map((product) => [product.id, product]))
   const known = new Set(existing.map((product) => catalogueKey(product.family, product.nameFr)))
 
   const entries = SEED_ENTRIES.filter(
-    ({ product }) => !known.has(catalogueKey(product.family, product.nameFr)),
+    ({ product, productId }) =>
+      !existingById.has(productId) && !known.has(catalogueKey(product.family, product.nameFr)),
   )
-  if (entries.length === 0) {
+
+  const upgrades: Product[] = []
+  for (const entry of SEED_ENTRIES) {
+    if (entry.product.family !== 'lits' || entry.product.emblem !== 'lit') continue
+    const current = existingById.get(entry.productId)
+    if (!current || current.emblem !== 'sommier') continue
+    upgrades.push({ ...current, emblem: 'lit', updatedAt: now })
+  }
+
+  if (entries.length === 0 && upgrades.length === 0) {
     await db.put('settings', { ...settings, catalogueVersion: CATALOGUE_VERSION }, SETTINGS_KEY)
     return 0
   }
 
-  const { products, variants } = buildCatalogueRows(entries, new Date().toISOString())
+  const { products, variants } = buildCatalogueRows(entries, now)
 
   const tx = db.transaction(['products', 'variants', 'outbox', 'settings'], 'readwrite')
   for (const product of products) {
@@ -114,10 +133,14 @@ export async function mergeCatalogue(): Promise<number> {
     tx.objectStore('variants').put(variant)
     tx.objectStore('outbox').put(outboxItem('variant', variant.id, 'upsert', variant))
   }
+  for (const product of upgrades) {
+    tx.objectStore('products').put(product)
+    tx.objectStore('outbox').put(outboxItem('product', product.id, 'upsert', product))
+  }
   tx.objectStore('settings').put({ ...settings, catalogueVersion: CATALOGUE_VERSION }, SETTINGS_KEY)
   await tx.done
 
-  return products.length
+  return products.length + upgrades.length
 }
 
 let seedPromise: Promise<void> | null = null

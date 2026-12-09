@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { Numpad, SectionLabel } from '@/components/controls'
 import { ProductEmblem } from '@/components/brand'
+import { resolveCategories, resolveProductCategory } from '@/domain/categories'
 import {
   Drawer,
   DrawerClose,
@@ -24,7 +25,7 @@ import {
   marginTone,
   sizeText,
 } from '@/domain/money'
-import type { Emblem, Family, NewSaleInput, NewSaleLineInput, Variant } from '@/domain/types'
+import type { CategoryId, Emblem, NewSaleInput, NewSaleLineInput, Variant } from '@/domain/types'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { useAppStore } from '@/state/store'
@@ -36,7 +37,7 @@ interface DraftLine {
   nameFr: string
   nameAr: string
   emblem: Emblem
-  family: Family
+  categoryId: CategoryId
   sizeLabel: string
   catalogUnitDa: number
   costDa: number | null
@@ -87,6 +88,8 @@ export function SaleSheet({
   const [holding, setHolding] = useState(false)
   const [saving, setSaving] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [costPad, setCostPad] = useState(false)
+  const [costDigits, setCostDigits] = useState<string | null>(null)
   const holdTimer = useRef<number | null>(null)
   const wasOpen = useRef(false)
 
@@ -119,7 +122,7 @@ export function SaleSheet({
         nameFr: '',
         nameAr: '',
         emblem: 'custom',
-        family: 'autre',
+        categoryId: 'autre',
         sizeLabel: '',
         catalogUnitDa: 0,
         costDa: null,
@@ -143,7 +146,8 @@ export function SaleSheet({
             found.nameFr,
             found.nameAr,
             found.emblem,
-            found.family,
+            // A product whose category was removed still gets a valid snapshot.
+            resolveProductCategory(found, resolveCategories(state.settings)),
             preferred,
           ),
         ])
@@ -162,6 +166,8 @@ export function SaleSheet({
     setLossArmed(false)
     setMotif(null)
     setPickerOpen(false)
+    setCostPad(false)
+    setCostDigits(null)
     setSaving(false)
     setHolding(false)
   }, [open, productId, custom])
@@ -175,6 +181,8 @@ export function SaleSheet({
   const discount = catalogTotal - totalDa
   const reste = Math.max(0, totalDa - avanceDa)
   const isLoss = marginDa != null && marginDa < 0
+  /** Purchase price of the free-sale line, edited live by the cost pad. */
+  const customCostDa = lines[0]?.costDa ?? null
 
   useEffect(() => {
     if (mode === 'avance') {
@@ -215,7 +223,14 @@ export function SaleSheet({
     if (!found || !preferred) return
     setLines((current) => [
       ...current,
-      draftFromVariant(found.id, found.nameFr, found.nameAr, found.emblem, found.family, preferred),
+      draftFromVariant(
+        found.id,
+        found.nameFr,
+        found.nameAr,
+        found.emblem,
+        resolveProductCategory(found, resolveCategories(state.settings)),
+        preferred,
+      ),
     ])
     setTotalDa((current) => current + preferred.sellPriceDa)
     setPickerOpen(false)
@@ -270,6 +285,44 @@ export function SaleSheet({
     setMotif(null)
   }
 
+  const setDraftCost = (value: number | null) => {
+    setLines((current) =>
+      current.map((line, index) => (index === 0 ? { ...line, costDa: value } : line)),
+    )
+  }
+
+  const toggleCostPad = () => {
+    const next = !costPad
+    setCostPad(next)
+    if (next) {
+      // Only one number pad at a time: the sale price pad yields to the cost pad.
+      setKeypad(null)
+      setCostDigits(null)
+    }
+  }
+
+  const onCostDigit = (digit: string) => {
+    const next = costDigits === null ? digit : costDigits + digit
+    if (next.length > 8) return
+    setCostDigits(next)
+    setDraftCost(digitsToAmount(next))
+  }
+
+  const onCostBackspace = () => {
+    const currentCost = lines[0]?.costDa
+    const source = costDigits ?? (currentCost != null ? String(currentCost) : '')
+    const next = source.slice(0, -1)
+    setCostDigits(next)
+    // An emptied cost is unknown again, never a zero-cost sale.
+    setDraftCost(next === '' ? null : digitsToAmount(next))
+  }
+
+  const chooseCost = (value: number | null) => {
+    setDraftCost(value)
+    setCostPad(false)
+    setCostDigits(null)
+  }
+
   const submit = async () => {
     if (saving) return
     if (totalDa <= 0) {
@@ -308,6 +361,7 @@ export function SaleSheet({
         discountDa: isCustom ? 0 : gross - net,
         costDa: line.costDa,
         qty: line.qty,
+        categoryId: line.categoryId,
       }
     })
 
@@ -505,7 +559,12 @@ export function SaleSheet({
             <button
               type="button"
               onClick={() => {
-                setKeypad((current) => (current === 'total' ? null : 'total'))
+                const next = keypad === 'total' ? null : 'total'
+                setKeypad(next)
+                if (next === 'total') {
+                  setCostPad(false)
+                  setCostDigits(null)
+                }
                 setBuffer(null)
               }}
               className="flex flex-col items-start rounded-2xl bg-secondary/60 px-4 py-3 text-start transition-colors active:bg-secondary"
@@ -643,22 +702,30 @@ export function SaleSheet({
 
           {custom && (
             <div className="flex flex-col gap-2">
-              <SectionLabel>{t('sheet.cost')}</SectionLabel>
-              <div className="flex flex-wrap gap-2">
+              <SectionLabel
+                trailing={
+                  <span
+                    className={cn(
+                      'shrink-0 text-caption font-semibold tabular-nums',
+                      customCostDa == null ? 'text-capital' : 'text-foreground',
+                    )}
+                  >
+                    {customCostDa == null ? t('settings.costToDefine') : formatDa(customCostDa)}
+                  </span>
+                }
+              >
+                {t('sheet.cost')}
+              </SectionLabel>
+              <div role="group" aria-label={t('sheet.cost')} className="flex flex-wrap gap-2">
                 {[10_000, 20_000, 30_000, 40_000, 50_000].map((value) => (
                   <button
                     key={value}
                     type="button"
-                    onClick={() =>
-                      setLines((current) =>
-                        current.map((line, index) =>
-                          index === 0 ? { ...line, costDa: value } : line,
-                        ),
-                      )
-                    }
+                    onClick={() => chooseCost(value)}
+                    aria-pressed={!costPad && customCostDa === value}
                     className={cn(
                       'min-h-11 rounded-full px-3 text-caption font-semibold tabular-nums transition-colors',
-                      lines[0]?.costDa === value
+                      !costPad && customCostDa === value
                         ? 'bg-foreground text-background'
                         : 'bg-secondary text-foreground',
                     )}
@@ -668,16 +735,22 @@ export function SaleSheet({
                 ))}
                 <button
                   type="button"
-                  onClick={() =>
-                    setLines((current) =>
-                      current.map((line, index) =>
-                        index === 0 ? { ...line, costDa: null } : line,
-                      ),
-                    )
-                  }
+                  onClick={toggleCostPad}
+                  aria-pressed={costPad}
                   className={cn(
                     'min-h-11 rounded-full px-3 text-caption font-semibold transition-colors',
-                    lines[0]?.costDa == null
+                    costPad ? 'bg-foreground text-background' : 'bg-secondary text-foreground',
+                  )}
+                >
+                  {t('sheet.otherAmount')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => chooseCost(null)}
+                  aria-pressed={!costPad && customCostDa == null}
+                  className={cn(
+                    'min-h-11 rounded-full px-3 text-caption font-semibold transition-colors',
+                    !costPad && customCostDa == null
                       ? 'bg-capital-soft text-capital'
                       : 'bg-secondary text-foreground',
                   )}
@@ -685,6 +758,20 @@ export function SaleSheet({
                   {t('sheet.costLater')}
                 </button>
               </div>
+
+              <AnimatePresence initial={false}>
+                {costPad && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: 'auto' }}
+                    exit={{ opacity: 0, height: 0 }}
+                    transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+                    className="overflow-hidden"
+                  >
+                    <Numpad onDigit={onCostDigit} onBackspace={onCostBackspace} />
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
           )}
 
@@ -721,7 +808,10 @@ export function SaleSheet({
                     <button
                       type="button"
                       onClick={() => {
-                        setKeypad((current) => (current === 'avance' ? null : 'avance'))
+                        const next = keypad === 'avance' ? null : 'avance'
+                        setKeypad(next)
+                        setCostPad(false)
+                        setCostDigits(null)
                         setBuffer(null)
                       }}
                       className="flex items-center justify-between rounded-xl bg-secondary/60 px-4 py-3 text-start"
@@ -940,7 +1030,7 @@ function draftFromVariant(
   nameFr: string,
   nameAr: string,
   emblem: Emblem,
-  family: Family,
+  categoryId: CategoryId,
   variant: Variant,
 ): DraftLine {
   return {
@@ -950,7 +1040,7 @@ function draftFromVariant(
     nameFr,
     nameAr,
     emblem,
-    family,
+    categoryId,
     sizeLabel: variant.sizeLabel,
     catalogUnitDa: variant.sellPriceDa,
     costDa: variant.costPriceDa,

@@ -2,6 +2,7 @@ import { motion, MotionConfig } from 'motion/react'
 import { useEffect, useRef, useState } from 'react'
 
 import { BrandMark } from '@/components/brand'
+import { Skeleton } from '@/components/ui/skeleton'
 import { ToastProvider } from '@/components/ui/toast'
 import { seedDemoData } from '@/data/demo'
 import { LockScreen } from '@/features/auth/LockScreen'
@@ -109,13 +110,8 @@ function Splash() {
         className="flex flex-col items-center gap-4"
       >
         <BrandMark className="size-14 rounded-3xl" />
-        <div className="h-1 w-24 overflow-hidden rounded-full bg-secondary">
-          <motion.div
-            className="h-full w-1/2 rounded-full bg-fayda"
-            animate={{ x: ['-100%', '200%'] }}
-            transition={{ duration: 0.9, repeat: Infinity, ease: 'easeInOut' }}
-          />
-        </div>
+        {/* The brand stays still while a thin shimmer line says "opening". */}
+        <Skeleton className="h-1 w-24 rounded-full" />
       </motion.div>
     </div>
   )

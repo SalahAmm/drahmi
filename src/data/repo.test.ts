@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto'
 
 import { beforeEach, describe, expect, it } from 'vitest'
 
+import { DEFAULT_CATEGORIES, resolveCategories } from '@/domain/categories'
 import { businessDateOf, todayKey } from '@/domain/dates'
 import {
   buildSaleViews,
@@ -10,15 +11,19 @@ import {
   expectedDrawer,
   mistakeVoidedSaleIds,
 } from '@/domain/metrics'
-import type { NewSaleInput, Settings } from '@/domain/types'
+import type { Category, NewSaleInput, Settings } from '@/domain/types'
 
 import { getDb } from './db'
 import {
   cancelSale,
   createSale,
   deleteProduct,
+  exportBackup,
+  importBackup,
   loadSnapshot,
+  resetEverything,
   restoreVoidedSale,
+  saveSettings,
   setLineCost,
   voidMistakenSale,
 } from './repo'
@@ -26,6 +31,16 @@ import { ensureSeeded, seedCatalog } from './seed-runner'
 import { DEFAULT_SETTINGS } from './seed'
 
 const settings: Settings = { ...DEFAULT_SETTINGS, dayStartHour: 0, floatDa: 0 }
+
+/** The three defaults (one renamed) plus one custom category. */
+function customCategories(): Category[] {
+  return [
+    { id: 'matelas', nameFr: 'Matelas & sommiers', nameAr: 'مراتب', sortOrder: 0 },
+    { id: 'lits', nameFr: 'Lits & commandes', nameAr: 'أسرّة وطلبات', sortOrder: 1 },
+    { id: 'autre', nameFr: 'Autres', nameAr: 'أخرى', sortOrder: 2 },
+    { id: 'salon', nameFr: 'Salon', nameAr: 'صالون', sortOrder: 3 },
+  ]
+}
 
 async function clearDatabase(): Promise<void> {
   const db = await getDb()
@@ -84,6 +99,7 @@ function avanceSale(
         discountDa: 0,
         costDa: cost,
         qty: 1,
+        categoryId: 'matelas',
       },
     ],
     clientName: 'Karim',
@@ -343,5 +359,66 @@ describe('local repository', () => {
     expect(mistakeVoidedSaleIds(views)).toEqual(new Set())
     // The payment stays cash and the refund movement cancels it out: float only.
     expect(expectedDrawer(views, snapshot.payments, snapshot.movements, settings, today)).toBe(0)
+  })
+
+  it('stores and reloads custom categories in settings', async () => {
+    const categories = customCategories()
+    await saveSettings({ ...settings, categories })
+
+    const snapshot = await loadSnapshot()
+
+    expect(snapshot.settings.categories).toEqual(categories)
+  })
+
+  it('round-trips custom categories through export and import', async () => {
+    const categories = customCategories()
+    await saveSettings({ ...settings, categories })
+    const backup = await exportBackup()
+
+    // Overwrite with the defaults, then restore the backup: the restored
+    // settings must be the parsed backup, never a normalised version.
+    await saveSettings({ ...settings, categories: [...DEFAULT_CATEGORIES] })
+    await importBackup(backup)
+
+    const snapshot = await loadSnapshot()
+    expect(snapshot.settings.categories).toEqual(categories)
+  })
+
+  it('imports an old backup whose settings have no categories', async () => {
+    const legacySettings: Settings = {
+      shopName: DEFAULT_SETTINGS.shopName,
+      language: DEFAULT_SETTINGS.language,
+      theme: DEFAULT_SETTINGS.theme,
+      currency: DEFAULT_SETTINGS.currency,
+      dayStartHour: DEFAULT_SETTINGS.dayStartHour,
+      floatDa: DEFAULT_SETTINGS.floatDa,
+      onboarded: DEFAULT_SETTINGS.onboarded,
+      createdAt: DEFAULT_SETTINGS.createdAt,
+      version: 1,
+    }
+
+    await importBackup(
+      JSON.stringify({ app: 'drahmi', version: 1, settings: legacySettings, products: [] }),
+    )
+
+    const snapshot = await loadSnapshot()
+    expect(snapshot.settings.categories).toBeUndefined()
+    // The domain resolver supplies the three base categories on read.
+    expect(resolveCategories(snapshot.settings)).toEqual([...DEFAULT_CATEGORIES])
+  })
+
+  it('marks a data reset as device-local and restores the default categories', async () => {
+    await saveSettings({ ...settings, categories: customCategories() })
+    const before = Date.now()
+
+    await resetEverything(settings)
+
+    const snapshot = await loadSnapshot()
+    expect(snapshot.settings.categories).toEqual([...DEFAULT_CATEGORIES])
+    expect(snapshot.settings.remoteImportedAt).toBeTruthy()
+    expect(Date.parse(snapshot.settings.remoteImportedAt ?? '')).toBeGreaterThanOrEqual(before)
+    // The catalogue is seeded again and the marker survives the version stamp.
+    expect(snapshot.products).toHaveLength(30)
+    expect(snapshot.settings.catalogueVersion).toBeGreaterThan(0)
   })
 })

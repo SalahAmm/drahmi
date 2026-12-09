@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto'
 
 import { beforeEach, describe, expect, it } from 'vitest'
 
+import { DEFAULT_CATEGORIES } from '@/domain/categories'
 import type { Product } from '@/domain/types'
 
 import { getDb, SETTINGS_KEY } from './db'
@@ -94,6 +95,39 @@ describe('catalogue merge', () => {
     expect(nivaVariants.map((variant) => variant.id)).toEqual([NIVA_160_ID, NIVA_180_ID])
   })
 
+  it('starts a fresh device with the three default categories', async () => {
+    await seedCatalog()
+
+    const db = await getDb()
+    const settings = await db.get('settings', SETTINGS_KEY)
+
+    expect(settings?.categories).toEqual([...DEFAULT_CATEGORIES])
+  })
+
+  it('leaves an existing settings row alone, including customized categories', async () => {
+    await seedCatalog()
+    const db = await getDb()
+    const settings = (await db.get('settings', SETTINGS_KEY)) ?? DEFAULT_SETTINGS
+    const categories = [
+      ...DEFAULT_CATEGORIES,
+      { id: 'salon', nameFr: 'Salon', nameAr: 'صالون', sortOrder: 3 },
+    ]
+
+    const tx = db.transaction('settings', 'readwrite')
+    tx.store.put({ ...settings, categories }, SETTINGS_KEY)
+    await tx.done
+
+    // A second seed (the app calls it on every start) must not rewrite the
+    // operator's categories nor queue a settings row for the cloud.
+    await seedCatalog()
+    expect(await mergeCatalogue()).toBe(0)
+
+    const after = await db.get('settings', SETTINGS_KEY)
+    expect(after?.categories).toEqual(categories)
+    expect((await db.getAll('outbox')).filter((item) => item.syncedAt == null)).toHaveLength(0)
+    expect(await db.count('products')).toBe(CATALOGUE_SIZE)
+  })
+
   it('delivers the beds to a device seeded with the previous catalogue', async () => {
     await seedPreviousRelease()
     const before = await counts()
@@ -175,5 +209,52 @@ describe('catalogue merge', () => {
     expect(nivas).toHaveLength(1)
     expect(nivas[0]?.id).toBe(handMade.id)
     expect((await counts()).beds).toBe(BED_COUNT)
+  })
+
+  it('upgrades the bundled beds from sommier to lit once, preserving a custom icon', async () => {
+    await seedCatalog()
+    const db = await getDb()
+    const beds = (await db.getAll('products')).filter((product) => product.family === 'lits')
+    const legacy = beds[0]
+    const custom = beds[1]
+    if (!legacy || !custom) throw new Error('beds missing from the seed')
+    await db.put('products', { ...legacy, emblem: 'sommier' })
+    await db.put('products', { ...custom, emblem: 'capitonne' })
+    const settings = (await db.get('settings', SETTINGS_KEY)) ?? DEFAULT_SETTINGS
+    await db.put('settings', { ...settings, catalogueVersion: CATALOGUE_VERSION - 1 }, SETTINGS_KEY)
+    await db.clear('outbox')
+
+    expect(await mergeCatalogue()).toBe(1)
+
+    expect((await db.get('products', legacy.id))?.emblem).toBe('lit')
+    expect((await db.get('products', custom.id))?.emblem).toBe('capitonne')
+    // The version gate makes the cosmetic upgrade one-shot.
+    expect(await mergeCatalogue()).toBe(0)
+  })
+
+  it('never overwrites a bundled model the operator moved to another category', async () => {
+    await seedCatalog()
+    const db = await getDb()
+    const vitality = (await db.getAll('products')).find((product) => product.nameFr === 'Vitality')
+    if (!vitality) throw new Error('Vitality missing from the seed')
+    const variants = await db.getAllFromIndex('variants', 'by-product', vitality.id)
+    const first = variants[0]
+    if (!first) throw new Error('Vitality has no variant')
+
+    await db.put('products', { ...vitality, family: 'autre' })
+    await db.put('variants', { ...first, costPriceDa: 12_345 })
+    const settings = (await db.get('settings', SETTINGS_KEY)) ?? DEFAULT_SETTINGS
+    await db.put('settings', { ...settings, catalogueVersion: CATALOGUE_VERSION - 1 }, SETTINGS_KEY)
+    await db.clear('outbox')
+
+    await mergeCatalogue()
+
+    // The stable id is still present: the merge must skip it instead of
+    // re-inserting the bundled family and resetting the purchase cost.
+    expect((await db.get('products', vitality.id))?.family).toBe('autre')
+    expect((await db.get('variants', first.id))?.costPriceDa).toBe(12_345)
+    expect(
+      (await db.getAll('products')).filter((product) => product.nameFr === 'Vitality'),
+    ).toHaveLength(1)
   })
 })

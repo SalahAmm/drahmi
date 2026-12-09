@@ -1,5 +1,5 @@
 -- Drahmi — starter catalogue: My Life Mattress 12 matelas + 18 lits
--- 30 modèles, 114 tailles (catalogue.json v3).
+-- 30 modèles, 114 tailles (catalogue.json v4).
 -- Requires the single shop user to exist (Supabase Auth → Users → Add user).
 -- Idempotent by id. An existing production catalogue is completed on the device
 -- by mergeCatalogue() and pushed through the outbox, not by this file.
@@ -46,24 +46,24 @@ from (
     ('00000000-0000-4000-8000-000000000110'::uuid, 'Otho Spine', 'أوثو سباين', 'matelas', 'ortho', false, 9),
     ('00000000-0000-4000-8000-000000000111'::uuid, 'El Fakhama', 'الفخامة', 'matelas', 'custom', false, 10),
     ('00000000-0000-4000-8000-000000000112'::uuid, 'El Assala', 'الأصالة', 'matelas', 'custom', false, 11),
-    ('00000000-0000-4000-8000-000000000113'::uuid, 'Niva', 'نيفا', 'lits', 'sommier', false, 12),
-    ('00000000-0000-4000-8000-000000000114'::uuid, 'HK', 'إتش كي', 'lits', 'sommier', false, 13),
-    ('00000000-0000-4000-8000-000000000115'::uuid, 'PLAZMA', 'بلازما', 'lits', 'sommier', false, 14),
-    ('00000000-0000-4000-8000-000000000116'::uuid, '2TETE', 'دو تيت', 'lits', 'sommier', false, 15),
-    ('00000000-0000-4000-8000-000000000117'::uuid, 'Vénus', 'فينوس', 'lits', 'sommier', false, 16),
-    ('00000000-0000-4000-8000-000000000118'::uuid, 'Piano +', 'بيانو بلس', 'lits', 'sommier', false, 17),
-    ('00000000-0000-4000-8000-000000000119'::uuid, 'LUCA +', 'لوكا بلس', 'lits', 'sommier', false, 18),
-    ('00000000-0000-4000-8000-000000000120'::uuid, 'Piano Lux', 'بيانو لوكس', 'lits', 'sommier', false, 19),
-    ('00000000-0000-4000-8000-000000000121'::uuid, 'NOVA', 'نوفا', 'lits', 'sommier', false, 20),
-    ('00000000-0000-4000-8000-000000000122'::uuid, 'LUCA', 'لوكا', 'lits', 'sommier', false, 21),
-    ('00000000-0000-4000-8000-000000000123'::uuid, 'Luxury', 'لوكسوري', 'lits', 'sommier', false, 22),
-    ('00000000-0000-4000-8000-000000000124'::uuid, 'BONDA', 'بوندا', 'lits', 'sommier', false, 23),
-    ('00000000-0000-4000-8000-000000000125'::uuid, 'Piano Pro', 'بيانو برو', 'lits', 'sommier', false, 24),
-    ('00000000-0000-4000-8000-000000000126'::uuid, 'Flèche', 'فلاش', 'lits', 'sommier', false, 25),
-    ('00000000-0000-4000-8000-000000000127'::uuid, 'IMO', 'إيمو', 'lits', 'sommier', false, 26),
-    ('00000000-0000-4000-8000-000000000128'::uuid, 'Piano', 'بيانو', 'lits', 'sommier', false, 27),
-    ('00000000-0000-4000-8000-000000000129'::uuid, 'PRADA', 'برادا', 'lits', 'sommier', false, 28),
-    ('00000000-0000-4000-8000-000000000130'::uuid, 'ADIDAS', 'أديداس', 'lits', 'sommier', false, 29)
+    ('00000000-0000-4000-8000-000000000113'::uuid, 'Niva', 'نيفا', 'lits', 'lit', false, 12),
+    ('00000000-0000-4000-8000-000000000114'::uuid, 'HK', 'إتش كي', 'lits', 'lit', false, 13),
+    ('00000000-0000-4000-8000-000000000115'::uuid, 'PLAZMA', 'بلازما', 'lits', 'lit', false, 14),
+    ('00000000-0000-4000-8000-000000000116'::uuid, '2TETE', 'دو تيت', 'lits', 'lit', false, 15),
+    ('00000000-0000-4000-8000-000000000117'::uuid, 'Vénus', 'فينوس', 'lits', 'lit', false, 16),
+    ('00000000-0000-4000-8000-000000000118'::uuid, 'Piano +', 'بيانو بلس', 'lits', 'lit', false, 17),
+    ('00000000-0000-4000-8000-000000000119'::uuid, 'LUCA +', 'لوكا بلس', 'lits', 'lit', false, 18),
+    ('00000000-0000-4000-8000-000000000120'::uuid, 'Piano Lux', 'بيانو لوكس', 'lits', 'lit', false, 19),
+    ('00000000-0000-4000-8000-000000000121'::uuid, 'NOVA', 'نوفا', 'lits', 'lit', false, 20),
+    ('00000000-0000-4000-8000-000000000122'::uuid, 'LUCA', 'لوكا', 'lits', 'lit', false, 21),
+    ('00000000-0000-4000-8000-000000000123'::uuid, 'Luxury', 'لوكسوري', 'lits', 'lit', false, 22),
+    ('00000000-0000-4000-8000-000000000124'::uuid, 'BONDA', 'بوندا', 'lits', 'lit', false, 23),
+    ('00000000-0000-4000-8000-000000000125'::uuid, 'Piano Pro', 'بيانو برو', 'lits', 'lit', false, 24),
+    ('00000000-0000-4000-8000-000000000126'::uuid, 'Flèche', 'فلاش', 'lits', 'lit', false, 25),
+    ('00000000-0000-4000-8000-000000000127'::uuid, 'IMO', 'إيمو', 'lits', 'lit', false, 26),
+    ('00000000-0000-4000-8000-000000000128'::uuid, 'Piano', 'بيانو', 'lits', 'lit', false, 27),
+    ('00000000-0000-4000-8000-000000000129'::uuid, 'PRADA', 'برادا', 'lits', 'lit', false, 28),
+    ('00000000-0000-4000-8000-000000000130'::uuid, 'ADIDAS', 'أديداس', 'lits', 'lit', false, 29)
 ) as seed (id, name_fr, name_ar, family, emblem, pinned, sort_order)
 on conflict (id) do nothing;
 

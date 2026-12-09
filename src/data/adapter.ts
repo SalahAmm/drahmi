@@ -1,5 +1,7 @@
+import { resolveCategories } from '@/domain/categories'
 import type {
   CancelKind,
+  Category,
   Closing,
   Movement,
   OutboxItem,
@@ -252,8 +254,8 @@ function serialize(entity: Entity, payload: unknown, shopId: string): RemoteRow 
       if (value.cancelKind === 'mistake') row.cancel_kind = 'mistake'
       return row
     }
-    case 'sale_line':
-      return withShop(shopId, {
+    case 'sale_line': {
+      const row = withShop(shopId, {
         id: value.id,
         sale_id: value.saleId,
         product_id: value.productId,
@@ -267,6 +269,11 @@ function serialize(entity: Entity, payload: unknown, shopId: string): RemoteRow 
         cost_da: value.costDa,
         qty: value.qty,
       })
+      // Legacy lines have no category snapshot: omitting the column keeps the
+      // cloud value on an upsert instead of erasing it with null.
+      if (value.categoryId != null) row.category_id = value.categoryId
+      return row
+    }
     case 'payment':
       return withShop(shopId, {
         id: value.id,
@@ -298,8 +305,8 @@ function serialize(entity: Entity, payload: unknown, shopId: string): RemoteRow 
         note: value.note,
         created_at: value.createdAt,
       })
-    case 'settings':
-      return {
+    case 'settings': {
+      const row: RemoteRow = {
         shop_id: shopId,
         shop_name: value.shopName,
         language: value.language,
@@ -309,6 +316,16 @@ function serialize(entity: Entity, payload: unknown, shopId: string): RemoteRow 
         float_da: value.floatDa,
         onboarded: value.onboarded,
       }
+      const categories = Array.isArray(value.categories)
+        ? (value.categories as Category[])
+        : undefined
+      // Send the list whenever this device has one: a deleted custom category
+      // must reach the cloud as the default list, otherwise a restore would
+      // bring it back. A legacy settings object with no list omits the column,
+      // so an old device never erases the cloud's categories.
+      if (categories) row.categories = categories
+      return row
+    }
   }
 }
 
@@ -638,6 +655,9 @@ export class SupabaseAdapter implements BackendAdapter {
           onboarded: Boolean(setting.onboarded),
           createdAt: String(setting.created_at ?? new Date().toISOString()),
           version: 1,
+          categories: Array.isArray(setting.categories)
+            ? resolveCategories({ categories: setting.categories as Category[] })
+            : undefined,
         },
         products: products.map((row) => ({
           id: String(row.id),
@@ -688,6 +708,7 @@ export class SupabaseAdapter implements BackendAdapter {
           discountDa: toNumber(row.discount_da),
           costDa: row.cost_da == null ? null : toNumber(row.cost_da),
           qty: Math.max(1, toNumber(row.qty, 1)),
+          categoryId: toStringOrNull(row.category_id),
         })),
         payments: payments.map((row) => ({
           id: String(row.id),

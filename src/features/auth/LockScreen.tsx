@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 
 import { PinPad } from '@/components/controls'
 import { Wordmark } from '@/components/brand'
+import { Skeleton } from '@/components/ui/skeleton'
 import { useI18n } from '@/i18n'
 import { useAppStore } from '@/state/store'
 
@@ -93,17 +94,26 @@ export function LockScreen() {
           })}
         </motion.div>
 
-        <div className="flex min-h-5 flex-col items-center gap-1 text-center">
-          {lockedFor > 0 && (
+        <div
+          className="flex min-h-5 flex-col items-center justify-center gap-1 text-center"
+          aria-live="polite"
+        >
+          {submitting ? (
+            <>
+              {/* No wheel while checking: a thin shimmer line, then the code
+                  opens the shop. The status stays hidden but is announced. */}
+              <Skeleton className="h-1 w-28 rounded-full" />
+              <span className="sr-only">{t('auth.checking')}</span>
+            </>
+          ) : lockedFor > 0 ? (
             <p className="text-caption font-semibold text-capital">
               {t('auth.locked', { s: lockedFor })}
             </p>
-          )}
-          {error && lockedFor === 0 && (
+          ) : error ? (
             <p role="alert" className="text-caption font-semibold text-perte">
               {t('auth.wrong')}
             </p>
-          )}
+          ) : null}
         </div>
 
         <PinPad

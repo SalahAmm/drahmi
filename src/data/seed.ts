@@ -1,3 +1,4 @@
+import { DEFAULT_CATEGORIES } from '@/domain/categories'
 import type { Availability, Emblem, Family, Settings, Variant } from '@/domain/types'
 
 import catalogue from './catalogue.json'
@@ -101,6 +102,7 @@ export const DEFAULT_SETTINGS: Settings = {
   onboarded: false,
   createdAt: new Date().toISOString(),
   version: 1,
+  categories: [...DEFAULT_CATEGORIES],
 }
 
 export function seedVariants(): Omit<Variant, 'id' | 'productId'>[] {

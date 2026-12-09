@@ -266,6 +266,15 @@ async function runPass(browser, options) {
       .click()
     await page.waitForTimeout(700)
     await shot(page, '09c-sale-detail')
+    // The Journal now offers the same traceable deletion as Bilans.
+    const journalDelete = page.locator('[data-delete-sale]')
+    if ((await journalDelete.count()) > 0) {
+      await journalDelete.first().click()
+      await page.waitForTimeout(300)
+      await page.locator('[data-delete-confirm]').scrollIntoViewIfNeeded()
+      await page.waitForTimeout(450)
+      await shot(page, '09d-journal-delete-confirm')
+    }
     await page.getByRole('button', { name: 'Fermer', exact: true }).first().click()
     await page.waitForTimeout(400)
 
@@ -332,6 +341,29 @@ async function runPass(browser, options) {
     await measure(page, 'report-390-light')
     await downloadReportPdf(page, 'bilan-ventes-fr.pdf')
     await page.keyboard.press('Escape')
+    await page.waitForTimeout(5200)
+
+    // Free-sale purchase price: presets plus a custom numpad entry. The sale
+    // price is typed first so the sheet shows a realistic positive margin.
+    await page.getByRole('button', { name: 'Vendre', exact: true }).click()
+    await page.waitForTimeout(400)
+    await page
+      .getByRole('button', { name: /Vente libre/ })
+      .first()
+      .click()
+    await page.waitForTimeout(500)
+    for (const digit of ['3', '5', '000']) {
+      await page.getByRole('button', { name: digit, exact: true }).first().click()
+      await page.waitForTimeout(120)
+    }
+    await page.getByRole('button', { name: 'Autre montant' }).click()
+    await page.waitForTimeout(400)
+    for (const digit of ['2', '7', '000']) {
+      await page.getByRole('button', { name: digit, exact: true }).first().click()
+      await page.waitForTimeout(120)
+    }
+    await shot(page, '18-vente-libre-cost')
+    await page.getByRole('button', { name: 'Fermer', exact: true }).first().click()
     await page.waitForTimeout(400)
 
     await page.getByRole('button', { name: 'Réglages' }).click()
@@ -339,6 +371,18 @@ async function runPass(browser, options) {
     await tapPin(page, '123456')
     await page.waitForTimeout(500)
     await shot(page, '13-admin-catalogue-settings')
+
+    // Categories: the card is visible right under "Boutique", the drawer is the
+    // place where the operator adds or renames one.
+    await page.getByText('Catégories', { exact: true }).scrollIntoViewIfNeeded()
+    await page.waitForTimeout(300)
+    await shot(page, '13c-settings-categories')
+    await measure(page, 'settings-390-light')
+    await page.getByRole('button', { name: 'Ajouter une catégorie' }).click()
+    await page.waitForTimeout(500)
+    await shot(page, '13d-category-editor')
+    await page.getByRole('button', { name: 'Fermer', exact: true }).first().click()
+    await page.waitForTimeout(300)
 
     await page
       .getByRole('button', { name: /Vitality/ })
@@ -421,6 +465,15 @@ async function runPass(browser, options) {
     await page.waitForTimeout(500)
     await openProduct(page, 'فيتاليتي')
     await shot(page, '17-sale-sheet-ar')
+    await page.getByRole('button', { name: 'إغلاق', exact: true }).first().click()
+    await page.waitForTimeout(400)
+    await page.getByRole('button', { name: 'الإعدادات' }).click()
+    await page.getByText('رمز الدخول').waitFor({ timeout: 10_000 })
+    await tapPin(page, '123456')
+    await page.waitForTimeout(500)
+    await page.getByText('الفئات', { exact: true }).scrollIntoViewIfNeeded()
+    await page.waitForTimeout(300)
+    await shot(page, '19-settings-categories-ar')
   }
 
   await context.close()

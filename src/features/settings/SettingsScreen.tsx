@@ -1,9 +1,7 @@
-import { motion } from 'motion/react'
 import {
   ChevronRightIcon,
   DownloadIcon,
   KeyRoundIcon,
-  LockIcon,
   RefreshCwIcon,
   UploadIcon,
   XIcon,
@@ -11,39 +9,17 @@ import {
 import { useEffect, useState, type ChangeEvent } from 'react'
 
 import { ProductEmblem } from '@/components/brand'
-import { PinPad, SectionLabel } from '@/components/controls'
-import {
-  Drawer,
-  DrawerClose,
-  DrawerFooter,
-  DrawerHeader,
-  DrawerPanel,
-  DrawerPopup,
-  DrawerTitle,
-} from '@/components/ui/drawer'
 import { toastManager } from '@/components/ui/toast'
 import { formatNumber } from '@/domain/money'
-import type { Availability, Emblem, Family, Product, Variant } from '@/domain/types'
+import type { Product } from '@/domain/types'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { useAppStore } from '@/state/store'
 
-const FAMILIES: { id: Family; key: 'family.matelas' | 'family.lits' | 'family.autre' }[] = [
-  { id: 'matelas', key: 'family.matelas' },
-  { id: 'lits', key: 'family.lits' },
-  { id: 'autre', key: 'family.autre' },
-]
-
-const EMBLEMS: Emblem[] = [
-  'ortho',
-  'springs',
-  'kids',
-  'capitonne',
-  'coffre',
-  'sommier',
-  'pillow',
-  'custom',
-]
+import { CategoriesSettings } from './CategoriesSettings'
+import { PinGate } from './PinGate'
+import { ProductEditor } from './ProductEditor'
+import { Card, Choice, Field } from './settings-ui'
 
 export function SettingsScreen({ onClose }: { onClose: () => void }) {
   const adminUntil = useAppStore((state) => state.adminUntil)
@@ -63,98 +39,6 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
   }
 
   return <SettingsContent onClose={onClose} />
-}
-
-function PinGate({ onSuccess, onClose }: { onSuccess: () => void; onClose: () => void }) {
-  const { t } = useI18n()
-  const unlockAdmin = useAppStore((state) => state.unlockAdmin)
-  const [pin, setPin] = useState('')
-  const [error, setError] = useState(false)
-  const [shake, setShake] = useState(0)
-  const [failed, setFailed] = useState(0)
-  const [lockUntil, setLockUntil] = useState(0)
-  const [now, setNow] = useState(() => Date.now())
-
-  const lockedFor = Math.max(0, Math.ceil((lockUntil - now) / 1000))
-
-  useEffect(() => {
-    if (lockedFor <= 0) return
-    const timer = window.setInterval(() => setNow(Date.now()), 500)
-    return () => window.clearInterval(timer)
-  }, [lockedFor])
-
-  useEffect(() => {
-    if (pin.length !== 6) return
-    void unlockAdmin(pin).then((valid) => {
-      if (valid) {
-        onSuccess()
-      } else {
-        const next = failed + 1
-        setError(true)
-        setShake((value) => value + 1)
-        setPin('')
-        window.setTimeout(() => setError(false), 1500)
-        if (next >= 10) {
-          setLockUntil(Date.now() + 5 * 60_000)
-          setFailed(0)
-        } else {
-          if (next >= 5) setLockUntil(Date.now() + 30_000)
-          setFailed(next)
-        }
-      }
-    })
-  }, [pin, unlockAdmin, onSuccess, failed])
-
-  return (
-    <div className="safe-top flex min-h-svh flex-col px-6 pb-8">
-      <div className="flex items-center justify-between pt-3">
-        <span className="text-caption font-semibold text-muted-foreground">
-          {t('settings.adminSession')}
-        </span>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label={t('common.close')}
-          className="grid size-11 place-items-center rounded-full bg-secondary"
-        >
-          <XIcon className="size-4.5" aria-hidden="true" />
-        </button>
-      </div>
-      <div className="flex flex-1 flex-col items-center justify-center gap-6 text-center">
-        <div className="grid size-14 place-items-center rounded-2xl bg-secondary">
-          <LockIcon className="size-6 text-muted-foreground" aria-hidden="true" />
-        </div>
-        <div>
-          <h1 className="text-h2">{t('settings.pinTitle')}</h1>
-          <p className="mt-1 text-caption text-muted-foreground">{t('settings.pinSubtitle')}</p>
-        </div>
-        <motion.div
-          key={shake}
-          animate={error ? { x: [0, -8, 8, -5, 5, 0] } : { x: 0 }}
-          transition={{ duration: 0.4 }}
-          className="flex gap-3"
-        >
-          {Array.from({ length: 6 }).map((_, index) => (
-            <span
-              key={index}
-              className={cn(
-                'size-2.5 rounded-full',
-                error ? 'bg-perte' : index < pin.length ? 'bg-fayda' : 'bg-border',
-              )}
-            />
-          ))}
-        </motion.div>
-        <div role="status" aria-live="polite" className="h-4 text-caption font-semibold text-perte">
-          {lockedFor > 0 ? t('auth.locked', { s: lockedFor }) : error ? t('auth.wrong') : ''}
-        </div>
-        <PinPad
-          disabled={lockedFor > 0}
-          onDigit={(digit) => setPin((current) => (current.length < 6 ? current + digit : current))}
-          onBackspace={() => setPin((current) => current.slice(0, -1))}
-        />
-      </div>
-    </div>
-  )
 }
 
 function SettingsContent({ onClose }: { onClose: () => void }) {
@@ -253,7 +137,7 @@ function SettingsContent({ onClose }: { onClose: () => void }) {
 
       <div className="flex-1 overflow-y-auto px-4 pb-16">
         <div className="flex flex-col gap-4">
-          <Card title={t('settings.shop')}>
+          <Card title={t('settings.shop')} index={0}>
             <Field label={t('settings.shopName')}>
               <input
                 value={shopName}
@@ -267,9 +151,11 @@ function SettingsContent({ onClose }: { onClose: () => void }) {
             </Field>
           </Card>
 
-          <PinChangeCard />
+          <CategoriesSettings index={1} />
 
-          <Card title={t('settings.cash')}>
+          <PinChangeCard index={2} />
+
+          <Card title={t('settings.cash')} index={3}>
             <Field label={t('settings.float')}>
               <input
                 value={floatInput}
@@ -299,7 +185,7 @@ function SettingsContent({ onClose }: { onClose: () => void }) {
             </Field>
           </Card>
 
-          <Card title={t('settings.display')}>
+          <Card title={t('settings.display')} index={4}>
             <Field label={t('settings.language')}>
               <div className="grid grid-cols-2 gap-2">
                 {(['fr', 'ar'] as const).map((option) => (
@@ -349,7 +235,7 @@ function SettingsContent({ onClose }: { onClose: () => void }) {
             </Field>
           </Card>
 
-          <Card title={t('settings.data')}>
+          <Card title={t('settings.data')} index={5}>
             {pendingImport ? (
               <div className="flex flex-col gap-2 rounded-xl bg-capital-soft p-3">
                 <p className="text-caption font-semibold text-capital">
@@ -438,7 +324,7 @@ function SettingsContent({ onClose }: { onClose: () => void }) {
             )}
           </Card>
 
-          <Card title={t('settings.sync')}>
+          <Card title={t('settings.sync')} index={6}>
             <div className="flex items-center justify-between gap-3">
               <span className="text-caption font-medium text-muted-foreground">
                 {adapterKind === 'supabase' ? t('settings.connected') : t('settings.local')}
@@ -550,7 +436,7 @@ function SettingsContent({ onClose }: { onClose: () => void }) {
             )}
           </Card>
 
-          <Card title={t('settings.costTitle')}>
+          <Card title={t('settings.costTitle')} index={7}>
             <p className="text-caption leading-snug text-muted-foreground">
               {t('settings.costHelp')}
             </p>
@@ -583,7 +469,7 @@ function SettingsContent({ onClose }: { onClose: () => void }) {
             </div>
           </Card>
 
-          <Card title={t('settings.catalog')}>
+          <Card title={t('settings.catalog')} index={8}>
             <div className="flex flex-col gap-2">
               {products.length === 0 ? (
                 <p className="text-caption text-muted-foreground">{t('settings.noProducts')}</p>
@@ -630,7 +516,7 @@ function SettingsContent({ onClose }: { onClose: () => void }) {
             </button>
           </Card>
 
-          <Card title={t('settings.about')}>
+          <Card title={t('settings.about')} index={9}>
             <p className="text-caption text-muted-foreground">
               {t('common.version', { v: '0.1.0' })}
             </p>
@@ -655,25 +541,7 @@ function SettingsContent({ onClose }: { onClose: () => void }) {
   )
 }
 
-function Card({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <section className="flex flex-col gap-3 rounded-2xl bg-card p-4 shadow-card">
-      <SectionLabel>{title}</SectionLabel>
-      {children}
-    </section>
-  )
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <span className="text-[0.625rem] font-semibold text-muted-foreground">{label}</span>
-      {children}
-    </div>
-  )
-}
-
-function PinChangeCard() {
+function PinChangeCard({ index }: { index: number }) {
   const { t } = useI18n()
   const adapterKind = useAppStore((state) => state.adapterKind)
   const changePin = useAppStore((state) => state.changePin)
@@ -731,7 +599,7 @@ function PinChangeCard() {
   }
 
   return (
-    <Card title={t('settings.pinCode')}>
+    <Card title={t('settings.pinCode')} index={index}>
       {!open ? (
         <div className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 flex-col">
@@ -813,400 +681,5 @@ function PinChangeCard() {
         </div>
       )}
     </Card>
-  )
-}
-
-function Choice({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean
-  onClick: () => void
-  children: React.ReactNode
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className={cn(
-        'flex h-11 items-center justify-center rounded-xl text-caption font-semibold transition-colors',
-        active ? 'bg-foreground text-background' : 'bg-secondary text-foreground',
-      )}
-    >
-      {children}
-    </button>
-  )
-}
-
-function ProductEditor({
-  open,
-  product,
-  onClose,
-}: {
-  open: boolean
-  product: Product | null
-  onClose: () => void
-}) {
-  const { t, lang } = useI18n()
-  const variants = useAppStore((state) => state.variants)
-  const saveProduct = useAppStore((state) => state.saveProduct)
-  const deleteProduct = useAppStore((state) => state.deleteProduct)
-
-  const [nameFr, setNameFr] = useState('')
-  const [nameAr, setNameAr] = useState('')
-  const [family, setFamily] = useState<Family>('matelas')
-  const [emblem, setEmblem] = useState<Emblem>('ortho')
-  const [drafts, setDrafts] = useState<Variant[]>([])
-  const [confirmDelete, setConfirmDelete] = useState(false)
-
-  useEffect(() => {
-    if (!open) return
-    if (product) {
-      setNameFr(product.nameFr)
-      setNameAr(product.nameAr)
-      setFamily(product.family)
-      setEmblem(product.emblem)
-      setDrafts(
-        variants
-          .filter((variant) => variant.productId === product.id)
-          .sort((a, b) => a.sortOrder - b.sortOrder),
-      )
-    } else {
-      setNameFr('')
-      setNameAr('')
-      setFamily('matelas')
-      setEmblem('ortho')
-      setDrafts([
-        {
-          id: crypto.randomUUID(),
-          productId: '',
-          sizeLabel: '160×190',
-          sellPriceDa: 0,
-          costPriceDa: null,
-          availability: 'stock',
-          isDefault: true,
-          sortOrder: 0,
-          updatedAt: new Date().toISOString(),
-        },
-      ])
-    }
-    setConfirmDelete(false)
-  }, [open, product, variants])
-
-  if (!open) return null
-
-  const productId = product?.id ?? crypto.randomUUID()
-
-  const save = async () => {
-    if (!nameFr.trim() || drafts.length === 0) {
-      toastManager.add({ title: t('toast.error'), type: 'error' })
-      return
-    }
-    const now = new Date().toISOString()
-    const nextProduct: Product = {
-      id: productId,
-      nameFr: nameFr.trim(),
-      nameAr: nameAr.trim() || nameFr.trim(),
-      family,
-      emblem,
-      pinned: product?.pinned ?? false,
-      sortOrder: product?.sortOrder ?? 99,
-      createdAt: product?.createdAt ?? now,
-      updatedAt: now,
-    }
-    const nextVariants = drafts.map((variant, index) => ({
-      ...variant,
-      productId,
-      isDefault: variant.isDefault || index === 0,
-      sortOrder: index,
-      updatedAt: now,
-    }))
-    await saveProduct(nextProduct, nextVariants)
-    toastManager.add({ title: t('toast.saved'), type: 'success' })
-    onClose()
-  }
-
-  return (
-    <Drawer open={open} onOpenChange={(next) => !next && onClose()}>
-      <DrawerPopup showBar className="max-h-[94svh]">
-        <DrawerHeader className="px-5 pb-2 pt-1">
-          <div className="flex items-start justify-between gap-4">
-            <DrawerTitle className="text-h3">
-              {product ? t('settings.editProduct') : t('settings.addProduct')}
-            </DrawerTitle>
-            <DrawerClose
-              className="grid size-11 place-items-center rounded-full bg-secondary"
-              aria-label={t('common.close')}
-            >
-              <XIcon className="size-4.5" aria-hidden="true" />
-            </DrawerClose>
-          </div>
-        </DrawerHeader>
-        <DrawerPanel className="flex flex-col gap-4 px-5 pb-2 pt-0">
-          <Field label={t('settings.productNameFr')}>
-            <input
-              value={nameFr}
-              aria-label={t('settings.productNameFr')}
-              onChange={(event) => setNameFr(event.target.value)}
-              className="h-11 rounded-xl bg-secondary px-3 text-body outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            />
-          </Field>
-          <Field label={t('settings.productNameAr')}>
-            <input
-              value={nameAr}
-              aria-label={t('settings.productNameAr')}
-              onChange={(event) => setNameAr(event.target.value)}
-              dir="rtl"
-              className="h-11 rounded-xl bg-secondary px-3 text-body font-arabic outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            />
-          </Field>
-          <Field label={t('settings.family')}>
-            <div className="grid grid-cols-3 gap-2">
-              {FAMILIES.map((item) => (
-                <Choice
-                  key={item.id}
-                  active={family === item.id}
-                  onClick={() => setFamily(item.id)}
-                >
-                  {item.id === 'lits' ? t('sell.bedsShort') : t(item.key)}
-                </Choice>
-              ))}
-            </div>
-          </Field>
-          <Field label={t('settings.emblem')}>
-            <div className="grid grid-cols-4 gap-2">
-              {EMBLEMS.map((item) => (
-                <button
-                  key={item}
-                  type="button"
-                  onClick={() => setEmblem(item)}
-                  aria-label={t(`emblem.${item}`)}
-                  className={cn(
-                    'grid h-12 place-items-center rounded-xl transition-colors',
-                    emblem === item
-                      ? 'bg-fayda-soft shadow-[inset_0_0_0_2px_var(--fayda)]'
-                      : 'bg-secondary',
-                  )}
-                >
-                  <ProductEmblem emblem={item} className="size-8" />
-                </button>
-              ))}
-            </div>
-          </Field>
-
-          <Field label={t('settings.variants')}>
-            <div className="flex flex-col gap-2">
-              {drafts.map((variant, index) => (
-                <div key={variant.id} className="rounded-xl bg-secondary/60 p-2.5">
-                  <div className="flex items-center gap-2">
-                    <input
-                      value={variant.sizeLabel}
-                      aria-label={`${t('settings.variants')} ${index + 1}`}
-                      dir="ltr"
-                      onChange={(event) =>
-                        setDrafts((current) =>
-                          current.map((item, itemIndex) =>
-                            itemIndex === index ? { ...item, sizeLabel: event.target.value } : item,
-                          ),
-                        )
-                      }
-                      className="h-9 min-w-0 flex-1 rounded-lg bg-card px-2 text-caption font-semibold outline-none"
-                      placeholder="160×190"
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDrafts((current) =>
-                          current.map((item, itemIndex) => ({
-                            ...item,
-                            isDefault: itemIndex === index,
-                          })),
-                        )
-                      }
-                      aria-pressed={variant.isDefault}
-                      className={cn(
-                        'grid size-11 place-items-center rounded-lg text-[0.625rem] font-bold',
-                        variant.isDefault
-                          ? 'bg-fayda text-primary-foreground'
-                          : 'bg-card text-muted-foreground',
-                      )}
-                    >
-                      {variant.isDefault ? '★' : '☆'}
-                    </button>
-                    {drafts.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setDrafts((current) =>
-                            current.filter((_, itemIndex) => itemIndex !== index),
-                          )
-                        }
-                        className="grid size-11 place-items-center rounded-lg bg-card text-perte"
-                        aria-label={t('sheet.remove')}
-                      >
-                        <XIcon className="size-4" aria-hidden="true" />
-                      </button>
-                    )}
-                  </div>
-                  <div className="mt-2 grid grid-cols-2 gap-2">
-                    <label className="flex flex-col gap-1">
-                      <span className="text-[0.5625rem] font-medium text-muted-foreground">
-                        {t('settings.sellPrice')}
-                      </span>
-                      <input
-                        value={variant.sellPriceDa || ''}
-                        aria-label={`${t('settings.sellPrice')} ${variant.sizeLabel}`}
-                        onChange={(event) =>
-                          setDrafts((current) =>
-                            current.map((item, itemIndex) =>
-                              itemIndex === index
-                                ? {
-                                    ...item,
-                                    sellPriceDa:
-                                      Number.parseInt(event.target.value || '0', 10) || 0,
-                                  }
-                                : item,
-                            ),
-                          )
-                        }
-                        inputMode="numeric"
-                        className="h-11 rounded-lg bg-card px-2 text-caption font-semibold tabular-nums outline-none"
-                      />
-                    </label>
-                    <label className="flex flex-col gap-1">
-                      <span className="text-[0.5625rem] font-medium text-muted-foreground">
-                        {t('settings.costPrice')}
-                      </span>
-                      <input
-                        value={variant.costPriceDa ?? ''}
-                        aria-label={`${t('settings.costPrice')} ${variant.sizeLabel}`}
-                        placeholder={t('settings.costToDefine')}
-                        onChange={(event) =>
-                          setDrafts((current) =>
-                            current.map((item, itemIndex) =>
-                              itemIndex === index
-                                ? {
-                                    ...item,
-                                    costPriceDa:
-                                      event.target.value === ''
-                                        ? null
-                                        : Number.parseInt(event.target.value, 10) || 0,
-                                  }
-                                : item,
-                            ),
-                          )
-                        }
-                        inputMode="numeric"
-                        className="h-11 rounded-lg bg-card px-2 text-caption font-semibold tabular-nums outline-none"
-                      />
-                    </label>
-                  </div>
-                  <div className="mt-2 flex gap-2">
-                    {(['stock', 'commande'] as Availability[]).map((availability) => (
-                      <button
-                        key={availability}
-                        type="button"
-                        onClick={() =>
-                          setDrafts((current) =>
-                            current.map((item, itemIndex) =>
-                              itemIndex === index ? { ...item, availability } : item,
-                            ),
-                          )
-                        }
-                        aria-pressed={variant.availability === availability}
-                        className={cn(
-                          'h-8 flex-1 rounded-lg text-[0.625rem] font-semibold',
-                          variant.availability === availability
-                            ? 'bg-foreground text-background'
-                            : 'bg-card text-muted-foreground',
-                        )}
-                      >
-                        {t(availability === 'stock' ? 'sell.stock' : 'sell.surCommande')}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ))}
-              <button
-                type="button"
-                onClick={() =>
-                  setDrafts((current) => [
-                    ...current,
-                    {
-                      id: crypto.randomUUID(),
-                      productId: '',
-                      sizeLabel: '',
-                      sellPriceDa: 0,
-                      costPriceDa: null,
-                      availability: 'stock',
-                      isDefault: false,
-                      sortOrder: current.length,
-                      updatedAt: new Date().toISOString(),
-                    },
-                  ])
-                }
-                className="h-11 rounded-xl bg-secondary text-caption font-semibold"
-              >
-                + {t('settings.addVariant')}
-              </button>
-            </div>
-          </Field>
-
-          {product && (
-            <div className="flex flex-col gap-2">
-              {confirmDelete ? (
-                <div className="flex flex-col gap-2 rounded-xl bg-perte-soft p-3">
-                  <p className="text-caption font-semibold text-perte">
-                    {t('settings.deleteConfirm', {
-                      name: lang === 'ar' ? product.nameAr : product.nameFr,
-                    })}
-                  </p>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDelete(false)}
-                      className="h-11 flex-1 rounded-lg bg-card text-caption font-semibold"
-                    >
-                      {t('common.cancel')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void deleteProduct(product.id).then(() => {
-                          toastManager.add({ title: t('toast.deleted'), type: 'info' })
-                          onClose()
-                        })
-                      }}
-                      className="h-11 flex-1 rounded-lg bg-perte text-caption font-semibold text-white"
-                    >
-                      {t('common.delete')}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmDelete(true)}
-                  className="h-11 rounded-xl bg-perte-soft text-caption font-semibold text-perte"
-                >
-                  {t('settings.deleteProduct')}
-                </button>
-              )}
-            </div>
-          )}
-        </DrawerPanel>
-        <DrawerFooter className="px-5 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
-          <button
-            type="button"
-            onClick={() => void save()}
-            className="h-12 w-full rounded-xl bg-primary text-caption font-semibold text-primary-foreground"
-          >
-            {t('settings.saveProduct')}
-          </button>
-        </DrawerFooter>
-      </DrawerPopup>
-    </Drawer>
   )
 }

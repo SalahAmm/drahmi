@@ -109,6 +109,7 @@ export async function createSale(input: NewSaleInput, settings: Settings): Promi
     discountDa: line.discountDa,
     costDa: line.costDa,
     qty: line.qty,
+    categoryId: line.categoryId,
   }))
 
   const payments: Payment[] = []
@@ -395,6 +396,19 @@ export async function saveSettings(settings: Settings): Promise<void> {
   await tx.done
 }
 
+/**
+ * Records that this device has already asked the cloud for its snapshot.
+ *
+ * Device-local only and never queued: an empty cloud is still an answer, and a
+ * shop with no sales must not pull all eight tables again on every local
+ * unlock. The operator keeps the explicit "Restaurer depuis le cloud" path.
+ */
+export async function markRemoteImported(at = new Date().toISOString()): Promise<void> {
+  const db = await getDb()
+  const settings = (await db.get('settings', SETTINGS_KEY)) ?? DEFAULT_SETTINGS
+  await db.put('settings', { ...settings, remoteImportedAt: at }, SETTINGS_KEY)
+}
+
 export async function markOutboxSynced(ids: string[]): Promise<void> {
   const db = await getDb()
   const tx = db.transaction('outbox', 'readwrite')
@@ -569,6 +583,7 @@ export async function resetEverything(settings: Settings): Promise<void> {
     tx.objectStore('closings').clear(),
     tx.objectStore('outbox').clear(),
   ])
+  const resetAt = new Date().toISOString()
   tx.objectStore('settings').put(
     {
       ...DEFAULT_SETTINGS,
@@ -579,7 +594,11 @@ export async function resetEverything(settings: Settings): Promise<void> {
       dayStartHour: settings.dayStartHour,
       floatDa: settings.floatDa,
       onboarded: true,
-      createdAt: new Date().toISOString(),
+      createdAt: resetAt,
+      // Device-local marker (never pushed): a deliberate reset must not be
+      // silently undone by the next automatic cloud pull. The operator can
+      // still restore the cloud backup explicitly from the settings screen.
+      remoteImportedAt: resetAt,
     },
     SETTINGS_KEY,
   )

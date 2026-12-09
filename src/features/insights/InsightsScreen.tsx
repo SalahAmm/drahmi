@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 
 import { FilterTabs } from '@/components/controls'
 import { ProductEmblem } from '@/components/brand'
+import { categoryLabel, resolveCategories } from '@/domain/categories'
 import { formatDayLabel, formatTime, todayKey } from '@/domain/dates'
 import {
   computeChartBuckets,
@@ -13,23 +14,25 @@ import {
   type SoldItemEntry,
 } from '@/domain/metrics'
 import { formatDa, formatM, formatNumber, sizeText } from '@/domain/money'
-import type { Period, SaleView } from '@/domain/types'
+import type { CategoryId, Period, SaleView } from '@/domain/types'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { usePeriodMetrics, useSaleViews, useTopEntries } from '@/state/hooks'
 import { useAppStore } from '@/state/store'
 
-import { DeleteSaleSheet } from './DeleteSaleSheet'
+import { DeleteSaleSheet } from '@/features/sales/DeleteSaleSheet'
 import { RevenueReport } from './RevenueReport'
 import { SpendChart } from './SpendChart'
 import { bucketLabel } from './chart-labels'
 
-type FeedFilter = 'all' | 'matelas' | 'lits' | 'pending' | 'loss'
+/** The special rows, then any category id the operator created. */
+type FeedFilter = 'all' | 'pending' | 'loss' | CategoryId
 type FeedTab = 'items' | 'rankings'
 
 export function InsightsScreen() {
   const { t, lang } = useI18n()
   const settings = useAppStore((state) => state.settings)
+  const products = useAppStore((state) => state.products)
   const payments = useAppStore((state) => state.payments)
   const movements = useAppStore((state) => state.movements)
   const views = useSaleViews()
@@ -41,7 +44,15 @@ export function InsightsScreen() {
     () => computeChartBuckets(views, payments, movements, chartPeriod, settings),
     [views, payments, movements, chartPeriod, settings],
   )
-  const soldItems = useMemo(() => computeSoldItems(views, range.from, range.to), [views, range])
+  const categoryByProductId = useMemo(
+    () => new Map(products.map((product) => [product.id, product.family])),
+    [products],
+  )
+  const categories = useMemo(() => resolveCategories(settings), [settings])
+  const soldItems = useMemo(
+    () => computeSoldItems(views, range.from, range.to, categoryByProductId),
+    [views, range, categoryByProductId],
+  )
   const topModels = useTopEntries(period, 'product')
   const topSizes = useTopEntries(period, 'size')
   // The sold archive lists single lines; deleting applies to the whole sale, so
@@ -83,13 +94,33 @@ export function InsightsScreen() {
     setExpanded(null)
   }, [period, filter, tab])
 
+  // The operator's categories can change while the archive is open: never leave
+  // the feed filtered on an id that no longer exists.
+  useEffect(() => {
+    if (filter === 'all' || filter === 'pending' || filter === 'loss') return
+    if (!categories.some((category) => category.id === filter)) setFilter('all')
+  }, [filter, categories])
+
+  const feedOptions = useMemo(
+    () => [
+      { value: 'all', label: t('insights.filterAll') },
+      ...categories.map((category) => ({
+        value: category.id,
+        label: categoryLabel(category, lang),
+      })),
+      { value: 'pending', label: t('insights.filterPending') },
+      { value: 'loss', label: t('insights.filterLoss') },
+    ],
+    [categories, lang, t],
+  )
+
   const filteredItems = useMemo(
     () =>
       soldItems.filter((item) => {
         if (filter === 'all') return true
         if (filter === 'pending') return item.marginDa === null
         if (filter === 'loss') return item.marginDa !== null && item.marginDa < 0
-        return item.family === filter
+        return item.categoryId === filter
       }),
     [soldItems, filter],
   )
@@ -341,15 +372,9 @@ export function InsightsScreen() {
             <FilterTabs
               layoutId="insights-filter"
               className="mt-2"
-              options={[
-                { value: 'all', label: t('insights.filterAll') },
-                { value: 'matelas', label: t('insights.filterMattresses') },
-                { value: 'lits', label: t('insights.filterBeds') },
-                { value: 'pending', label: t('insights.filterPending') },
-                { value: 'loss', label: t('insights.filterLoss') },
-              ]}
+              options={feedOptions}
               value={filter}
-              onChange={(next) => setFilter(next as FeedFilter)}
+              onChange={(next) => setFilter(next)}
             />
 
             {filteredItems.length === 0 ? (

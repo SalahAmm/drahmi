@@ -13,19 +13,27 @@ Drahmi fonctionne déjà **100 % hors-ligne** sur l'iPhone (mode local, code `12
 1. Créez un projet sur [supabase.com](https://supabase.com) — région **eu-west** ou **eu-central** (proche de l'Algérie), mot de passe de base de données fort, conservé dans un gestionnaire de mots de passe.
 2. **Authentication → Users → Add user** : email `shop@drahmi.local`, mot de passe fort, cochez **Auto Confirm User**. Notez ce mot de passe : il servira uniquement au serveur.
 3. **SQL Editor → New query** : collez le contenu de `supabase/migrations/001_initial_schema.sql`, puis **Run**. Attendez « Success ».
-4. Nouvelle query : collez `supabase/seed.sql`, puis **Run**. Les 7 familles de produits et 18 tailles sont créées.
+4. Nouvelle query : collez `supabase/seed.sql`, puis **Run**. Les modèles de démarrage et 18 tailles sont créés.
 5. Nouvelle query : collez `supabase/migrations/002_sale_cancel_kind.sql`, puis **Run** (colonne de la suppression « erreur de saisie »).
-6. **Project Settings → API** : notez `Project URL` et `anon public key`.
+6. Nouvelle query : collez `supabase/migrations/002_security_hardening.sql`, puis **Run** (limitation durable du code PIN).
+7. Nouvelle query : collez `supabase/migrations/003_optional_variant_cost.sql`, puis **Run** (prix d'achat encore inconnu accepté).
+8. Nouvelle query : collez `supabase/migrations/004_shop_credentials.sql`, puis **Run** (code d'accès changeable depuis l'application).
+9. Nouvelle query : collez `supabase/migrations/005_categories_and_family.sql`, puis **Run** (catégories personnalisées).
+10. **Project Settings → API** : notez `Project URL` et `anon public key`.
 
 ## 1 bis. Mettre à jour une base existante (migrations)
 
 À chaque version qui ajoute une colonne, exécutez le fichier de migration correspondant dans **SQL Editor → New query → Run**, **avant** de déployer l'application (le fichier est idempotent, il peut être relancé sans risque).
 
-| Migration                  | Version                                   | Rôle                                              |
-| -------------------------- | ----------------------------------------- | ------------------------------------------------- |
-| `002_sale_cancel_kind.sql` | suppression d'une vente saisie par erreur | ajoute `sales.cancel_kind` (`refund` / `mistake`) |
+| Migration                       | Version                                   | Rôle                                                                                                                     |
+| ------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `002_sale_cancel_kind.sql`      | suppression d'une vente saisie par erreur | ajoute `sales.cancel_kind` (`refund` / `mistake`)                                                                        |
+| `002_security_hardening.sql`    | limitation durable du code PIN            | compteurs de tentatives en base (RPC), sans Redis                                                                        |
+| `003_optional_variant_cost.sql` | prix d'achat encore inconnu               | rend `variants.cost_price_da` nullable                                                                                   |
+| `004_shop_credentials.sql`      | code d'accès changeable                   | table `shop_credentials` lue par `/api/verify-pin` et `/api/change-pin`                                                  |
+| `005_categories_and_family.sql` | catégories et instantané de catégorie     | retire le `check` de `products.family`, ajoute `shop_settings.categories` (`jsonb`) et `sale_lines.category_id` (`text`) |
 
-Tant que cette migration n'est pas exécutée, l'application continue de vendre et de synchroniser normalement ; seule la suppression d'une vente pour erreur reste en attente de synchronisation (Réglages → Synchronisation affiche l'erreur).
+**La migration `005` doit être exécutée avant le déploiement de la version qui introduit les catégories.** Sans elle, l'application locale continue de fonctionner (ventes, caisse, bilans, filtres), mais **chaque écriture de réglages** (le client envoie la liste des catégories dès qu'il en a une) et **chaque nouvelle ligne de vente** restent en file d'attente (PostgREST refuse les colonnes `shop_settings.categories` / `sale_lines.category_id` inconnues) ; l'outbox les rejoue et rien n'est perdu. L'erreur est visible dans **Réglages → Synchronisation**. Après exécution, touchez **Synchroniser** : la file repart sans perte. Les lignes de vente anciennes n'ont pas d'instantané de catégorie : elles retombent sur la catégorie actuelle du produit puis sur l'emblème, sans migration de données.
 
 ## 2. Vercel (2 minutes)
 
@@ -74,16 +82,19 @@ Copiez la ligne `pbkdf2$sha256$...` dans `ACCESS_CODE_HASH`. Ce hash n'est jamai
 
 ## Dépannage
 
-| Symptôme                                     | Cause probable                      | Correction                                                           |
-| -------------------------------------------- | ----------------------------------- | -------------------------------------------------------------------- |
-| `server_not_configured`                      | variables serveur manquantes        | ajouter les 6 variables Vercel, redéployer                           |
-| `rate_limited`                               | 6 mauvais codes en 1 minute         | attendre 60 s                                                        |
-| `invalid_code`                               | mauvais code                        | vérifier le code, ou régénérer `ACCESS_CODE_HASH`                    |
-| Application vide côté cloud                  | RLS / mauvais utilisateur           | vérifier que les données ont été créées par le même user Supabase    |
-| « Local prêt » au lieu de « Cloud connecté » | `VITE_SUPABASE_*` absentes du build | ajouter les variables **avant** le build puis redéployer             |
-| Ancienne version affichée                    | service worker                      | fermer/réouvrir l'application ; un toast « Nouvelle version » suffit |
-| Vente supprimée qui reste en attente         | migration `002` non exécutée        | exécuter `002_sale_cancel_kind.sql` puis Synchroniser                |
+| Symptôme                                                                   | Cause probable                                                | Correction                                                                                 |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `server_not_configured`                                                    | variables serveur manquantes                                  | ajouter les 6 variables Vercel, redéployer                                                 |
+| `rate_limited`                                                             | 6 mauvais codes en 1 minute                                   | attendre 60 s                                                                              |
+| `invalid_code`                                                             | mauvais code                                                  | vérifier le code, ou régénérer `ACCESS_CODE_HASH`                                          |
+| Application vide côté cloud                                                | RLS / mauvais utilisateur                                     | vérifier que les données ont été créées par le même user Supabase                          |
+| « Local prêt » au lieu de « Cloud connecté »                               | `VITE_SUPABASE_*` absentes du build                           | ajouter les variables **avant** le build puis redéployer                                   |
+| Ancienne version affichée                                                  | service worker                                                | fermer/réouvrir l'application ; un toast « Nouvelle version » suffit                       |
+| Vente supprimée qui reste en attente                                       | migration `002` non exécutée                                  | exécuter `002_sale_cancel_kind.sql` puis Synchroniser                                      |
+| Catégories personnalisées ou produits bloqués en « En attente de synchro » | migration `005` non exécutée                                  | exécuter `005_categories_and_family.sql`, puis Synchroniser                                |
+| Erreur de synchro sur des lignes de vente                                  | colonne `sale_lines.category_id` absente (`005` non exécutée) | même correction ; les ventes déjà enregistrées restent lisibles                            |
+| Catégorie impossible à supprimer                                           | catégorie de base ou utilisée par un modèle                   | c'est voulu : renommer la catégorie, ou changer la catégorie des modèles avant suppression |
 
 ## Ce qui reste local par choix
 
-Les ventes, paiements et sorties de caisse sont d'abord écrits dans IndexedDB puis poussés par une **outbox idempotente** (`UUIDv4` + `updated_at`). Une coupure réseau, un avion ou une cave sans signal ne bloquent jamais une vente. Le PIN, lui, protège l'accès à l'application et n'est vérifié par le serveur qu'à l'ouverture de session.
+Les ventes, paiements et sorties de caisse sont d'abord écrits dans IndexedDB puis poussés par une **outbox idempotente** (`UUIDv4` + `updated_at`). Une coupure réseau, un avion ou une cave sans signal ne bloquent jamais une vente. Le déverrouillage est lui aussi local-first : après un premier déverrouillage en ligne, l'appareil conserve un vérificateur dérivé du code et s'ouvre immédiatement, même sans réseau ; la session cloud est rafraîchie en arrière-plan. `remoteImportedAt` est un marqueur **local, jamais poussé**, qui empêche de retélécharger tout le snapshot cloud à chaque ouverture. Changer le code d'accès en ligne invalide l'ancien vérificateur.

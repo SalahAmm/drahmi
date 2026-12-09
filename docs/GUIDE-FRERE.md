@@ -14,7 +14,11 @@
 ## 2. Entrer
 
 - Code : **6 chiffres** (ton code personnel).
+- Après la **première ouverture** avec du réseau, le téléphone garde le code : l'application s'ouvre **tout de suite**, même sans réseau.
 - Tu restes connecté après la première ouverture.
+- Pendant l'ouverture, des blocs gris doux remplacent la roue qui tourne : l'écran se prépare sans te faire attendre.
+
+**العربية باختصار:** الرمز 6 أرقام. بعد أول فتح بالشبكة يحفظ الهاتف الرمز، فيفتح التطبيق فوراً حتى بدون شبكة، وتبقى متصلاً.
 
 ## 3. Vendre en 3 taps
 
@@ -22,7 +26,13 @@
 2. Choisis la taille (160×190 est déjà sélectionnée).
 3. Touche **VENDU 42 000 DA**.
 
-C'est enregistré, même sans réseau. Pour négocier, utilise −1 000 / −2 000 ou le clavier. Pour un article hors catalogue, utilise **Vente libre** (en bas de la liste).
+C'est enregistré, même sans réseau. Pour négocier, utilise −1 000 / −2 000 ou le clavier.
+
+**Les catégories.** En haut du catalogue, touche **Tout**, **Matelas**, **Lits & commandes**, **Autres** — ou une catégorie que tu as créée. La liste se filtre toute seule.
+
+**Vente libre : le prix d'achat.** Touche **Vente libre** (en bas de la liste) pour un article hors catalogue. Tu peux choisir un prix d'achat proposé (10 000, 20 000…), toucher **Autre montant** et taper le vrai prix, ou choisir **Définir plus tard**. Si tu définis plus tard, la Fayda reste en attente : ce n'est pas une erreur.
+
+**العربية باختصار:** في أعلى الكتالوج اختر الصنف (الكل، مراتب، أسرّة وطلبات، أخرى أو صنف أضفته) فتتصرّف القائمة وحدها. وفي « البيع الحر » اختر سعر الشراء من المبالغ المقترحة أو « مبلغ آخر » أو « تحديد لاحقاً ».
 
 ## 4. Avance / Reste
 
@@ -42,41 +52,57 @@ C'est enregistré, même sans réseau. Pour négocier, utilise −1 000 / −2 0
 - **Aujourd'hui / 7 jours / Ce mois / Tout**.
 - La grande phrase dit combien tu as gagné.
 - **Touche une barre du graphique** : le montant exact du jour, de la semaine ou du mois s'affiche sur la barre.
-- **Chaque article vendu** montre tout ce qui est sorti, même les articles supprimés du catalogue.
+- **Chaque article vendu** montre tout ce qui est sorti, même les articles supprimés du catalogue. Chaque ligne reste dans **sa catégorie du moment** : une vente faite dans **Autres** ne devient jamais une vente de matelas, même si tu changes le produit de catégorie plus tard.
+- Dans **Chaque article vendu**, les boutons filtrent par catégorie : **Tout**, **Matelas**, **Lits & commandes**, **Autres**, et les catégories que tu as créées.
 - **Bilan des ventes** ouvre le détail **mois par mois et année par année**, avec un **PDF** à partager.
 
 ### J'ai enregistré une vente par erreur
 
-1. **Bilans → Chaque article vendu**, touche la ligne de l'article.
-2. Touche **Supprimer la vente**, lis le récapitulatif, confirme.
-3. Elle disparaît des bilans et de la caisse. Le Journal garde la trace, et **Rétablir la vente** la remet en place.
+1. **Journal**, touche la vente, puis **Supprimer la vente**. (Aussi possible depuis **Bilans → Chaque article vendu** : touche la ligne de l'article.)
+2. Lis le récapitulatif, confirme.
+3. Elle disparaît des bilans et de la caisse. Un message propose **Annuler la suppression** tout de suite ; sinon le Journal garde la trace, et **Rétablir la vente** la remet en place.
 4. Une vente à perte ne se supprime pas : passe par **Journal → Retour / remboursement**.
 
-**العربية باختصار:** من « الحسابات → كل قطعة انباعت » اضغط على القطعة ثم « حذف البيع ». تختفي من الحسابات ومن الصندوق، وتبقى في اليومية مع إمكانية الاسترجاع. البيع بخسارة لا يُحذف: استعمل « إرجاع / استرداد » في اليومية.
+**العربية باختصار:** من « اليومية » اضغط على البيع ثم « حذف البيع »، أو من « الحسابات ← كل قطعة انباعت ». تختفي من الحسابات ومن الصندوق، وتبقى في اليومية مع إمكانية الاسترجاع. البيع بخسارة لا يُحذف: استعمل « إرجاع / استرداد » في اليومية.
 
-## 7. Bilan des ventes en PDF
+## 7. Changer les catégories
+
+1. **Réglages** (l'engrenage en haut), puis **Catégories**.
+2. Les trois catégories de base — **Matelas**, **Lits & commandes**, **Autres** — se renomment mais ne se suppriment jamais.
+3. **Ajouter une catégorie** : donne un nom en français et en arabe.
+4. Une catégorie que tu as créée se supprime seulement si aucun modèle ne l'utilise ; sinon l'application dit combien de modèles la bloquent.
+5. Dans la fiche d'un produit, choisis sa **catégorie** et son **icône** (matelas, lit, table de chevet, armoire, commode, tête de lit…). Si tu ne choisis pas, l'icône par défaut dépend de la catégorie (matelas, lit ou dessin générique).
+6. La fiche produit ne se vide plus quand la synchronisation travaille en arrière-plan : tu peux la remplir tranquillement.
+
+**العربية باختصار:** من « الإعدادات ← الفئات » غيّر اسم الفئات الثلاث أو أضف فئة جديدة (بالفرنسية والعربية). لا تُحذف فئة إلا إذا لم يستعملها أي منتج. وفي بطاقة المنتج اختر الفئة والرمز.
+
+## 8. Bilan des ventes en PDF
 
 1. **Bilans → Bilan des ventes**.
 2. Choisis l'année en haut de l'écran.
-3. Chaque mois montre **Total vendu**, **Encaissé**, **Fayda**, **Ras El Mal** et **Sorties**.
+3. Chaque mois montre **Total vendu**, **Encaissé**, **Fayda**, **Prix d'achat** et **Sorties**.
 4. Touche **Télécharger le PDF** : le téléphone propose de l'envoyer (WhatsApp, Fichiers…) ou de l'enregistrer.
 5. Le PDF fonctionne **sans réseau** et s'écrit dans la langue de l'application.
 
 **العربية باختصار:** من « الحسابات » افتح « حصيلة المبيعات »، اختر السنة، ثم « تحميل ملف PDF ». الملف يعمل دون شبكة ويكون بلغة التطبيق.
 
-## 8. Les coûts d'achat (important)
+## 9. Les prix d'achat (important)
 
-Au début, les coûts sont **vides** : l'application connaît le prix de vente, pas ton prix d'achat.
-Tant que le coût n'est pas saisi :
+Au début, les prix d'achat sont **vides** : l'application connaît le prix de vente, pas ton prix d'achat.
+Tant que le prix d'achat n'est pas saisi :
 
 - la vente et la caisse fonctionnent ;
 - **la Fayda reste en attente** (elle ne dit pas 0) ;
-- chaque ligne vendue porte **« Coût manquant »**.
+- chaque ligne vendue porte **« Prix d'achat manquant »**.
 
-Pour les saisir : **Réglages → Coûts d'achat → choisir le matelas → entrer le Ras El Mal par taille → Enregistrer**.
-Tu peux aussi corriger une vente déjà passée : Journal → la vente → **Coût**.
+Pour les saisir : **Réglages → Prix d'achat → choisir le matelas → entrer le prix d'achat par taille → Enregistrer**.
+Tu peux aussi corriger une vente déjà passée : **Journal → la vente → Prix d'achat**. Pour une **vente libre**, le prix d'achat se saisit directement dans la feuille de vente.
 
-## 9. Sauvegarde et synchronisation
+Le prix d'achat s'appelle **سعر الشراء** en arabe. C'est le même montant qu'avant : seul le nom à l'écran a changé.
+
+**العربية باختصار:** أسعار الشراء تُدخل من « الإعدادات ← أسعار الشراء » أو من « اليومية ← البيع »، وكذلك في « البيع الحر ». هو نفس المبلغ السابق: تغيّر الاسم فقط. بدون سعر الشراء تبقى الفايدة غير محسوبة.
+
+## 10. Sauvegarde et synchronisation
 
 - En haut : **Synchronisé** = tout est dans Supabase.
 - **En attente de synchro** = garde l'application ouverte quelques secondes.
@@ -86,20 +112,20 @@ Tu peux aussi corriger une vente déjà passée : Journal → la vente → **Co�
 
 **العربية باختصار:** التطبيق يحفظ كل بيعة محلياً ويرسلها إلى السحابة عند الاتصال. إن ظهر « في انتظار المزامنة » اتركه متصلاً قليلاً. لا تحذف الأيقونة ولا بيانات Safari.
 
-## 10. Pourquoi c'est facile — Alex Hormozi
+## 11. Pourquoi c'est facile — Alex Hormozi
 
 > **Valeur = (résultat rêvé × certitude) ÷ (délai × effort)**
 
 - **Résultat rêvé** : « Ce soir je sais combien j'ai gagné et combien il y a dans le tiroir. »
 - **Certitude** : chaque vente est enregistrée, même hors ligne, puis sauvegardée dans Supabase.
-- **Délai** : 3 taps, pas de clavier pour le prix, code en 6 chiffres.
-- **Effort** : catalogue prêt, 12 matelas et 18 lits, 4 à 5 tailles, français simple + arabe, grands boutons.
+- **Délai** : 3 taps, pas de clavier pour le prix, code en 6 chiffres qui s'ouvre tout de suite.
+- **Effort** : catalogue prêt, 12 matelas et 18 lits, 4 à 5 tailles, catégories à ton goût, français simple + arabe, grands boutons.
 
 C'est pour ça que l'application ne demande pas de calcul mental : elle enlève le temps et l'effort, et rend le résultat certain. C'est exactement ce qui fait qu'on l'utilise tous les jours.
 
-## 11. Ce qu'il ne faut pas faire
+## 12. Ce qu'il ne faut pas faire
 
 - Ne pas l'utiliser dans un onglet Safari.
 - Ne pas laisser une journée se terminer avec **« En attente de synchro »** sans la remettre en ligne.
-- Ne pas vendre à un prix inférieur au coût sans le garde-fou **Perte**.
-- Ne pas oublier de saisir les coûts d'achat : sans eux, la Fayda ne peut pas être juste.
+- Ne pas vendre à un prix inférieur au prix d'achat sans le garde-fou **Perte**.
+- Ne pas oublier de saisir les prix d'achat : sans eux, la Fayda ne peut pas être juste.

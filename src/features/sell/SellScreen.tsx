@@ -1,13 +1,14 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { PlusIcon, RulerIcon } from 'lucide-react'
-import { memo, useCallback, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 
 import { MoneyDual, SectionLabel } from '@/components/controls'
 import { DeltaPill, FilterTabs } from '@/components/controls'
 import { ProductEmblem } from '@/components/brand'
+import { categoryLabel, categoryName, resolveCategories } from '@/domain/categories'
 import { formatDual, formatNumber, formatPct, sizeText } from '@/domain/money'
 import { variationPct } from '@/domain/metrics'
-import type { Family, Product } from '@/domain/types'
+import type { CategoryId, Product } from '@/domain/types'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { usePeriodMetrics } from '@/state/hooks'
@@ -15,7 +16,8 @@ import { useAppStore } from '@/state/store'
 
 import { SaleSheet } from './SaleSheet'
 
-type FamilyFilter = 'all' | Family
+/** `all` or the id of one of the operator's categories. */
+type CategoryFilter = 'all' | CategoryId
 
 export function SellScreen() {
   const { t, lang } = useI18n()
@@ -23,11 +25,19 @@ export function SellScreen() {
   const settings = useAppStore((state) => state.settings)
   const [period, setPeriod] = useState<'today' | 'month'>('today')
   const { metrics, previous } = usePeriodMetrics(period)
-  const [family, setFamily] = useState<FamilyFilter>('all')
+  const categories = useMemo(() => resolveCategories(settings), [settings])
+  const [categoryId, setCategoryId] = useState<CategoryFilter>('all')
   const [sheet, setSheet] = useState<{ productId: string | null; custom: boolean } | null>(null)
   const openProduct = useCallback((productId: string) => {
     setSheet({ productId, custom: false })
   }, [])
+
+  // A category can disappear (renamed list restored, custom category removed):
+  // never leave the catalogue filtered on an id that no longer exists.
+  useEffect(() => {
+    if (categoryId === 'all') return
+    if (!categories.some((category) => category.id === categoryId)) setCategoryId('all')
+  }, [categoryId, categories])
 
   const delta = variationPct(metrics.faydaNette, previous.faydaNette)
   const allCostsPending =
@@ -36,12 +46,12 @@ export function SellScreen() {
   const mLabel = t('money.m')
 
   const visibleProducts = useMemo(() => {
-    const list = family === 'all' ? products : products.filter((p) => p.family === family)
+    const list = categoryId === 'all' ? products : products.filter((p) => p.family === categoryId)
     return [...list].sort((a, b) => {
       if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
       return a.sortOrder - b.sortOrder
     })
-  }, [products, family])
+  }, [products, categoryId])
 
   return (
     <div className="flex flex-col gap-5 px-4 pb-6 pt-4">
@@ -226,21 +236,28 @@ export function SellScreen() {
         </SectionLabel>
 
         <FilterTabs
-          layoutId="sell-family"
+          layoutId="sell-category"
           options={[
-            { value: 'all', label: t('sell.allFamilies') },
-            { value: 'matelas', label: t('sell.mattresses') },
-            { value: 'lits', label: t('sell.bedsShort') },
-            { value: 'autre', label: t('sell.otherShort') },
+            { value: 'all', label: t('sell.allCategories') },
+            ...categories.map((category) => ({
+              value: category.id,
+              label: categoryLabel(category, lang),
+            })),
           ]}
-          value={family}
-          onChange={(next) => setFamily(next as FamilyFilter)}
+          value={categoryId}
+          onChange={(next) => setCategoryId(next)}
         />
 
         <div className="grid grid-cols-2 gap-3">
           <AnimatePresence initial={false}>
             {visibleProducts.map((product, index) => (
-              <ProductCard key={product.id} product={product} index={index} onOpen={openProduct} />
+              <ProductCard
+                key={product.id}
+                product={product}
+                category={categoryName(categories, product.family, lang)}
+                index={index}
+                onOpen={openProduct}
+              />
             ))}
           </AnimatePresence>
         </div>
@@ -278,10 +295,13 @@ export function SellScreen() {
 
 const ProductCard = memo(function ProductCard({
   product,
+  category,
   index,
   onOpen,
 }: {
   product: Product
+  /** Parent category label, shown before the size so "Autres" is visible. */
+  category: string | null
   index: number
   onOpen: (productId: string) => void
 }) {
@@ -323,7 +343,8 @@ const ProductCard = memo(function ProductCard({
       </div>
 
       <p className="mt-3 line-clamp-2 text-body font-semibold leading-snug">{name}</p>
-      <p className="mt-0.5 text-[0.6875rem] font-medium text-faint-foreground">
+      <p className="mt-0.5 line-clamp-1 text-[0.6875rem] font-medium text-faint-foreground">
+        {category ? `${category} · ` : ''}
         {defaultVariant
           ? t('sell.defaultSize', { size: sizeText(defaultVariant.sizeLabel) })
           : t('sell.sizes', { n: owned.length })}

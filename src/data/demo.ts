@@ -32,6 +32,7 @@ interface ResolvedVariant {
   id: string
   nameFr: string
   nameAr: string
+  family: string
   emblem: Emblem
   sizeLabel: string
   costPriceDa: number | null
@@ -60,6 +61,7 @@ export async function seedDemoData(settings: Settings): Promise<void> {
       id: variant.id,
       nameFr: product.nameFr,
       nameAr: product.nameAr,
+      family: product.family,
       emblem: product.emblem,
       sizeLabel: variant.sizeLabel,
       costPriceDa: variant.costPriceDa,
@@ -105,6 +107,7 @@ export async function seedDemoData(settings: Settings): Promise<void> {
       discountDa: opts.discountDa ?? 0,
       costDa: opts.costDa,
       qty: 1,
+      categoryId: resolved.family,
     })
 
     if (opts.paidDa > 0) {

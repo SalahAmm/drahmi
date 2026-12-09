@@ -6,17 +6,17 @@ Le niveau de finition attendu est celui d'une application commerciale phare (Sho
 
 ## État du projet
 
-**v1 durcie et vérifiée (109 tests, CI, sauvegardes).** L'application locale-first est complète : 3 onglets, feuille de vente, journal, bilans, réglages admin, bilingue FR/AR, PWA installable, tests et QA visuelle. Le cloud est **déployé et branché** : [drahmi-kappa.vercel.app](https://drahmi-kappa.vercel.app), Supabase provisionné via l'intégration Vercel, dépôt GitHub privé `SalahAmm/drahmi` connecté. Le mode local (`123456`) reste disponible sans variables `VITE_SUPABASE_*` (et pour la QA visuelle, qui force ce mode).
+**v1 durcie et vérifiée (suite complète, CI, sauvegardes).** L'application locale-first est complète : 3 onglets, feuille de vente, journal, bilans, catégories personnalisables, prix d'achat, déverrouillage local-first, réglages admin, bilingue FR/AR, PWA installable, tests et QA visuelle. Le cloud est **déployé et branché** : [drahmi-kappa.vercel.app](https://drahmi-kappa.vercel.app), Supabase provisionné via l'intégration Vercel, dépôt GitHub privé `SalahAmm/drahmi` connecté. Le mode local (`123456`) reste disponible sans variables `VITE_SUPABASE_*` (et pour la QA visuelle, qui force ce mode).
 
 Avant toute modification : lire `README.md`, `DESIGN_SYSTEM.md`, `GLOSSARY.md` et les ADR concernés. Ne pas réécrire l'application depuis zéro ; étendre les primitives et les modules existants.
 
 ### Ce qui est déjà livré
 
-- `src/domain/` : argent entier, dates métier, métriques pures.
+- `src/domain/` : argent entier, dates métier, métriques pures, catégories et emblèmes.
 - `src/data/` : IndexedDB, seed algérien, repository, outbox, adaptateurs local et Supabase.
 - `src/features/` : installation iOS, verrouillage 6 chiffres, onboarding bilingue, Vendre, Journal, Bilans, Réglages/catalogue.
-- `src/components/ui/` : primitives coss (button, drawer, toast, scroll-area, spinner) sur Base UI.
-- `supabase/migrations/001_initial_schema.sql`, `supabase/seed.sql`, `api/verify-pin.ts`, `scripts/qa-screenshots.mjs`.
+- `src/components/ui/` : primitives coss (button, drawer, toast, scroll-area, spinner, skeleton shimmer) sur Base UI.
+- `supabase/migrations/001_initial_schema.sql` → `005_categories_and_family.sql`, `supabase/seed.sql`, `api/verify-pin.ts`, `scripts/qa-screenshots.mjs`.
 
 ## Commandes
 
@@ -37,11 +37,11 @@ Avant toute modification : lire `README.md`, `DESIGN_SYSTEM.md`, `GLOSSARY.md` e
 1. **Argent = entiers en dinars.** Aucun flottant, aucune division monétaire en virgule flottante. Tout montant en base et dans le code est un `number` entier de DA (ou un type dédié), jamais un float.
 2. **Snapshot du coût.** Chaque vente conserve `cost_price_da` au moment de la création. Une modification future du catalogue ne doit jamais réécrire la _Fayda_ historique.
 3. **Local-first d'abord.** Toute écriture (produit, vente, paiement, sortie caisse) est persistée dans IndexedDB en moins de 16 ms, puis poussée par une outbox idempotente. L'application ne attend jamais le réseau.
-4. **Aucun mode furtif.** Pas de flou, pas de masquage des montants : _Fayda_, _Ras El Mal_ et _Caisse_ sont visibles et assumés. L'application est privée parce qu'elle est sur son iPhone, pas parce qu'elle cache.
+4. **Aucun mode furtif.** Pas de flou, pas de masquage des montants : _Fayda_, _Prix d'achat_ et _Caisse_ sont visibles et assumés. L'application est privée parce qu'elle est sur son iPhone, pas parce qu'elle cache.
 5. **Une vente ne se bloque jamais.** Coût inconnu, article hors catalogue, avance partielle : il existe toujours un chemin en un tap pour terminer la vente.
-6. **Français simple + arabe complet.** L'interface est en français simple (phrases courtes, zéro jargon) et intégralement traduite en arabe RTL, avec les termes du comptoir algérien (`VENDU`, `Fayda`, `Ras El Mal`, `Avance`, `Reste / El Baki`, `Sur Commande`, `Sortie Caisse`, `DA`, `Mlayen`). Aucun texte anglais visible, aucune clé de traduction manquante.
+6. **Français simple + arabe complet.** L'interface est en français simple (phrases courtes, zéro jargon) et intégralement traduite en arabe RTL, avec les termes du comptoir algérien (`VENDU`, `Fayda`, `Prix d'achat` / `سعر الشراء`, `Avance`, `Reste / El Baki`, `Sur Commande`, `Sortie Caisse`, `DA`, `Mlayen`). Aucun texte anglais visible, aucune clé de traduction manquante.
 7. **Prix doubles.** Toute somme affichée montre les DA en premier (ou Mlayen selon le réglage) et la conversion en Mlayen en dessous, avec `tabular-nums` sur tous les chiffres.
-8. **Couleurs sémantiques.** Émeraude = _Fayda_ / succès ; ambre = _Ras El Mal_ / avance en attente ; cramoisi réservé aux ventes sous le coût (`Perte !`) et aux sorties de caisse.
+8. **Couleurs sémantiques.** Émeraude = _Fayda_ / succès ; ambre = _Prix d'achat_ / avance en attente ; cramoisi réservé aux ventes sous le coût (`Perte !`) et aux sorties de caisse.
 9. **Mobile iPhone uniquement d'abord.** 390 × 844 est le viewport de référence. Pas de débordement horizontal, boutons principaux ≥ 48 px (`VENDU` ≥ 56 px), zones de sécurité iOS respectées, pas d'occlusion par la barre d'onglets.
 10. **Aucune suppression dure.** Ventes et paiements sont immuables ; annulation, retour ou échange produisent des événements traçables. Une vente saisie par erreur est marquée supprimée (`cancel_kind = 'mistake'`) : elle sort des bilans et de la caisse sans mouvement de caisse, reste visible dans le Journal comme trace et peut être rétablie. Une vente à perte ne se supprime pas.
 
@@ -52,7 +52,7 @@ Avant toute modification : lire `README.md`, `DESIGN_SYSTEM.md`, `GLOSSARY.md` e
 - **Stockage** : IndexedDB via `idb` + `Repository` + `BackendAdapter`.
   - `LocalDevAdapter` actif automatiquement sans `VITE_SUPABASE_URL` (PIN de test `123456`, données de démarrage réalistes).
   - `SupabaseAdapter` branché en production : Postgres + RLS, outbox, API `/api/verify-pin`, synchronisation automatique.
-- **Auth** : écran de verrouillage 6 chiffres, session persistante (une seule authentification).
+- **Auth** : écran de verrouillage 6 chiffres, session persistante (une seule authentification), vérifiée **sur l'appareil** après le premier déverrouillage en ligne ; la session cloud se rafraîchit en arrière-plan.
 - **Production** : migrations Supabase, seed, API PIN, `vercel.json` — déployés sur Vercel, dépôt GitHub privé connecté, Supabase actif.
 
 ## Documentation de domaine

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { OutboxItem } from '@/domain/types'
+import { DEFAULT_CATEGORIES, resolveCategories } from '@/domain/categories'
+import type { Category, OutboxItem } from '@/domain/types'
 
 import {
   coalesceOutboxItems,
@@ -86,6 +87,16 @@ function settingsPayload(): Record<string, unknown> {
   }
 }
 
+/** The three defaults (one renamed) plus one custom category. */
+function customCategories(): Category[] {
+  return [
+    { id: 'matelas', nameFr: 'Matelas & sommiers', nameAr: 'مراتب', sortOrder: 0 },
+    { id: 'lits', nameFr: 'Lits & commandes', nameAr: 'أسرّة وطلبات', sortOrder: 1 },
+    { id: 'autre', nameFr: 'Autres', nameAr: 'أخرى', sortOrder: 2 },
+    { id: 'salon', nameFr: 'Salon', nameAr: 'صالون', sortOrder: 3 },
+  ]
+}
+
 function productPayload(id: string, nameFr = 'Matelas Ortho Confort'): Record<string, unknown> {
   return {
     id,
@@ -144,6 +155,26 @@ function linePayload(saleId: string): Record<string, unknown> {
     discountDa: 0,
     costDa: 28_000,
     qty: 1,
+  }
+}
+
+/** A sale_lines row as PostgREST returns it (snake_case, nullable category). */
+function saleLineRow(saleId: string): Record<string, unknown> {
+  return {
+    id: 'line-1',
+    shop_id: 'shop-user',
+    sale_id: saleId,
+    product_id: 'product-1',
+    variant_id: 'variant-1',
+    name_fr: 'Matelas Ortho Confort',
+    name_ar: 'Ù…Ø±ØªØ¨Ø© Ø·Ø¨ÙŠØ© Ù…Ø±ÙŠØ­Ø©',
+    emblem: 'ortho',
+    size_label: '160Ã—190',
+    unit_price_da: 38_000,
+    discount_da: 0,
+    cost_da: 28_000,
+    qty: 1,
+    category_id: null,
   }
 }
 
@@ -562,6 +593,161 @@ describe('SupabaseAdapter.pushOutbox', () => {
     expect(saleBodies[0]).not.toHaveProperty('cancel_kind')
     expect(saleBodies[1]?.cancel_kind).toBe('mistake')
     expect(saleBodies[2]).not.toHaveProperty('cancel_kind')
+  })
+})
+
+describe('SupabaseAdapter categories sync', () => {
+  interface Posted {
+    table: string
+    body: Record<string, unknown>[]
+  }
+
+  function capturePosts(): Posted[] {
+    const posts: Posted[] = []
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const table = requestUrl(input).pathname.split('/').pop() ?? ''
+      const raw: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : []
+      const body = Array.isArray(raw) ? (raw as Record<string, unknown>[]) : []
+      posts.push({ table, body })
+      return jsonResponse([])
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    return posts
+  }
+
+  it('sends the default categories too, but never the local marker', async () => {
+    seedSession()
+    const posts = capturePosts()
+
+    await new SupabaseAdapter(SUPABASE_URL).pushOutbox([
+      outboxItem({
+        entity: 'settings',
+        entityId: 'app',
+        payload: {
+          ...settingsPayload(),
+          categories: [...DEFAULT_CATEGORIES],
+          // Device-local: must never leave the device.
+          remoteImportedAt: '2026-02-01T09:00:00.000Z',
+        },
+      }),
+    ])
+
+    expect(posts).toHaveLength(1)
+    expect(posts[0]?.table).toBe('shop_settings')
+    const row = posts[0]?.body[0]
+    // The default list is sent on purpose: after deleting the last custom
+    // category, the cloud must receive the default list, not keep the old one.
+    expect(row?.categories).toEqual([...DEFAULT_CATEGORIES])
+    expect(row).not.toHaveProperty('remoteImportedAt')
+    expect(row).not.toHaveProperty('remote_imported_at')
+  })
+
+  it('omits categories for a legacy settings object that never had the list', async () => {
+    seedSession()
+    const posts = capturePosts()
+
+    await new SupabaseAdapter(SUPABASE_URL).pushOutbox([
+      outboxItem({ entity: 'settings', entityId: 'app', payload: settingsPayload() }),
+    ])
+
+    const row = posts[0]?.body[0]
+    expect(row).not.toHaveProperty('categories')
+  })
+
+  it('sends a customized category list so another device receives it', async () => {
+    seedSession()
+    const posts = capturePosts()
+    const categories = customCategories()
+
+    await new SupabaseAdapter(SUPABASE_URL).pushOutbox([
+      outboxItem({
+        entity: 'settings',
+        entityId: 'app',
+        payload: { ...settingsPayload(), categories, remoteImportedAt: '2026-02-01T09:00:00.000Z' },
+      }),
+    ])
+
+    const row = posts[0]?.body[0]
+    expect(row?.categories).toEqual(categories)
+    expect(row).not.toHaveProperty('remoteImportedAt')
+    expect(row).not.toHaveProperty('remote_imported_at')
+  })
+
+  it('sends the category snapshot on a sale line', async () => {
+    seedSession()
+    const posts = capturePosts()
+
+    await new SupabaseAdapter(SUPABASE_URL).pushOutbox([
+      outboxItem({
+        entity: 'sale_line',
+        entityId: 'line-1',
+        payload: { ...linePayload('sale-1'), categoryId: 'salon' },
+      }),
+    ])
+
+    expect(posts[0]?.table).toBe('sale_lines')
+    expect(posts[0]?.body[0]?.category_id).toBe('salon')
+  })
+
+  it('omits category_id on a legacy line so an upsert cannot erase the cloud value', async () => {
+    seedSession()
+    const posts = capturePosts()
+
+    await new SupabaseAdapter(SUPABASE_URL).pushOutbox([
+      outboxItem({ entity: 'sale_line', entityId: 'line-1', payload: linePayload('sale-1') }),
+    ])
+
+    expect(posts[0]?.table).toBe('sale_lines')
+    expect(posts[0]?.body[0]).not.toHaveProperty('category_id')
+  })
+
+  it('maps a sale line category snapshot and the cloud category list back', async () => {
+    seedSession()
+    // Deliberately partial and duplicated: the reader must normalise it with
+    // the domain resolver (the three defaults always stay present).
+    const cloudCategories = [
+      { id: 'salon', nameFr: 'Salon', nameAr: 'صالون', sortOrder: 0 },
+      { id: 'salon', nameFr: 'Doublon', nameAr: 'مكرر', sortOrder: 1 },
+      { id: 'matelas', nameFr: 'Matelas & sommiers', nameAr: 'مراتب', sortOrder: 2 },
+    ]
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const table = requestUrl(input).pathname.split('/').pop()
+      if (table === 'shop_settings') {
+        return jsonResponse([{ ...settingsRow(), categories: cloudCategories }])
+      }
+      if (table === 'sale_lines')
+        return jsonResponse([{ ...saleLineRow('sale-1'), category_id: 'salon' }])
+      return jsonResponse([])
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const snapshot = await new SupabaseAdapter(SUPABASE_URL).fetchAll()
+
+    expect(snapshot?.lines[0]?.categoryId).toBe('salon')
+    expect(snapshot?.settings.categories).toEqual([
+      { id: 'matelas', nameFr: 'Matelas & sommiers', nameAr: 'مراتب', sortOrder: 0 },
+      { id: 'lits', nameFr: 'Lits & commandes', nameAr: 'أسرّة وطلبات', sortOrder: 1 },
+      { id: 'autre', nameFr: 'Autres', nameAr: 'أخرى', sortOrder: 2 },
+      { id: 'salon', nameFr: 'Salon', nameAr: 'صالون', sortOrder: 3 },
+    ])
+    expect(snapshot?.settings.categories).toEqual(
+      resolveCategories({ categories: cloudCategories }),
+    )
+  })
+
+  it('leaves categories undefined when the cloud settings predate migration 005', async () => {
+    seedSession()
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const table = requestUrl(input).pathname.split('/').pop()
+      if (table === 'shop_settings') return jsonResponse([settingsRow()])
+      return jsonResponse([])
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const snapshot = await new SupabaseAdapter(SUPABASE_URL).fetchAll()
+
+    expect(snapshot).not.toBeNull()
+    expect(snapshot?.settings.categories).toBeUndefined()
   })
 })
 
