@@ -21,8 +21,8 @@ const CACHE_KEY = 'drahmi.linked.v1'
 /** Bumped whenever the cache shape changes: an old payload is ignored. */
 const CACHE_VERSION = 1
 const PAGE_SIZE = 1000
-/** A window never needs more than this many tickets on one phone. */
-const MAX_SALES = 1000
+/** A year of tickets for one small shop; the screen flags a truncated window. */
+const MAX_SALES = 3000
 /** `sale_id=in.(…)` chunks: one sale carries 1..3 lines and 1..2 payments. */
 const ID_CHUNK = 80
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i

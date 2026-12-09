@@ -3,13 +3,19 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { ProductEmblem } from '@/components/brand'
 import { FilterTabs, MoneyDual, SectionLabel } from '@/components/controls'
-import { formatTime, rangeFor } from '@/domain/dates'
+import { formatDateShort, formatTime } from '@/domain/dates'
 import {
   linkedDailySeries,
+  linkedMonthlySeries,
+  linkedRange,
+  linkedSoldLines,
   linkedTopProducts,
   linkedTopSizes,
   linkedTotals,
   type LinkedDayPoint,
+  type LinkedMonthPoint,
+  type LinkedPeriod,
+  type LinkedSoldLine,
   type LinkedTopEntry,
 } from '@/domain/linked-stats'
 import { buildSaleViews } from '@/domain/metrics'
@@ -22,19 +28,26 @@ import { useAppStore } from '@/state/store'
 
 import { LinkedSaleSheet } from './LinkedSaleSheet'
 
-type LinkedPeriod = 'today' | '7d' | 'month'
-type LinkedView = 'sales' | 'insights'
+type LinkedView = 'sales' | 'insights' | 'products'
 
-const PERIODS: LinkedPeriod[] = ['today', '7d', 'month']
-const PERIOD_LABEL: Record<LinkedPeriod, 'common.today' | 'common.7d' | 'common.month'> = {
+const PERIODS: LinkedPeriod[] = ['today', '7d', 'month', 'year']
+const PERIOD_LABEL: Record<
+  LinkedPeriod,
+  'common.today' | 'common.7d' | 'common.month' | 'common.year'
+> = {
   today: 'common.today',
   '7d': 'common.7d',
   month: 'common.month',
+  year: 'common.year',
 }
-const VIEWS: LinkedView[] = ['sales', 'insights']
-const VIEW_LABEL: Record<LinkedView, 'linked.viewSales' | 'linked.viewInsights'> = {
+const VIEWS: LinkedView[] = ['sales', 'insights', 'products']
+const VIEW_LABEL: Record<
+  LinkedView,
+  'linked.viewSales' | 'linked.viewInsights' | 'linked.viewProducts'
+> = {
   sales: 'linked.viewSales',
   insights: 'linked.viewInsights',
+  products: 'linked.viewProducts',
 }
 
 /**
@@ -60,7 +73,7 @@ export function LinkedShopScreen() {
   const [selectedSaleId, setSelectedSaleId] = useState<string | null>(null)
 
   const range = useMemo(
-    () => rangeFor(period, settings.dayStartHour),
+    () => linkedRange(period, settings.dayStartHour),
     [period, settings.dayStartHour],
   )
   const { from, to } = range
@@ -94,6 +107,8 @@ export function LinkedShopScreen() {
 
   const totals = useMemo(() => linkedTotals(views), [views])
   const days = useMemo(() => linkedDailySeries(views, from, to), [views, from, to])
+  const months = useMemo(() => linkedMonthlySeries(views, from, to), [views, from, to])
+  const soldLines = useMemo(() => linkedSoldLines(views), [views])
   const topProducts = useMemo(() => linkedTopProducts(views), [views])
   const topSizes = useMemo(() => linkedTopSizes(views), [views])
   const selectedView = useMemo(
@@ -186,10 +201,22 @@ export function LinkedShopScreen() {
         <InsightsPanel
           totals={totals}
           days={days}
+          months={months}
+          yearly={period === 'year'}
           topProducts={topProducts}
           topSizes={topSizes}
           pending={pending}
           lang={lang}
+        />
+      )}
+
+      {showContent && view === 'products' && (
+        <ProductsPanel
+          lines={soldLines}
+          topProducts={topProducts}
+          pending={pending}
+          lang={lang}
+          onOpen={(saleId) => setSelectedSaleId(saleId)}
         />
       )}
 
@@ -343,6 +370,8 @@ function SaleTile({
 function InsightsPanel({
   totals,
   days,
+  months,
+  yearly,
   topProducts,
   topSizes,
   pending,
@@ -350,6 +379,8 @@ function InsightsPanel({
 }: {
   totals: ReturnType<typeof linkedTotals>
   days: LinkedDayPoint[]
+  months: LinkedMonthPoint[]
+  yearly: boolean
   topProducts: LinkedTopEntry[]
   topSizes: LinkedTopEntry[]
   pending: boolean
@@ -407,17 +438,145 @@ function InsightsPanel({
         <SectionLabel
           trailing={<span className="text-[0.625rem] text-faint-foreground">{t('money.da')}</span>}
         >
-          {t('linked.perDay')}
+          {yearly ? t('linked.perMonth') : t('linked.perDay')}
         </SectionLabel>
-        <LinkedBars points={days} label={t('linked.perDay')} />
-        <div className="flex justify-between text-[0.5625rem] tabular-nums text-faint-foreground">
-          <span>{days[0]?.date.slice(5)}</span>
-          <span>{days[days.length - 1]?.date.slice(5)}</span>
-        </div>
+        {yearly ? (
+          <LinkedBars
+            bars={months.map((month) => ({ key: month.month, value: month.ca }))}
+            label={t('linked.perMonth')}
+            unit={t('linked.monthsUnit')}
+          />
+        ) : (
+          <LinkedBars
+            bars={days.map((day) => ({ key: day.date, value: day.ca }))}
+            label={t('linked.perDay')}
+            unit={t('linked.daysUnit')}
+            first={days[0]?.date.slice(5)}
+            last={days[days.length - 1]?.date.slice(5)}
+          />
+        )}
       </section>
+
+      {yearly && <MonthsTable months={months} lang={lang} />}
 
       <TopList title={t('linked.topProducts')} entries={topProducts} lang={lang} />
       <TopList title={t('linked.topSizes')} entries={topSizes} lang={lang} sizeMode />
+    </>
+  )
+}
+
+function MonthsTable({ months, lang }: { months: LinkedMonthPoint[]; lang: 'fr' | 'ar' }) {
+  const { t } = useI18n()
+  const active = months.filter((month) => month.tickets > 0)
+  if (active.length === 0) return null
+
+  return (
+    <section className="flex flex-col gap-2">
+      <SectionLabel>{t('linked.monthlyTable')}</SectionLabel>
+      <ul className="flex flex-col gap-1.5" role="list">
+        {active.map((month) => (
+          <li
+            key={month.month}
+            className="flex items-center gap-3 rounded-xl bg-card px-3 py-2.5 shadow-card"
+          >
+            <span className="min-w-0 flex-1 truncate text-caption font-semibold">
+              {monthLabel(month.month, lang)}
+            </span>
+            <span className="shrink-0 text-[0.625rem] tabular-nums text-muted-foreground">
+              {month.tickets === 1
+                ? t('linked.saleOne')
+                : t('linked.salesCount', { n: month.tickets })}
+            </span>
+            <span className="shrink-0 text-caption font-semibold tabular-nums">
+              {formatDa(month.ca)}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+/** `2026-03` → « mars » / « مارس ». */
+function monthLabel(month: string, lang: 'fr' | 'ar'): string {
+  const year = Number(month.slice(0, 4))
+  const index = Number(month.slice(5, 7)) - 1
+  return new Intl.DateTimeFormat(lang === 'ar' ? 'ar-DZ' : 'fr-FR', {
+    month: 'long',
+    year: 'numeric',
+    numberingSystem: 'latn',
+  }).format(new Date(year, index, 1))
+}
+
+function ProductsPanel({
+  lines,
+  topProducts,
+  pending,
+  lang,
+  onOpen,
+}: {
+  lines: LinkedSoldLine[]
+  topProducts: LinkedTopEntry[]
+  pending: boolean
+  lang: 'fr' | 'ar'
+  onOpen: (saleId: string) => void
+}) {
+  const { t } = useI18n()
+
+  if (pending) {
+    return (
+      <div className="flex flex-col gap-3" aria-hidden="true">
+        <div className="h-24 animate-pulse rounded-[1.25rem] bg-card/60" />
+        <div className="h-16 animate-pulse rounded-xl bg-card/60" />
+      </div>
+    )
+  }
+
+  if (lines.length === 0) {
+    return (
+      <p className="rounded-2xl bg-card p-5 text-center text-caption text-muted-foreground">
+        {t('linked.productsEmpty')}
+      </p>
+    )
+  }
+
+  return (
+    <>
+      <TopList title={t('linked.topProducts')} entries={topProducts} lang={lang} />
+      <section className="flex flex-col gap-2">
+        <SectionLabel
+          trailing={
+            <span className="text-[0.625rem] tabular-nums text-faint-foreground">
+              {lines.length}
+            </span>
+          }
+        >
+          {t('linked.soldProducts')}
+        </SectionLabel>
+        <ul className="flex flex-col gap-1.5" role="list">
+          {lines.map((line) => (
+            <li key={line.id}>
+              <button
+                type="button"
+                onClick={() => onOpen(line.saleId)}
+                className="flex w-full items-center gap-3 rounded-xl bg-card px-3 py-2.5 text-start shadow-card transition-transform active:scale-[0.99]"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-caption font-semibold">
+                    {lang === 'ar' ? line.nameAr : line.nameFr}
+                  </p>
+                  <p className="text-[0.625rem] tabular-nums text-muted-foreground">
+                    {sizeText(line.sizeLabel)} · ×{line.qty} · {formatDateShort(line.date, lang)}
+                  </p>
+                </div>
+                <span className="shrink-0 text-caption font-semibold tabular-nums">
+                  {formatDa(line.totalDa)}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
     </>
   )
 }
@@ -437,27 +596,47 @@ function KpiCard({ label, amountDa, value }: { label: string; amountDa?: number;
   )
 }
 
-function LinkedBars({ points, label }: { points: LinkedDayPoint[]; label: string }) {
-  const max = Math.max(1, ...points.map((point) => point.ca))
+function LinkedBars({
+  bars,
+  label,
+  unit,
+  first,
+  last,
+}: {
+  bars: { key: string; value: number }[]
+  label: string
+  unit: string
+  first?: string
+  last?: string
+}) {
+  const max = Math.max(1, ...bars.map((bar) => bar.value))
   return (
-    <div
-      role="img"
-      aria-label={`${label} — ${points.length} jours`}
-      className="flex h-28 items-end gap-1.5"
-    >
-      {points.map((point) => (
-        <div
-          key={point.date}
-          className={cn(
-            'min-w-1 flex-1 rounded-t-md',
-            point.ca > 0 ? 'bg-fayda-bright/80' : 'bg-muted',
-          )}
-          style={{
-            height: `${point.ca > 0 ? Math.max(6, Math.round((point.ca / max) * 100)) : 3}%`,
-          }}
-        />
-      ))}
-    </div>
+    <>
+      <div
+        role="img"
+        aria-label={`${label} — ${bars.length} ${unit}`}
+        className="flex h-28 items-end gap-1.5"
+      >
+        {bars.map((bar) => (
+          <div
+            key={bar.key}
+            className={cn(
+              'min-w-1 flex-1 rounded-t-md',
+              bar.value > 0 ? 'bg-fayda-bright/80' : 'bg-muted',
+            )}
+            style={{
+              height: `${bar.value > 0 ? Math.max(6, Math.round((bar.value / max) * 100)) : 3}%`,
+            }}
+          />
+        ))}
+      </div>
+      {first && last && (
+        <div className="flex justify-between text-[0.5625rem] tabular-nums text-faint-foreground">
+          <span>{first}</span>
+          <span>{last}</span>
+        </div>
+      )}
+    </>
   )
 }
 

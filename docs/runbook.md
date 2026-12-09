@@ -102,6 +102,14 @@ Un employé vend dans un second magasin sur une **application séparée**, sans 
 
 **Changer le code d'accès de l'employé :** régénérer le hash (`node scripts/hash-pin.mjs <6 chiffres>`), puis (1) mettre à jour la ligne `shop_credentials` de son email, (2) mettre à jour `ACCESS_CODE_HASH` du projet `drahmi-vendeur` et redéployer. Le serveur refuse immédiatement l'ancien code. **Appareil déjà déverrouillé avec l'ancien code :** il garde un vérificateur hors-ligne et n'acceptera pas le nouveau code (le contrôle local passe avant le réseau) ; supprimer l'icône de l'écran d'accueil (cela efface les données de l'application), puis la réinstaller depuis Safari — le nouveau code devient le seul valable.
 
+**Repartir de zéro sur la boutique liée** (utile après des ventes de test) : sauvegarder d'abord (`select * from public.sales where shop_id = '<uid>'` et tables liées), puis supprimer uniquement ses ventes — les lignes et paiements suivent par cascade :
+
+```sql
+delete from public.sales where shop_id = '<uid vendeur>';
+```
+
+Contrôler ensuite : `sales`, `sale_lines`, `sale_payments` de cette boutique à 0, les ventes du propriétaire inchangées, la ligne `shop_links` toujours présente (l'onglet reste). Le téléphone de l'employé n'a jamais reçu ces tickets s'ils ont été créés côté cloud ; sinon, il faut aussi les retirer localement en réinitialisant son application.
+
 ## Changer le code d’accès
 
 Le propriétaire le change lui-même dans **Réglages → Code d’accès → Changer le code** (6 chiffres, connexion requise). Le hash est écrit dans `public.shop_credentials` ; l’ancien code cesse immédiatement de fonctionner en ligne.

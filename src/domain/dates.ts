@@ -31,6 +31,11 @@ export function startOfMonth(key: string): string {
   return `${key.slice(0, 7)}-01`
 }
 
+/** First day of the business year a key belongs to (`2026-12-09` → `2026-01-01`). */
+export function startOfYear(key: string): string {
+  return `${key.slice(0, 4)}-01-01`
+}
+
 export function rangeFor(period: Period, dayStartHour: number): { from: string; to: string } {
   const today = todayKey(dayStartHour)
   switch (period) {

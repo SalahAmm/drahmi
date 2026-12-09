@@ -195,4 +195,29 @@ describe('LinkedShopScreen', () => {
     expect(screen.queryByText(/Fayda/)).not.toBeInTheDocument()
     expect(screen.queryByText(/Prix d.achat/)).not.toBeInTheDocument()
   })
+
+  it('switches the yearly view to months, with a monthly breakdown', async () => {
+    const user = userEvent.setup()
+    renderScreen()
+
+    await user.click(screen.getByRole('button', { name: fr('common.year') }))
+    await user.click(screen.getByRole('button', { name: fr('linked.viewInsights') }))
+
+    expect(screen.getByText(fr('linked.perMonth'))).toBeInTheDocument()
+    expect(screen.getByText(fr('linked.monthlyTable'))).toBeInTheDocument()
+    expect(screen.queryByText(fr('linked.perDay'))).not.toBeInTheDocument()
+  })
+
+  it('lists the sold products, each line opening its ticket', async () => {
+    const user = userEvent.setup()
+    renderScreen()
+
+    await user.click(screen.getByRole('button', { name: fr('linked.viewProducts') }))
+
+    expect(screen.getByText(fr('linked.soldProducts'))).toBeInTheDocument()
+    expect(screen.getAllByText('Ortho').length).toBeGreaterThan(0)
+    expect(screen.getByText(/160×190/)).toBeInTheDocument()
+    expect(screen.queryByText(/Fayda/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Prix d.achat/)).not.toBeInTheDocument()
+  })
 })

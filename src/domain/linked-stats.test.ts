@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest'
 
 import { buildSaleViews } from './metrics'
-import { linkedDailySeries, linkedTopProducts, linkedTopSizes, linkedTotals } from './linked-stats'
+import {
+  linkedDailySeries,
+  linkedMonthlySeries,
+  linkedRange,
+  linkedSoldLines,
+  linkedTopProducts,
+  linkedTopSizes,
+  linkedTotals,
+} from './linked-stats'
 import type { Payment, Sale, SaleLine } from './types'
 
 const ISO = '2026-02-01T10:00:00.000Z'
@@ -9,7 +17,7 @@ const ISO = '2026-02-01T10:00:00.000Z'
 function sale(id: string, businessDate = '2026-02-01', canceledAt: string | null = null): Sale {
   return {
     id,
-    createdAt: ISO,
+    createdAt: `${businessDate}T10:00:00.000Z`,
     businessDate,
     clientName: null,
     clientPhone: null,
@@ -138,5 +146,66 @@ describe('linkedTopProducts / linkedTopSizes', () => {
       [],
     )
     expect(linkedTopProducts(views)).toEqual([])
+  })
+})
+
+describe('linkedRange', () => {
+  it('starts the yearly window on January 1st', () => {
+    const range = linkedRange('year', 0)
+    expect(range.from).toMatch(/^\d{4}-01-01$/)
+    expect(range.from.slice(0, 4)).toBe(range.to.slice(0, 4))
+    expect(range.from <= range.to).toBe(true)
+  })
+
+  it('keeps the short windows unchanged', () => {
+    const today = linkedRange('today', 0)
+    expect(today.from).toBe(today.to)
+    const week = linkedRange('7d', 0)
+    expect(week.to).toBe(today.to)
+  })
+})
+
+describe('linkedMonthlySeries', () => {
+  it('returns one row per month of the window, gaps at zero', () => {
+    const views = buildSaleViews(
+      [sale('a', '2026-01-15'), sale('b', '2026-03-02')],
+      [line('a', 'Ortho', '160×190', 10_000), line('b', 'Ortho', '160×190', 20_000)],
+      [payment('a', 10_000)],
+    )
+    expect(linkedMonthlySeries(views, '2026-01-01', '2026-03-31')).toEqual([
+      { month: '2026-01', ca: 10_000, collected: 10_000, tickets: 1 },
+      { month: '2026-02', ca: 0, collected: 0, tickets: 0 },
+      { month: '2026-03', ca: 20_000, collected: 0, tickets: 1 },
+    ])
+  })
+
+  it('fills a whole year with twelve rows', () => {
+    const rows = linkedMonthlySeries([], '2026-01-01', '2026-12-31')
+    expect(rows).toHaveLength(12)
+    expect(rows[0]?.month).toBe('2026-01')
+    expect(rows[11]?.month).toBe('2026-12')
+  })
+})
+
+describe('linkedSoldLines', () => {
+  it('lists every sold line, newest ticket first, with its selling total', () => {
+    const views = buildSaleViews(
+      [sale('a', '2026-02-01'), sale('b', '2026-02-02')],
+      [line('a', 'Ortho', '160×190', 30_000), line('b', 'Vitality', '90×190', 14_800)],
+      [],
+    )
+    expect(linkedSoldLines(views).map((row) => [row.nameFr, row.date, row.totalDa])).toEqual([
+      ['Vitality', '2026-02-02', 14_800],
+      ['Ortho', '2026-02-01', 30_000],
+    ])
+  })
+
+  it('skips a ticket deleted by mistake', () => {
+    const views = buildSaleViews(
+      [sale('a', '2026-02-01', ISO)],
+      [line('a', 'Ortho', '160×190', 30_000)],
+      [],
+    )
+    expect(linkedSoldLines(views)).toEqual([])
   })
 })
