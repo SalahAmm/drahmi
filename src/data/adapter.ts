@@ -16,7 +16,8 @@ import type {
 /** Bounded client wait: a dead network must never freeze the UI. */
 const REQUEST_TIMEOUT_MS = 12_000
 
-async function fetchWithTimeout(
+/** Exported for the read-only linked-shop client (same timeout policy). */
+export async function fetchWithTimeout(
   input: RequestInfo | URL,
   init: RequestInit = {},
 ): Promise<Response> {
@@ -98,7 +99,7 @@ export interface RemoteSnapshot {
   closings: Closing[]
 }
 
-interface RemoteSession {
+export interface RemoteSession {
   access_token: string
   refresh_token: string
   expires_at: number
@@ -151,8 +152,7 @@ export class LocalDevAdapter implements BackendAdapter {
   }
 }
 
-type RemoteRow = Record<string, unknown>
-
+export type RemoteRow = Record<string, unknown>
 const TABLES = {
   product: 'products',
   variant: 'variants',
@@ -351,6 +351,100 @@ function cancelKindOf(row: RemoteRow, refundedSaleIds: Set<string>): CancelKind 
   return null
 }
 
+/**
+ * Row mappers shared by the full snapshot read and by the read-only
+ * linked-shop read. Exported so both paths produce exactly the same domain
+ * objects — a second copy of this mapping would drift.
+ */
+export function toSale(row: RemoteRow, refundedSaleIds: Set<string> = new Set()): Sale {
+  return {
+    id: String(row.id),
+    createdAt: String(row.created_at),
+    businessDate: String(row.business_date),
+    clientName: toStringOrNull(row.client_name),
+    clientPhone: toStringOrNull(row.client_phone),
+    note: toStringOrNull(row.note),
+    orderState: (row.order_state as Sale['orderState']) ?? null,
+    deliveryDate: toStringOrNull(row.delivery_date),
+    canceledAt: toStringOrNull(row.canceled_at),
+    cancelReason: toStringOrNull(row.cancel_reason),
+    cancelKind: cancelKindOf(row, refundedSaleIds),
+    updatedAt: String(row.updated_at ?? row.created_at),
+  }
+}
+
+export function toSaleLine(row: RemoteRow): SaleLine {
+  return {
+    id: String(row.id),
+    saleId: String(row.sale_id),
+    productId: toStringOrNull(row.product_id),
+    variantId: toStringOrNull(row.variant_id),
+    nameFr: String(row.name_fr),
+    nameAr: String(row.name_ar),
+    emblem: row.emblem as SaleLine['emblem'],
+    sizeLabel: String(row.size_label ?? ''),
+    unitPriceDa: toNumber(row.unit_price_da),
+    discountDa: toNumber(row.discount_da),
+    costDa: row.cost_da == null ? null : toNumber(row.cost_da),
+    qty: Math.max(1, toNumber(row.qty, 1)),
+    categoryId: toStringOrNull(row.category_id),
+  }
+}
+
+export function toPayment(row: RemoteRow): Payment {
+  return {
+    id: String(row.id),
+    saleId: String(row.sale_id),
+    amountDa: toNumber(row.amount_da),
+    paidAt: String(row.paid_at),
+    businessDate: String(row.business_date),
+    kind: row.kind as Payment['kind'],
+    note: toStringOrNull(row.note),
+  }
+}
+
+/**
+ * The shop's cloud session, refreshed when it is about to expire. Shared by the
+ * sync adapter and by the read-only linked-shop client: both must use the same
+ * tokens and the same storage key, or one of them would read the shop under a
+ * stale identity.
+ */
+export async function getSession(url: string): Promise<RemoteSession | null> {
+  const current = readSession()
+  if (!current) return null
+  if (current.expires_at * 1000 > Date.now() + 60_000) return current
+
+  try {
+    const response = await fetchWithTimeout(`${url}/auth/v1/token?grant_type=refresh_token`, {
+      method: 'POST',
+      headers: {
+        apikey: import.meta.env.VITE_SUPABASE_ANON_KEY ?? '',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ refresh_token: current.refresh_token }),
+    })
+    if (!response.ok) return null
+    const data = (await response.json()) as {
+      access_token?: string
+      refresh_token?: string
+      expires_at?: number
+      expires_in?: number
+      user?: { id?: string }
+    }
+    if (!data.access_token || !data.refresh_token || !data.user?.id) return null
+    const next: RemoteSession = {
+      access_token: data.access_token,
+      refresh_token: data.refresh_token,
+      expires_at: data.expires_at ?? Math.floor(Date.now() / 1000) + (data.expires_in ?? 3600),
+      user: { id: data.user.id },
+    }
+    writeSession(next)
+    return next
+  } catch {
+    return null
+  }
+}
+
 export class SupabaseAdapter implements BackendAdapter {
   kind = 'supabase' as const
   label = 'Supabase'
@@ -428,43 +522,8 @@ export class SupabaseAdapter implements BackendAdapter {
     return { ok: false, reason }
   }
 
-  private async session(): Promise<RemoteSession | null> {
-    const current = readSession()
-    if (!current) return null
-    if (current.expires_at * 1000 > Date.now() + 60_000) return current
-
-    try {
-      const response = await fetchWithTimeout(
-        `${this.url}/auth/v1/token?grant_type=refresh_token`,
-        {
-          method: 'POST',
-          headers: {
-            apikey: import.meta.env.VITE_SUPABASE_ANON_KEY ?? '',
-            'content-type': 'application/json',
-          },
-          body: JSON.stringify({ refresh_token: current.refresh_token }),
-        },
-      )
-      if (!response.ok) return null
-      const data = (await response.json()) as {
-        access_token?: string
-        refresh_token?: string
-        expires_at?: number
-        expires_in?: number
-        user?: { id?: string }
-      }
-      if (!data.access_token || !data.refresh_token || !data.user?.id) return null
-      const next: RemoteSession = {
-        access_token: data.access_token,
-        refresh_token: data.refresh_token,
-        expires_at: data.expires_at ?? Math.floor(Date.now() / 1000) + (data.expires_in ?? 3600),
-        user: { id: data.user.id },
-      }
-      writeSession(next)
-      return next
-    } catch {
-      return null
-    }
+  private session(): Promise<RemoteSession | null> {
+    return getSession(this.url)
   }
 
   private async request(
@@ -577,21 +636,28 @@ export class SupabaseAdapter implements BackendAdapter {
   }
 
   /**
-   * Reads a whole table. PostgREST caps a response at `max-rows` (1000 by
-   * default), so a single request silently truncates the shop history — the
-   * exact bug that made old phones lose their journal. Pages use a stable
-   * `order=id.asc` so offset pagination never skips or repeats rows; the page
-   * cap aborts the read (fetchAll then returns null) instead of handing back a
-   * truncated history that an import would write over local data.
+   * Reads a whole table **for the current shop only**. PostgREST caps a
+   * response at `max-rows` (1000 by default), so a single request silently
+   * truncates the shop history — the exact bug that made old phones lose their
+   * journal. Pages use a stable `order=id.asc` so offset pagination never skips
+   * or repeats rows; the page cap aborts the read (fetchAll then returns null)
+   * instead of handing back a truncated history that an import would write over
+   * local data.
+   *
+   * The `shop_id` filter is not redundant with RLS: the linked-shop policies
+   * (migration 006) deliberately widen `select` for the owner, so a read that
+   * trusted RLS alone would return the employee's rows too — and
+   * `applyRemoteSnapshot` clears the local tables before writing them back.
    */
   private async fetchTable(
     session: RemoteSession,
     table: string,
     options: { paginated?: boolean } = {},
   ): Promise<RemoteRow[]> {
+    const scope = `&shop_id=eq.${encodeURIComponent(session.user.id)}`
     if (options.paginated === false) {
       const response = await fetchWithTimeout(
-        `${this.url}/rest/v1/${table}?select=*&limit=${PAGE_SIZE}`,
+        `${this.url}/rest/v1/${table}?select=*&limit=${PAGE_SIZE}${scope}`,
         {
           headers: this.readHeaders(session),
         },
@@ -605,7 +671,7 @@ export class SupabaseAdapter implements BackendAdapter {
     const rows: RemoteRow[] = []
     for (let page = 0; page < MAX_PAGES; page += 1) {
       const offset = page * PAGE_SIZE
-      const path = `/rest/v1/${table}?select=*&limit=${PAGE_SIZE}&offset=${offset}&order=id.asc`
+      const path = `/rest/v1/${table}?select=*&limit=${PAGE_SIZE}&offset=${offset}&order=id.asc${scope}`
       const response = await fetchWithTimeout(`${this.url}${path}`, {
         headers: this.readHeaders(session),
       })
@@ -681,44 +747,9 @@ export class SupabaseAdapter implements BackendAdapter {
           sortOrder: toNumber(row.sort_order),
           updatedAt: String(row.updated_at ?? new Date().toISOString()),
         })),
-        sales: sales.map((row) => ({
-          id: String(row.id),
-          createdAt: String(row.created_at),
-          businessDate: String(row.business_date),
-          clientName: toStringOrNull(row.client_name),
-          clientPhone: toStringOrNull(row.client_phone),
-          note: toStringOrNull(row.note),
-          orderState: (row.order_state as Sale['orderState']) ?? null,
-          deliveryDate: toStringOrNull(row.delivery_date),
-          canceledAt: toStringOrNull(row.canceled_at),
-          cancelReason: toStringOrNull(row.cancel_reason),
-          cancelKind: cancelKindOf(row, refundedSaleIds),
-          updatedAt: String(row.updated_at ?? row.created_at),
-        })),
-        lines: lines.map((row) => ({
-          id: String(row.id),
-          saleId: String(row.sale_id),
-          productId: toStringOrNull(row.product_id),
-          variantId: toStringOrNull(row.variant_id),
-          nameFr: String(row.name_fr),
-          nameAr: String(row.name_ar),
-          emblem: row.emblem as SaleLine['emblem'],
-          sizeLabel: String(row.size_label ?? ''),
-          unitPriceDa: toNumber(row.unit_price_da),
-          discountDa: toNumber(row.discount_da),
-          costDa: row.cost_da == null ? null : toNumber(row.cost_da),
-          qty: Math.max(1, toNumber(row.qty, 1)),
-          categoryId: toStringOrNull(row.category_id),
-        })),
-        payments: payments.map((row) => ({
-          id: String(row.id),
-          saleId: String(row.sale_id),
-          amountDa: toNumber(row.amount_da),
-          paidAt: String(row.paid_at),
-          businessDate: String(row.business_date),
-          kind: row.kind as Payment['kind'],
-          note: toStringOrNull(row.note),
-        })),
+        sales: sales.map((row) => toSale(row, refundedSaleIds)),
+        lines: lines.map(toSaleLine),
+        payments: payments.map(toPayment),
         movements: movements.map((row) => ({
           id: String(row.id),
           category: row.category as Movement['category'],

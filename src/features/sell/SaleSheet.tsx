@@ -27,6 +27,7 @@ import {
 } from '@/domain/money'
 import type { CategoryId, Emblem, NewSaleInput, NewSaleLineInput, Variant } from '@/domain/types'
 import { useI18n } from '@/i18n'
+import { isVendeur } from '@/lib/role'
 import { cn } from '@/lib/utils'
 import { useAppStore } from '@/state/store'
 
@@ -74,6 +75,8 @@ export function SaleSheet({
   const cancelSale = useAppStore((state) => state.cancelSale)
   const products = useAppStore((state) => state.products)
   const variants = useAppStore((state) => state.variants)
+  /** The linked shop's employee never sees a purchase price or a Fayda. */
+  const vendeur = isVendeur()
 
   const [lines, setLines] = useState<DraftLine[]>([])
   const [totalDa, setTotalDa] = useState(0)
@@ -626,81 +629,83 @@ export function SaleSheet({
             </AnimatePresence>
           </div>
 
-          <div className="flex flex-col gap-2">
-            <SectionLabel>{t('sheet.margin')}</SectionLabel>
-            <div className="rounded-2xl bg-card p-4 shadow-card">
-              <div className="flex h-2.5 overflow-hidden rounded-full bg-muted">
-                {tone === 'pending' ? (
-                  <div className="h-full w-full bg-capital/30" />
-                ) : (
-                  <>
-                    <div
+          {!vendeur && (
+            <div className="flex flex-col gap-2">
+              <SectionLabel>{t('sheet.margin')}</SectionLabel>
+              <div className="rounded-2xl bg-card p-4 shadow-card">
+                <div className="flex h-2.5 overflow-hidden rounded-full bg-muted">
+                  {tone === 'pending' ? (
+                    <div className="h-full w-full bg-capital/30" />
+                  ) : (
+                    <>
+                      <div
+                        className={cn(
+                          'h-full',
+                          tone === 'loss' ? 'bg-perte' : 'bg-capital-bright/85',
+                        )}
+                        style={{
+                          width: `${Math.max(0, Math.min(100, totalDa > 0 ? (totalCost / totalDa) * 100 : 0))}%`,
+                        }}
+                      />
+                      <div
+                        className={cn('h-full', tone === 'loss' ? 'bg-perte/60' : 'bg-fayda')}
+                        style={{
+                          width: `${Math.max(0, Math.min(100, totalDa > 0 ? (Math.max(0, marginDa ?? 0) / totalDa) * 100 : 0))}%`,
+                        }}
+                      />
+                    </>
+                  )}
+                </div>
+                <div className="mt-3 flex items-end justify-between gap-3">
+                  <span className="text-start text-[0.625rem] font-medium text-faint-foreground">
+                    {t('sell.capital')} {formatDa(totalCost)}
+                  </span>
+                  <div className="flex flex-col text-end">
+                    <span className="text-[0.625rem] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
+                      {t('sheet.margin')}
+                    </span>
+                    <span
+                      dir="ltr"
                       className={cn(
-                        'h-full',
-                        tone === 'loss' ? 'bg-perte' : 'bg-capital-bright/85',
+                        'mt-0.5 text-h3 tabular-nums',
+                        tone === 'loss'
+                          ? 'text-perte'
+                          : tone === 'thin'
+                            ? 'text-capital'
+                            : tone === 'pending'
+                              ? 'text-capital'
+                              : 'text-fayda',
                       )}
-                      style={{
-                        width: `${Math.max(0, Math.min(100, totalDa > 0 ? (totalCost / totalDa) * 100 : 0))}%`,
-                      }}
-                    />
-                    <div
-                      className={cn('h-full', tone === 'loss' ? 'bg-perte/60' : 'bg-fayda')}
-                      style={{
-                        width: `${Math.max(0, Math.min(100, totalDa > 0 ? (Math.max(0, marginDa ?? 0) / totalDa) * 100 : 0))}%`,
-                      }}
-                    />
-                  </>
+                    >
+                      {marginDa == null ? (
+                        t('sheet.costPending')
+                      ) : (
+                        <>
+                          {marginDa >= 0 ? '+' : '−'}
+                          {formatDa(Math.abs(marginDa))}
+                          <span className="ms-1.5 text-caption font-medium text-muted-foreground">
+                            ({formatPct(marginPct)})
+                          </span>
+                        </>
+                      )}
+                    </span>
+                  </div>
+                </div>
+                {tone === 'loss' && (
+                  <p className="mt-2 text-caption font-semibold text-perte">
+                    {t('sheet.loss', { amount: formatDa(Math.abs(marginDa ?? 0)) })}
+                  </p>
+                )}
+                {tone === 'pending' && (
+                  <p className="mt-2 text-caption text-muted-foreground">
+                    {t('sheet.pendingCostNotice')}
+                  </p>
                 )}
               </div>
-              <div className="mt-3 flex items-end justify-between gap-3">
-                <span className="text-start text-[0.625rem] font-medium text-faint-foreground">
-                  {t('sell.capital')} {formatDa(totalCost)}
-                </span>
-                <div className="flex flex-col text-end">
-                  <span className="text-[0.625rem] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
-                    {t('sheet.margin')}
-                  </span>
-                  <span
-                    dir="ltr"
-                    className={cn(
-                      'mt-0.5 text-h3 tabular-nums',
-                      tone === 'loss'
-                        ? 'text-perte'
-                        : tone === 'thin'
-                          ? 'text-capital'
-                          : tone === 'pending'
-                            ? 'text-capital'
-                            : 'text-fayda',
-                    )}
-                  >
-                    {marginDa == null ? (
-                      t('sheet.costPending')
-                    ) : (
-                      <>
-                        {marginDa >= 0 ? '+' : '−'}
-                        {formatDa(Math.abs(marginDa))}
-                        <span className="ms-1.5 text-caption font-medium text-muted-foreground">
-                          ({formatPct(marginPct)})
-                        </span>
-                      </>
-                    )}
-                  </span>
-                </div>
-              </div>
-              {tone === 'loss' && (
-                <p className="mt-2 text-caption font-semibold text-perte">
-                  {t('sheet.loss', { amount: formatDa(Math.abs(marginDa ?? 0)) })}
-                </p>
-              )}
-              {tone === 'pending' && (
-                <p className="mt-2 text-caption text-muted-foreground">
-                  {t('sheet.pendingCostNotice')}
-                </p>
-              )}
             </div>
-          </div>
+          )}
 
-          {custom && (
+          {custom && !vendeur && (
             <div className="flex flex-col gap-2">
               <SectionLabel
                 trailing={

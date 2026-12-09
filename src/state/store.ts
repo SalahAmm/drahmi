@@ -6,7 +6,7 @@ import {
   type ChangePinResult,
   type RemoteSnapshot,
 } from '@/data/adapter'
-import { getDb } from '@/data/db'
+import { getDb, SETTINGS_KEY } from '@/data/db'
 import {
   clearPinVerifier,
   hasPinVerifier,
@@ -17,7 +17,9 @@ import * as repo from '@/data/repo'
 import type { Snapshot } from '@/data/repo'
 import { DEFAULT_SETTINGS } from '@/data/seed'
 import { ensureSeeded, mergeCatalogue } from '@/data/seed-runner'
+import { syncVendeurCatalogue } from '@/data/vendeur-catalogue'
 import { categoriesAreDefault } from '@/domain/categories'
+import { isVendeur } from '@/lib/role'
 import type {
   Closing,
   Movement,
@@ -120,6 +122,24 @@ function canAutoImportRemote(snapshot: Snapshot): boolean {
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback
+}
+
+/**
+ * A vendeur device starts with no catalogue at all: the only prices it may ever
+ * show are the owner's, delivered by the `linked_catalogue()` mirror. Seeding
+ * the bundled catalogue here would let the employee sell at a stale price, and
+ * queueing it would create catalogue rows in the linked shop.
+ */
+async function initVendeurDevice(): Promise<void> {
+  const db = await getDb()
+  const existing = await db.get('settings', SETTINGS_KEY)
+  if (existing) return
+  const preferred = import.meta.env.VITE_DEFAULT_LANGUAGE
+  const settings: Settings = {
+    ...DEFAULT_SETTINGS,
+    ...(preferred === 'ar' || preferred === 'fr' ? { language: preferred } : {}),
+  }
+  await db.put('settings', settings, SETTINGS_KEY)
 }
 
 function applyRemoteSnapshot(remote: RemoteSnapshot): Promise<void> {
@@ -304,39 +324,46 @@ export const useAppStore = create<AppState>()((set, get) => {
       if (!stored) clearPinVerifier()
     }
 
-    try {
-      // A fresh phone has no cloud session during `init`, so the first online
-      // unlock is the safe moment to import a pristine device's cloud snapshot.
-      // `remoteImportedAt` then keeps a later unlock from pulling it again.
-      const snapshot = await repo.loadSnapshot()
-      if (canAutoImportRemote(snapshot)) {
-        const remote = await adapter.fetchAll().catch(() => null)
-        if (remote) {
-          // The shop is already interactive during a local-first unlock: the
-          // operator may have completed onboarding or recorded a sale while the
-          // cloud was answering. Never import over a local write made during the
-          // pull: re-check the guard on a fresh snapshot.
-          const fresh = await repo.loadSnapshot()
-          if (canAutoImportRemote(fresh)) {
-            if (remote.products.length > 0) {
-              await applyRemoteSnapshot(remote)
-              // The cloud catalogue may predate the bundled one: completing the
-              // device here keeps the first online unlock consistent with `init`.
-              await mergeCatalogue()
-              await reload()
-            } else {
-              // An empty cloud is still an answer: stamp it so a catalogue-only
-              // shop does not pull all eight tables again on every unlock.
-              await repo.markRemoteImported()
-              await reload()
+    // A vendeur device never imports a cloud snapshot and never merges the
+    // bundled catalogue: its catalogue is the owner's mirror, and the bundled
+    // catalogue carries a seeded catalogue that would end up in the linked
+    // shop's outbox. Owner imports stay scoped by shop_id anyway (the adapter
+    // filters every read by the session uid — see `SupabaseAdapter.fetchTable`).
+    if (!isVendeur()) {
+      try {
+        // A fresh phone has no cloud session during `init`, so the first online
+        // unlock is the safe moment to import a pristine device's cloud snapshot.
+        // `remoteImportedAt` then keeps a later unlock from pulling it again.
+        const snapshot = await repo.loadSnapshot()
+        if (canAutoImportRemote(snapshot)) {
+          const remote = await adapter.fetchAll().catch(() => null)
+          if (remote) {
+            // The shop is already interactive during a local-first unlock: the
+            // operator may have completed onboarding or recorded a sale while the
+            // cloud was answering. Never import over a local write made during the
+            // pull: re-check the guard on a fresh snapshot.
+            const fresh = await repo.loadSnapshot()
+            if (canAutoImportRemote(fresh)) {
+              if (remote.products.length > 0) {
+                await applyRemoteSnapshot(remote)
+                // The cloud catalogue may predate the bundled one: completing the
+                // device here keeps the first online unlock consistent with `init`.
+                await mergeCatalogue()
+                await reload()
+              } else {
+                // An empty cloud is still an answer: stamp it so a catalogue-only
+                // shop does not pull all eight tables again on every unlock.
+                await repo.markRemoteImported()
+                await reload()
+              }
             }
           }
         }
+      } catch {
+        // The shop is already open. A failed post-unlock refresh is retried by
+        // the next `init`/`refresh`; it must never turn a valid unlock into a
+        // failure.
       }
-    } catch {
-      // The shop is already open. A failed post-unlock refresh is retried by
-      // the next `init`/`refresh`; it must never turn a valid unlock into a
-      // failure.
     }
 
     // A catalogue merge done while the app was locked waits for this moment:
@@ -345,6 +372,15 @@ export const useAppStore = create<AppState>()((set, get) => {
       void get()
         .syncNow()
         .catch(() => undefined)
+    }
+
+    // The linked shop has no bundled catalogue: the owner's mirror is its only
+    // source, and that mirror needs the session this unlock just proved. The
+    // shop is already interactive (markUnlocked ran first), so this only fills
+    // the grid a moment later.
+    if (isVendeur()) {
+      const result = await syncVendeurCatalogue({ force: true }).catch(() => 'offline' as const)
+      if (result === 'updated') await reload()
     }
   }
 
@@ -370,6 +406,32 @@ export const useAppStore = create<AppState>()((set, get) => {
 
     init: async () => {
       try {
+        if (isVendeur()) {
+          // Linked shop: no bundled seeding, no cloud snapshot import, no
+          // catalogue merge. The catalogue comes from the owner, and only from
+          // him — the prices must be the ones he set, never a placeholder.
+          await initVendeurDevice()
+          const snapshot = await repo.loadSnapshot()
+          set({
+            ...snapshot,
+            ready: true,
+            loadError: null,
+            unlocked: localStorage.getItem(SESSION_KEY) === '1',
+            lock: readLock(),
+            adapterKind: adapter.kind,
+            syncError: null,
+          })
+          // Never blocks the start: a slow or dead network only leaves the
+          // "catalogue en cours de chargement" state on the sell screen.
+          void syncVendeurCatalogue({ force: true })
+            .then((result) => {
+              if (result === 'updated') void get().refresh()
+            })
+            .catch(() => undefined)
+          if (get().unlocked) autoSync()
+          return
+        }
+
         await ensureSeeded()
         let snapshot = await repo.loadSnapshot()
         if (adapter.kind === 'supabase' && canAutoImportRemote(snapshot)) {

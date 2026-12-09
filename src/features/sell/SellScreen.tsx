@@ -9,7 +9,9 @@ import { categoryLabel, categoryName, resolveCategories } from '@/domain/categor
 import { formatDual, formatNumber, formatPct, sizeText } from '@/domain/money'
 import { variationPct } from '@/domain/metrics'
 import type { CategoryId, Product } from '@/domain/types'
+import { syncVendeurCatalogue } from '@/data/vendeur-catalogue'
 import { useI18n } from '@/i18n'
+import { isVendeur } from '@/lib/role'
 import { cn } from '@/lib/utils'
 import { usePeriodMetrics } from '@/state/hooks'
 import { useAppStore } from '@/state/store'
@@ -23,6 +25,7 @@ export function SellScreen() {
   const { t, lang } = useI18n()
   const products = useAppStore((state) => state.products)
   const settings = useAppStore((state) => state.settings)
+  const vendeur = isVendeur()
   const [period, setPeriod] = useState<'today' | 'month'>('today')
   const { metrics, previous } = usePeriodMetrics(period)
   const categories = useMemo(() => resolveCategories(settings), [settings])
@@ -30,6 +33,12 @@ export function SellScreen() {
   const [sheet, setSheet] = useState<{ productId: string | null; custom: boolean } | null>(null)
   const openProduct = useCallback((productId: string) => {
     setSheet({ productId, custom: false })
+  }, [])
+  /** Vendeur only: fetch the owner's catalogue again after a failed mirror. */
+  const retryCatalogue = useCallback(() => {
+    void syncVendeurCatalogue({ force: true }).then((result) => {
+      if (result === 'updated') void useAppStore.getState().refresh()
+    })
   }, [])
 
   // A category can disappear (renamed list restored, custom category removed):
@@ -55,198 +64,226 @@ export function SellScreen() {
 
   return (
     <div className="flex flex-col gap-5 px-4 pb-6 pt-4">
-      <section>
-        <FilterTabs
-          layoutId="sell-period"
-          options={[
-            { value: 'today', label: t('common.today') },
-            { value: 'month', label: t('common.month') },
-          ]}
-          value={period}
-          onChange={(next) => setPeriod(next as 'today' | 'month')}
-        />
+      {!vendeur && (
+        <section>
+          <FilterTabs
+            layoutId="sell-period"
+            options={[
+              { value: 'today', label: t('common.today') },
+              { value: 'month', label: t('common.month') },
+            ]}
+            value={period}
+            onChange={(next) => setPeriod(next as 'today' | 'month')}
+          />
 
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-          className="relative overflow-hidden rounded-[1.5rem] bg-card p-5 shadow-card"
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <p className="text-[0.6875rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                {t('sell.fayda')}
-              </p>
-              <div className="mt-2 flex items-baseline gap-2">
-                {noSales ? (
-                  <span className="text-h3 font-semibold text-muted-foreground">
-                    {t('sell.firstSale')}
-                  </span>
-                ) : allCostsPending ? (
-                  <span className="text-h3 font-semibold text-capital">—</span>
-                ) : (
-                  <>
-                    <span className="text-[2.375rem] font-bold leading-none tracking-[-0.04em] tabular-nums text-fayda">
-                      {formatNumber(metrics.faydaNette)}
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+            className="relative overflow-hidden rounded-[1.5rem] bg-card p-5 shadow-card"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[0.6875rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                  {t('sell.fayda')}
+                </p>
+                <div className="mt-2 flex items-baseline gap-2">
+                  {noSales ? (
+                    <span className="text-h3 font-semibold text-muted-foreground">
+                      {t('sell.firstSale')}
                     </span>
-                    <span className="text-caption font-semibold text-muted-foreground">
-                      {t('money.da')}
-                    </span>
-                  </>
+                  ) : allCostsPending ? (
+                    <span className="text-h3 font-semibold text-capital">—</span>
+                  ) : (
+                    <>
+                      <span className="text-[2.375rem] font-bold leading-none tracking-[-0.04em] tabular-nums text-fayda">
+                        {formatNumber(metrics.faydaNette)}
+                      </span>
+                      <span className="text-caption font-semibold text-muted-foreground">
+                        {t('money.da')}
+                      </span>
+                    </>
+                  )}
+                </div>
+                <p className="mt-1 text-caption font-medium tabular-nums text-muted-foreground">
+                  {noSales
+                    ? t('sell.firstSaleHint')
+                    : allCostsPending
+                      ? t('sell.faydaPending')
+                      : formatDual(metrics.faydaNette, settings.currency, {
+                          da: t('money.da'),
+                          m: mLabel,
+                        }).secondary}
+                </p>
+                {allCostsPending && (
+                  <p className="mt-1 text-[0.6875rem] leading-snug text-faint-foreground">
+                    {t('settings.costHelp')}
+                  </p>
                 )}
               </div>
-              <p className="mt-1 text-caption font-medium tabular-nums text-muted-foreground">
-                {noSales
-                  ? t('sell.firstSaleHint')
-                  : allCostsPending
-                    ? t('sell.faydaPending')
-                    : formatDual(metrics.faydaNette, settings.currency, {
+              <div className="flex flex-col items-end gap-1.5">
+                {!allCostsPending && !noSales && <DeltaPill value={delta} />}
+                <span className="text-[0.6875rem] font-medium text-faint-foreground">
+                  {allCostsPending
+                    ? t('settings.costTitle')
+                    : noSales
+                      ? t('sell.catalog')
+                      : t('insights.compare')}
+                </span>
+              </div>
+            </div>
+
+            <div className="mt-5 grid grid-cols-2 gap-3 border-t border-hairline pt-4">
+              <div>
+                <p className="text-[0.625rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                  {t('sell.caisse')}
+                </p>
+                <div className="mt-1 flex items-baseline gap-1.5">
+                  <span className="text-h3 tabular-nums">
+                    {
+                      formatDual(metrics.encaisse, settings.currency, {
                         da: t('money.da'),
                         m: mLabel,
-                      }).secondary}
-              </p>
-              {allCostsPending && (
-                <p className="mt-1 text-[0.6875rem] leading-snug text-faint-foreground">
-                  {t('settings.costHelp')}
+                      }).primary
+                    }
+                  </span>
+                </div>
+                <span className="mt-1 inline-flex items-center rounded-full bg-secondary px-2 py-0.5 text-[0.625rem] font-semibold tabular-nums text-muted-foreground">
+                  {metrics.nbVentes === 1
+                    ? t('sell.saleOne')
+                    : t('sell.salesCount', { n: metrics.nbVentes })}
+                </span>
+              </div>
+              <div className="text-end">
+                <p className="text-[0.625rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                  {t('sell.capital')}
                 </p>
-              )}
-            </div>
-            <div className="flex flex-col items-end gap-1.5">
-              {!allCostsPending && !noSales && <DeltaPill value={delta} />}
-              <span className="text-[0.6875rem] font-medium text-faint-foreground">
-                {allCostsPending
-                  ? t('settings.costTitle')
-                  : noSales
-                    ? t('sell.catalog')
-                    : t('insights.compare')}
-              </span>
-            </div>
-          </div>
-
-          <div className="mt-5 grid grid-cols-2 gap-3 border-t border-hairline pt-4">
-            <div>
-              <p className="text-[0.625rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-                {t('sell.caisse')}
-              </p>
-              <div className="mt-1 flex items-baseline gap-1.5">
-                <span className="text-h3 tabular-nums">
+                <p className="mt-1 text-h3 tabular-nums text-capital">
                   {
-                    formatDual(metrics.encaisse, settings.currency, {
+                    formatDual(metrics.rasElMal, settings.currency, {
                       da: t('money.da'),
                       m: mLabel,
                     }).primary
                   }
+                </p>
+                <p className="mt-1 text-[0.625rem] tabular-nums text-faint-foreground">
+                  {
+                    formatDual(metrics.rasElMal, settings.currency, {
+                      da: t('money.da'),
+                      m: mLabel,
+                    }).secondary
+                  }
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-4">
+              <div className="flex h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                <div
+                  className="h-full bg-capital-bright/80"
+                  style={{
+                    width:
+                      metrics.rasElMal + metrics.faydaNette > 0
+                        ? `${Math.min(100, (metrics.rasElMal / (metrics.rasElMal + Math.max(0, metrics.faydaNette))) * 100)}%`
+                        : '0%',
+                  }}
+                />
+                <div
+                  className={cn('h-full', metrics.faydaNette < 0 ? 'bg-perte' : 'bg-fayda')}
+                  style={{
+                    width:
+                      metrics.rasElMal + Math.max(0, metrics.faydaNette) > 0
+                        ? `${Math.min(100, (Math.max(0, metrics.faydaNette) / (metrics.rasElMal + Math.max(0, metrics.faydaNette))) * 100)}%`
+                        : '0%',
+                  }}
+                />
+              </div>
+              <div className="mt-2 flex items-center justify-between text-[0.6875rem] font-medium text-muted-foreground">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="size-1.5 rounded-full bg-capital-bright" />
+                  {t('sell.capital')}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  {t('sell.fayda')}
+                  <span className="size-1.5 rounded-full bg-fayda" />
                 </span>
               </div>
-              <span className="mt-1 inline-flex items-center rounded-full bg-secondary px-2 py-0.5 text-[0.625rem] font-semibold tabular-nums text-muted-foreground">
-                {metrics.nbVentes === 1
-                  ? t('sell.saleOne')
-                  : t('sell.salesCount', { n: metrics.nbVentes })}
-              </span>
             </div>
-            <div className="text-end">
-              <p className="text-[0.625rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-                {t('sell.capital')}
-              </p>
-              <p className="mt-1 text-h3 tabular-nums text-capital">
-                {
-                  formatDual(metrics.rasElMal, settings.currency, { da: t('money.da'), m: mLabel })
-                    .primary
-                }
-              </p>
-              <p className="mt-1 text-[0.625rem] tabular-nums text-faint-foreground">
-                {
-                  formatDual(metrics.rasElMal, settings.currency, { da: t('money.da'), m: mLabel })
-                    .secondary
-                }
-              </p>
-            </div>
-          </div>
 
-          <div className="mt-4">
-            <div className="flex h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-              <div
-                className="h-full bg-capital-bright/80"
-                style={{
-                  width:
-                    metrics.rasElMal + metrics.faydaNette > 0
-                      ? `${Math.min(100, (metrics.rasElMal / (metrics.rasElMal + Math.max(0, metrics.faydaNette))) * 100)}%`
-                      : '0%',
-                }}
-              />
-              <div
-                className={cn('h-full', metrics.faydaNette < 0 ? 'bg-perte' : 'bg-fayda')}
-                style={{
-                  width:
-                    metrics.rasElMal + Math.max(0, metrics.faydaNette) > 0
-                      ? `${Math.min(100, (Math.max(0, metrics.faydaNette) / (metrics.rasElMal + Math.max(0, metrics.faydaNette))) * 100)}%`
-                      : '0%',
-                }}
-              />
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {!noSales && (
+                <span
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[0.625rem] font-semibold',
+                    metrics.marginPct >= 10
+                      ? 'bg-fayda-soft text-fayda'
+                      : 'bg-capital-soft text-capital',
+                  )}
+                >
+                  {t('insights.margin')} {formatPct(metrics.marginPct)}
+                </span>
+              )}
+              {metrics.pendingCostCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-capital-soft px-2.5 py-1 text-[0.625rem] font-semibold text-capital">
+                  {t('sell.pendingCost', { n: metrics.pendingCostCount })}
+                </span>
+              )}
+              {(metrics.resteEnAttente > 0 || metrics.pendingCostValue > 0) && (
+                <span className="ms-auto text-[0.625rem] font-medium text-faint-foreground">
+                  {metrics.resteEnAttente > 0 &&
+                    `${t('journal.reste')} ${formatDual(metrics.resteEnAttente, settings.currency, { da: t('money.da'), m: mLabel }).primary}`}
+                </span>
+              )}
             </div>
-            <div className="mt-2 flex items-center justify-between text-[0.6875rem] font-medium text-muted-foreground">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="size-1.5 rounded-full bg-capital-bright" />
-                {t('sell.capital')}
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                {t('sell.fayda')}
-                <span className="size-1.5 rounded-full bg-fayda" />
-              </span>
-            </div>
-          </div>
+          </motion.div>
+        </section>
+      )}
 
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            {!noSales && (
-              <span
-                className={cn(
-                  'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[0.625rem] font-semibold',
-                  metrics.marginPct >= 10
-                    ? 'bg-fayda-soft text-fayda'
-                    : 'bg-capital-soft text-capital',
-                )}
-              >
-                {t('insights.margin')} {formatPct(metrics.marginPct)}
-              </span>
-            )}
-            {metrics.pendingCostCount > 0 && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-capital-soft px-2.5 py-1 text-[0.625rem] font-semibold text-capital">
-                {t('sell.pendingCost', { n: metrics.pendingCostCount })}
-              </span>
-            )}
-            {(metrics.resteEnAttente > 0 || metrics.pendingCostValue > 0) && (
-              <span className="ms-auto text-[0.625rem] font-medium text-faint-foreground">
-                {metrics.resteEnAttente > 0 &&
-                  `${t('journal.reste')} ${formatDual(metrics.resteEnAttente, settings.currency, { da: t('money.da'), m: mLabel }).primary}`}
-              </span>
-            )}
-          </div>
-        </motion.div>
-      </section>
+      {vendeur && products.length === 0 && (
+        <div className="rounded-2xl bg-card p-5 shadow-card">
+          <p className="text-body font-semibold">{t('vendeur.catalogPending')}</p>
+          <p className="mt-1 text-caption text-muted-foreground">
+            {t('vendeur.catalogPendingHint')}
+          </p>
+          <button
+            type="button"
+            onClick={retryCatalogue}
+            className="mt-3 min-h-11 rounded-xl bg-secondary px-4 text-caption font-semibold"
+          >
+            {t('vendeur.catalogRetry')}
+          </button>
+        </div>
+      )}
 
       <section aria-labelledby="sell-catalog" className="flex flex-col gap-3">
-        <SectionLabel
-          trailing={
-            <span className="text-[0.625rem] tabular-nums text-faint-foreground">
-              {visibleProducts.length}
-            </span>
-          }
-        >
-          <span id="sell-catalog">{t('sell.catalog')}</span>
-        </SectionLabel>
+        {/* While the linked shop's mirror is empty, the catalogue chrome would
+            only show an empty filter and a "0": hide it behind the pending card. */}
+        {(!vendeur || products.length > 0) && (
+          <>
+            <SectionLabel
+              trailing={
+                <span className="text-[0.625rem] tabular-nums text-faint-foreground">
+                  {visibleProducts.length}
+                </span>
+              }
+            >
+              <span id="sell-catalog">{t('sell.catalog')}</span>
+            </SectionLabel>
 
-        <FilterTabs
-          layoutId="sell-category"
-          options={[
-            { value: 'all', label: t('sell.allCategories') },
-            ...categories.map((category) => ({
-              value: category.id,
-              label: categoryLabel(category, lang),
-            })),
-          ]}
-          value={categoryId}
-          onChange={(next) => setCategoryId(next)}
-        />
+            <FilterTabs
+              layoutId="sell-category"
+              options={[
+                { value: 'all', label: t('sell.allCategories') },
+                ...categories.map((category) => ({
+                  value: category.id,
+                  label: categoryLabel(category, lang),
+                })),
+              ]}
+              value={categoryId}
+              onChange={(next) => setCategoryId(next)}
+            />
+          </>
+        )}
 
         <div className="grid grid-cols-2 gap-3">
           <AnimatePresence initial={false}>

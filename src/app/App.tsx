@@ -5,11 +5,14 @@ import { BrandMark } from '@/components/brand'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ToastProvider } from '@/components/ui/toast'
 import { seedDemoData } from '@/data/demo'
+import { syncVendeurCatalogue } from '@/data/vendeur-catalogue'
 import { LockScreen } from '@/features/auth/LockScreen'
 import { InstallGate } from '@/features/install/InstallGate'
 import { Onboarding } from '@/features/onboarding/Onboarding'
 import { I18nProvider, useI18n } from '@/i18n'
 import { isIosDevice, isStandalone, readPreviewFlag } from '@/lib/device'
+import { isVendeur } from '@/lib/role'
+import { useLinkedShopStore } from '@/state/linked-shop'
 import { useAppStore } from '@/state/store'
 
 import { AppShell } from './AppShell'
@@ -44,6 +47,8 @@ export function App() {
   const loadError = useAppStore((state) => state.loadError)
   const settings = useAppStore((state) => state.settings)
   const unlocked = useAppStore((state) => state.unlocked)
+  const loadLink = useLinkedShopStore((state) => state.loadLink)
+  const vendeur = isVendeur()
 
   const [preview, setPreview] = useState(readPreviewFlag)
   const demoSeeded = useRef(false)
@@ -53,19 +58,34 @@ export function App() {
   }, [init])
 
   useEffect(() => {
+    // The linked shop is an owner-only surface: the vendeur build never asks
+    // for it, and a discovery failure simply hides the tab.
+    if (!ready || !unlocked || vendeur) return
+    void loadLink()
+  }, [ready, unlocked, vendeur, loadLink])
+
+  useEffect(() => {
     if (!ready || demoSeeded.current) return
+    if (vendeur) return
     if (new URLSearchParams(window.location.search).get('demo') !== '1') return
     demoSeeded.current = true
     void seedDemoData(useAppStore.getState().settings).then(() => {
       void useAppStore.getState().refresh()
     })
-  }, [ready])
+  }, [ready, vendeur])
 
   useEffect(() => {
     const flush = () => {
       const state = useAppStore.getState()
       if (state.adapterKind === 'supabase' && state.outboxPending > 0) {
         void state.syncNow().catch(() => undefined)
+      }
+      // The linked shop's catalogue is a mirror: refresh it when the phone gets
+      // its network back, so the employee sells the owner's current prices.
+      if (isVendeur()) {
+        void syncVendeurCatalogue().then((result) => {
+          if (result === 'updated') void useAppStore.getState().refresh()
+        })
       }
     }
     window.addEventListener('online', flush)
@@ -89,7 +109,9 @@ export function App() {
             <InstallGate showPreview={false} onPreview={() => setPreview(true)} />
           ) : !unlocked ? (
             <LockScreen />
-          ) : !settings.onboarded ? (
+          ) : !settings.onboarded && !vendeur ? (
+            // The vendeur build has no onboarding: its screen copy is the sale
+            // surface only, and the shop owner configures it from his phone.
             <Onboarding />
           ) : (
             <AppShell />

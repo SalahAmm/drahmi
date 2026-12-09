@@ -1,5 +1,11 @@
 import { AnimatePresence, motion } from 'motion/react'
-import { ChartColumnBigIcon, ReceiptTextIcon, Settings2Icon, ShoppingBagIcon } from 'lucide-react'
+import {
+  ChartColumnBigIcon,
+  ReceiptTextIcon,
+  Settings2Icon,
+  ShoppingBagIcon,
+  StoreIcon,
+} from 'lucide-react'
 import { lazy, memo, Suspense, useEffect, useState, type ComponentType } from 'react'
 
 import { StatusPill } from '@/components/controls'
@@ -7,16 +13,29 @@ import { Wordmark } from '@/components/brand'
 import { Skeleton } from '@/components/ui/skeleton'
 import { SellScreen } from '@/features/sell/SellScreen'
 import { useI18n, type I18nKey } from '@/i18n'
+import { isVendeur } from '@/lib/role'
 import { cn } from '@/lib/utils'
+import { useLinkedShopStore } from '@/state/linked-shop'
 
 import { ErrorBoundary } from './ErrorBoundary'
 
 const LazyJournal = lazy(() =>
   import('@/features/journal/JournalScreen').then((module) => ({ default: module.JournalScreen })),
 )
+/** The linked shop's salesman: his own tickets, never a total. */
+const LazyVendeurSales = lazy(() =>
+  import('@/features/journal/VendeurSalesScreen').then((module) => ({
+    default: module.VendeurSalesScreen,
+  })),
+)
 const LazyInsights = lazy(() =>
   import('@/features/insights/InsightsScreen').then((module) => ({
     default: module.InsightsScreen,
+  })),
+)
+const LazyLinked = lazy(() =>
+  import('@/features/linked/LinkedShopScreen').then((module) => ({
+    default: module.LinkedShopScreen,
   })),
 )
 const LazySettings = lazy(() =>
@@ -34,19 +53,19 @@ function preloadSettings(): void {
 // re-render an entire screen and its metrics/charts.
 const SellTab = memo(SellScreen)
 const JournalTab = memo(LazyJournal)
+const VendeurSalesTab = memo(LazyVendeurSales)
 const InsightsTab = memo(LazyInsights)
+const LinkedTab = memo(LazyLinked)
 
-type Tab = 'sell' | 'journal' | 'insights'
+type Tab = 'sell' | 'journal' | 'insights' | 'linked'
 
-const TABS: {
+type TabItem = {
   id: Tab
   icon: ComponentType<{ className?: string; strokeWidth?: number }>
-  key: I18nKey
-}[] = [
-  { id: 'sell', icon: ShoppingBagIcon, key: 'nav.sell' },
-  { id: 'journal', icon: ReceiptTextIcon, key: 'nav.journal' },
-  { id: 'insights', icon: ChartColumnBigIcon, key: 'nav.insights' },
-]
+  /** Labels that depend on data (the linked shop's name) pass `label`. */
+  key?: I18nKey
+  label?: string
+}
 
 function TabSkeleton() {
   return (
@@ -73,15 +92,47 @@ function SettingsSkeleton() {
   )
 }
 
+/**
+ * Builds the dock for the current application.
+ *
+ * The owner keeps the three historical tabs and gains « Boutique 2 » only when
+ * a link actually exists. The vendeur build has exactly one tab and no settings
+ * gear: its whole job is the catalogue and the sale sheet.
+ */
+function useTabs(): TabItem[] {
+  const linked = useLinkedShopStore((state) => state.link)
+  if (isVendeur()) {
+    // The salesman gets the counter and his own tickets. No Bilans, no gear.
+    return [
+      { id: 'sell', icon: ShoppingBagIcon, key: 'nav.sell' },
+      { id: 'journal', icon: ReceiptTextIcon, key: 'nav.sales' },
+    ]
+  }
+
+  return [
+    { id: 'sell', icon: ShoppingBagIcon, key: 'nav.sell' },
+    { id: 'journal', icon: ReceiptTextIcon, key: 'nav.journal' },
+    { id: 'insights', icon: ChartColumnBigIcon, key: 'nav.insights' },
+    ...(linked
+      ? [
+          {
+            id: 'linked' as const,
+            icon: StoreIcon,
+            label: linked.label || undefined,
+            key: linked.label ? undefined : ('nav.linked' as const),
+          },
+        ]
+      : []),
+  ]
+}
+
 export function AppShell() {
   const { t } = useI18n()
+  const tabs = useTabs()
   const [tab, setTab] = useState<Tab>('sell')
-  const [mounted, setMounted] = useState<Record<Tab, boolean>>({
-    sell: true,
-    journal: false,
-    insights: false,
-  })
+  const [mounted, setMounted] = useState<Partial<Record<Tab, boolean>>>({ sell: true })
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const vendeur = isVendeur()
 
   const selectTab = (next: Tab) => {
     setTab(next)
@@ -91,7 +142,9 @@ export function AppShell() {
 
   useEffect(() => {
     // Warm the other tabs after the shop is interactive, without blocking it.
-    const tabs = window.setTimeout(() => {
+    // The vendeur build never loads the owner-only chunks.
+    if (vendeur) return
+    const tabsTimer = window.setTimeout(() => {
       void import('@/features/journal/JournalScreen')
       void import('@/features/insights/InsightsScreen')
     }, 1500)
@@ -99,10 +152,10 @@ export function AppShell() {
     // fetch its chunk early so the panel opens without a placeholder flash.
     const settings = window.setTimeout(preloadSettings, 300)
     return () => {
-      window.clearTimeout(tabs)
+      window.clearTimeout(tabsTimer)
       window.clearTimeout(settings)
     }
-  }, [])
+  }, [vendeur])
 
   return (
     <div className="min-h-svh bg-background">
@@ -111,15 +164,17 @@ export function AppShell() {
           <Wordmark compact />
           <div className="flex items-center gap-2">
             <StatusPill />
-            <button
-              type="button"
-              aria-label={t('nav.settings')}
-              onPointerDown={preloadSettings}
-              onClick={() => setSettingsOpen(true)}
-              className="grid size-11 place-items-center rounded-full bg-secondary text-foreground transition-transform active:scale-95"
-            >
-              <Settings2Icon className="size-4.5" strokeWidth={1.9} aria-hidden="true" />
-            </button>
+            {!vendeur && (
+              <button
+                type="button"
+                aria-label={t('nav.settings')}
+                onPointerDown={preloadSettings}
+                onClick={() => setSettingsOpen(true)}
+                className="grid size-11 place-items-center rounded-full bg-secondary text-foreground transition-transform active:scale-95"
+              >
+                <Settings2Icon className="size-4.5" strokeWidth={1.9} aria-hidden="true" />
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -131,7 +186,7 @@ export function AppShell() {
         {mounted.journal && (
           <div hidden={tab !== 'journal'}>
             <Suspense fallback={<TabSkeleton />}>
-              <JournalTab />
+              {vendeur ? <VendeurSalesTab /> : <JournalTab />}
             </Suspense>
           </div>
         )}
@@ -142,6 +197,17 @@ export function AppShell() {
             </Suspense>
           </div>
         )}
+        {mounted.linked && (
+          <div hidden={tab !== 'linked'}>
+            <Suspense fallback={<TabSkeleton />}>
+              {/* The linked tab reads remote data: a bad payload must never
+                  white out the owner's whole shell. */}
+              <ErrorBoundary>
+                <LinkedTab />
+              </ErrorBoundary>
+            </Suspense>
+          </div>
+        )}
       </main>
 
       <nav
@@ -149,9 +215,10 @@ export function AppShell() {
         className="pointer-events-none fixed inset-x-0 bottom-0 z-40 px-3 pb-[max(env(safe-area-inset-bottom),0.5rem)]"
       >
         <div className="pointer-events-auto mx-auto flex max-w-md items-center justify-around rounded-[1.375rem] border border-hairline/60 bg-dock p-1.5 shadow-float backdrop-blur-xl">
-          {TABS.map((item) => {
+          {tabs.map((item) => {
             const active = item.id === tab
             const Icon = item.icon
+            const label = item.label ?? (item.key ? t(item.key) : '')
             return (
               <button
                 key={item.id}
@@ -178,11 +245,11 @@ export function AppShell() {
                   />
                   <span
                     className={cn(
-                      'text-[0.625rem] font-semibold tracking-[0.01em]',
+                      'max-w-[4.5rem] truncate text-[0.625rem] font-semibold tracking-[0.01em]',
                       active ? 'text-foreground' : 'text-muted-foreground',
                     )}
                   >
-                    {t(item.key)}
+                    {label}
                   </span>
                 </span>
               </button>
@@ -191,23 +258,25 @@ export function AppShell() {
         </div>
       </nav>
 
-      <AnimatePresence>
-        {settingsOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            className="fixed inset-0 z-50 bg-background"
-          >
-            <Suspense fallback={<SettingsSkeleton />}>
-              <ErrorBoundary>
-                <LazySettings onClose={() => setSettingsOpen(false)} />
-              </ErrorBoundary>
-            </Suspense>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {!vendeur && (
+        <AnimatePresence>
+          {settingsOpen && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              className="fixed inset-0 z-50 bg-background"
+            >
+              <Suspense fallback={<SettingsSkeleton />}>
+                <ErrorBoundary>
+                  <LazySettings onClose={() => setSettingsOpen(false)} />
+                </ErrorBoundary>
+              </Suspense>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      )}
     </div>
   )
 }

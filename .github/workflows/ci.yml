@@ -1,4 +1,4 @@
-﻿name: CI
+name: CI
 
 on:
   push:
@@ -61,6 +61,15 @@ jobs:
 
       - name: Visual QA on iPhone viewports
         run: npm run qa
+
+      # The linked-shop application (second shop, employee) is a second build of
+      # the same source: it must compile and its QA proves the owner surfaces are
+      # absent from the DOM.
+      - name: Build the linked-shop application
+        run: npm run build:vendeur
+
+      - name: Visual QA of the linked-shop application
+        run: npm run qa:vendeur
 
       # Always: a red QA run must still show the screenshots that explain why.
       - name: Upload QA screenshots

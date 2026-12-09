@@ -13,6 +13,7 @@ import type {
   Settings,
   Variant,
 } from '@/domain/types'
+import { isVendeur } from '@/lib/role'
 
 import { getDb, SETTINGS_KEY } from './db'
 import { outboxItem } from './outbox'
@@ -355,6 +356,9 @@ export async function addClosing(input: {
 }
 
 export async function saveProduct(product: Product, variants: Variant[]): Promise<void> {
+  // The linked shop's catalogue belongs to the owner: the vendeur app mirrors
+  // it and must never enqueue a product or a variant of its own.
+  if (isVendeur()) throw new Error('Le catalogue du vendeur est en lecture seule.')
   const db = await getDb()
   const tx = db.transaction(['products', 'variants', 'outbox'], 'readwrite')
   tx.objectStore('products').put(product)
@@ -376,6 +380,7 @@ export async function saveProduct(product: Product, variants: Variant[]): Promis
 }
 
 export async function deleteProduct(productId: string): Promise<void> {
+  if (isVendeur()) throw new Error('Le catalogue du vendeur est en lecture seule.')
   const db = await getDb()
   const tx = db.transaction(['products', 'variants', 'outbox'], 'readwrite')
   tx.objectStore('products').delete(productId)

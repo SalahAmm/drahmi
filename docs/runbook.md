@@ -6,14 +6,15 @@
 
 ## Surfaces
 
-| Surface        | URL                                                         |
-| -------------- | ----------------------------------------------------------- |
-| Application    | https://drahmi-kappa.vercel.app                             |
-| Alias Git main | https://drahmi-git-main-salahs-projects-3d6de3d3.vercel.app |
-| Projet Vercel  | https://vercel.com/salahs-projects-3d6de3d3/drahmi          |
-| Base Supabase  | https://supabase.com/dashboard/project/azhxiusqgtnzksrzommo |
-| Dépôt GitHub   | https://github.com/SalahAmm/drahmi                          |
-| Santé          | https://drahmi-kappa.vercel.app/api/health                  |
+| Surface                 | URL                                                              |
+| ----------------------- | ---------------------------------------------------------------- |
+| Application             | https://drahmi-kappa.vercel.app                                  |
+| Vendeur (boutique liée) | projet Vercel `drahmi-vendeur` (même dépôt, `VITE_ROLE=vendeur`) |
+| Alias Git main          | https://drahmi-git-main-salahs-projects-3d6de3d3.vercel.app      |
+| Projet Vercel           | https://vercel.com/salahs-projects-3d6de3d3/drahmi               |
+| Base Supabase           | https://supabase.com/dashboard/project/azhxiusqgtnzksrzommo      |
+| Dépôt GitHub            | https://github.com/SalahAmm/drahmi                               |
+| Santé                   | https://drahmi-kappa.vercel.app/api/health                       |
 
 ## Environnements
 
@@ -23,6 +24,7 @@
 | Preview               | `shop_id` du compte de test `staging@drahmi.dz`       | Tests E2E et vérifications avant production |
 | Development (Vercel)  | local-first, sans cloud                               | `vercel dev`                                |
 | Local (`npm run dev`) | `.env.local` (production) ou local si variables vides | Développement ; `npm run qa` force le local |
+| Vendeur (Vercel)      | `shop_id` du compte lié, même base                    | Uniquement l'iPhone de l'employé            |
 
 **Règle d'or :** ne jamais lancer un test destructif avec les identifiants de
 production. Les tests de ventes, clôtures et restaurations utilisent le compte
@@ -44,8 +46,8 @@ Git (« couldn't find a Git account for the commit author »).
 ## Sauvegardes
 
 - **Automatique :** GitHub Actions `backup.yml`, chaque nuit, export JSON des
-  tables publiques via PostgREST. Artifact privé conservé 30 jours. Secrets
-  `SUPABASE_URL` et `SUPABASE_SERVICE_ROLE_KEY` dans GitHub → Settings → Secrets.
+  tables publiques via PostgREST (toutes les boutiques, `shop_links` inclus). Artifact privé conservé
+  30 jours. Secrets `SUPABASE_URL` et `SUPABASE_SERVICE_ROLE_KEY` dans GitHub → Settings → Secrets.
 - **Locale :** `D:\Drahmi\.backups\*.json` (gitignoré), créée avant toute
   migration ou opération risquée.
 - **Supabase :** sauvegardes quotidiennes du plan ; ne pas en dépendre seul.
@@ -59,6 +61,44 @@ Git (« couldn't find a Git account for the commit author »).
 3. **Base complète** : partir du dernier artifact JSON, vérifier les compteurs,
    restaurer dans un projet Supabase vide (migrations + seed + copie des lignes
    avec `shop_id` d'origine), puis pointer l'app dessus. Tester sur Preview avant.
+
+## Deuxième boutique (boutique liée)
+
+Un employé vend dans un second magasin sur une **application séparée**, sans voir la Fayda, le prix d'achat, la Caisse ni les Bilans. Le propriétaire lit ses tickets dans l'onglet « Boutique 2 ». Décision et raisons : [ADR 0010](./adr/0010-boutique-liee-vendeur.md).
+
+**Invariants à ne jamais casser :**
+
+1. La boutique liée **ne contient aucun prix d'achat** : pas de lignes `variants`, `sale_lines.cost_da` nul. C'est ce qui garantit qu'aucun coût ne peut fuir, même avec la clé `anon`.
+2. Le propriétaire **n'écrit pas** dans la boutique liée par PostgREST ; le seul chemin d'écriture est le RPC `collect_linked_payment()`.
+3. Le projet Vercel « drahmi » (propriétaire) ne porte **jamais** `VITE_ROLE` ; le projet « drahmi-vendeur » ne porte **jamais** les identifiants du propriétaire.
+4. Sans `shop_links`, l'application du propriétaire est identique à avant : trois onglets.
+
+**Mise en place (une fois) :**
+
+1. Appliquer `supabase/migrations/006_linked_shop.sql` (additive, rejouable). Sauvegarde nocturne verte au préalable.
+2. Générer le hash du code d'accès de l'employé : `node scripts/hash-pin.mjs <6 chiffres>`.
+3. Provisionner, avec la clé service role en variable d'environnement :
+
+   ```bash
+   SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... \
+   OWNER_EMAIL=boutique@drahmi.dz \
+   LINKED_EMAIL=vendeur@drahmi.dz LINKED_PASSWORD='...' \
+   LINKED_LABEL='Boutique 2' LINKED_PIN_HASH='pbkdf2$sha256$...' \
+   npm run provision:linked
+   ```
+
+4. Créer le projet Vercel `drahmi-vendeur` depuis le même dépôt, et y mettre **uniquement** : `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_ROLE=vendeur`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `SHOP_EMAIL`/`SHOP_PASSWORD`/`ACCESS_CODE_HASH` du compte lié, et éventuellement `VITE_DEFAULT_LANGUAGE=ar`.
+5. Vérifier avant d'installer :
+
+   ```bash
+   SUPABASE_URL=... SUPABASE_ANON_KEY=... \
+   OWNER_EMAIL=... OWNER_PASSWORD=... LINKED_EMAIL=... LINKED_PASSWORD=... \
+   WRITE_PROBE=1 npm run verify:linked
+   ```
+
+6. Installer le vendeur sur l'iPhone de l'employé, **premier déverrouillage en ligne** (le catalogue n'arrive qu'avec une session), puis une vente d'essai visible dans l'onglet « Boutique 2 ».
+
+**Retour arrière :** supprimer la ligne `shop_links` (`delete from public.shop_links where linked_id = '<uid vendeur>'`) fait disparaître l'onglet au prochain lancement ; supprimer le projet Vercel `drahmi-vendeur` arrête l'application de l'employé ; `drop function public.linked_catalogue(); drop function public.linked_shop_id(); drop table public.shop_links;` et les policies `*_select_linked` achèvent le nettoyage. Aucune donnée de la boutique principale n'est touchée.
 
 ## Changer le code d’accès
 
@@ -86,6 +126,9 @@ node scripts/hash-pin.mjs <6 chiffres>
   `SUPABASE_SERVICE_ROLE_KEY` (Supabase → Settings → API), puis redéployer.
 - **Perte de téléphone** : révoquer la session Supabase (Auth → Users → sign out),
   changer le mot de passe boutique et le code d'accès, puis réinstaller.
+- **Perte du téléphone du vendeur** : révoquer sa session Supabase, changer son mot de passe et son
+  code d'accès (`shop_credentials` pour son email), supprimer la ligne `shop_links` si la boutique doit
+  être détachée, puis réinstaller l'application vendeur.
 
 ## Monitoring
 
@@ -95,9 +138,15 @@ node scripts/hash-pin.mjs <6 chiffres>
 
 ## Limites connues
 
-- Un seul opérateur / un seul compte boutique ; pas de multi-appareils simultané.
+- Un opérateur par boutique ; la boutique liée est une seconde application, pas un second onglet du
+  téléphone du propriétaire.
 - Pas de PITR base (plan gratuit) : la sauvegarde JSON nocturne est la protection.
 - L'échange de taille trace l'événement par une note de vente, pas par une table
   d'audit complète.
 - Le branch protection GitHub est indisponible sur un dépôt privé gratuit ; la CI
   et la revue de code sont les garde-fous.
+- **Boutique liée :** l'employé n'a **aucun total** (ni jour, ni mois), aucune Fayda, aucun Prix
+  d'achat, aucune Caisse, aucun Bilan ; il n'a ni clôture ni remboursement (l'argent qui sort reste au
+  propriétaire) ; le propriétaire lit ses tickets mais ne peut rien modifier ; son miroir du catalogue
+  se rafraîchit à l'ouverture, au retour du réseau et toutes les cinq minutes, donc un prix modifié peut
+  vivre quelques minutes côté employé.
