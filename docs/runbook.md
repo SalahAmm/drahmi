@@ -6,15 +6,15 @@
 
 ## Surfaces
 
-| Surface                 | URL                                                              |
-| ----------------------- | ---------------------------------------------------------------- |
-| Application             | https://drahmi-kappa.vercel.app                                  |
+| Surface                 | URL                                                                                        |
+| ----------------------- | ------------------------------------------------------------------------------------------ |
+| Application             | https://drahmi-kappa.vercel.app                                                            |
 | Vendeur (boutique liée) | https://drahmi-vendeur.vercel.app (projet Vercel `drahmi-vendeur`, connecté au même dépôt) |
-| Alias Git main          | https://drahmi-git-main-salahs-projects-3d6de3d3.vercel.app      |
-| Projet Vercel           | https://vercel.com/salahs-projects-3d6de3d3/drahmi               |
-| Base Supabase           | https://supabase.com/dashboard/project/azhxiusqgtnzksrzommo      |
-| Dépôt GitHub            | https://github.com/SalahAmm/drahmi                               |
-| Santé                   | https://drahmi-kappa.vercel.app/api/health                       |
+| Alias Git main          | https://drahmi-git-main-salahs-projects-3d6de3d3.vercel.app                                |
+| Projet Vercel           | https://vercel.com/salahs-projects-3d6de3d3/drahmi                                         |
+| Base Supabase           | https://supabase.com/dashboard/project/azhxiusqgtnzksrzommo                                |
+| Dépôt GitHub            | https://github.com/SalahAmm/drahmi                                                         |
+| Santé                   | https://drahmi-kappa.vercel.app/api/health                                                 |
 
 ## Environnements
 
@@ -99,6 +99,8 @@ Un employé vend dans un second magasin sur une **application séparée**, sans 
 6. Installer le vendeur sur l'iPhone de l'employé, **premier déverrouillage en ligne** (le catalogue n'arrive qu'avec une session), puis une vente d'essai visible dans l'onglet « Boutique 2 ».
 
 **Retour arrière :** supprimer la ligne `shop_links` (`delete from public.shop_links where linked_id = '<uid vendeur>'`) fait disparaître l'onglet au prochain lancement ; supprimer le projet Vercel `drahmi-vendeur` arrête l'application de l'employé ; `drop function public.linked_catalogue(); drop function public.linked_shop_id(); drop table public.shop_links;` et les policies `*_select_linked` achèvent le nettoyage. Aucune donnée de la boutique principale n'est touchée.
+
+**Changer le code d'accès de l'employé :** régénérer le hash (`node scripts/hash-pin.mjs <6 chiffres>`), puis (1) mettre à jour la ligne `shop_credentials` de son email, (2) mettre à jour `ACCESS_CODE_HASH` du projet `drahmi-vendeur` et redéployer. Le serveur refuse immédiatement l'ancien code. **Appareil déjà déverrouillé avec l'ancien code :** il garde un vérificateur hors-ligne et n'acceptera pas le nouveau code (le contrôle local passe avant le réseau) ; supprimer l'icône de l'écran d'accueil (cela efface les données de l'application), puis la réinstaller depuis Safari — le nouveau code devient le seul valable.
 
 ## Changer le code d’accès
 
