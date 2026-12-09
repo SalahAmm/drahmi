@@ -2,7 +2,6 @@ import { CloudOffIcon, RefreshCwIcon } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { FilterTabs, MoneyDual, SectionLabel } from '@/components/controls'
-import { toastManager } from '@/components/ui/toast'
 import { formatTime, rangeFor } from '@/domain/dates'
 import { buildSaleViews } from '@/domain/metrics'
 import { formatDa } from '@/domain/money'
@@ -36,10 +35,8 @@ export function LinkedShopScreen() {
   const stale = useLinkedShopStore((state) => state.stale)
   const error = useLinkedShopStore((state) => state.error)
   const refresh = useLinkedShopStore((state) => state.refresh)
-  const collect = useLinkedShopStore((state) => state.collect)
 
   const [period, setPeriod] = useState<LinkedPeriod>('today')
-  const [collecting, setCollecting] = useState<{ id: string; resteDa: number } | null>(null)
   const range = useMemo(
     () => rangeFor(period, settings.dayStartHour),
     [period, settings.dayStartHour],
@@ -88,17 +85,6 @@ export function LinkedShopScreen() {
   const pending = loading && snapshot === null
   const failed = error && snapshot === null
   const showContent = !failed && (snapshot !== null || pending)
-
-  const confirmCollect = async () => {
-    if (!collecting) return
-    const target = collecting
-    setCollecting(null)
-    const collected = await collect(target.id, target.resteDa, { from, to })
-    toastManager.add({
-      title: collected ? t('linked.collectedOk') : t('toast.error'),
-      type: collected ? 'success' : 'error',
-    })
-  }
 
   return (
     <div className="flex flex-col gap-5 px-4 pb-6 pt-4">
@@ -235,58 +221,14 @@ export function LinkedShopScreen() {
                     </div>
 
                     {view.resteDa > 0 && (
-                      <div className="mt-2 flex flex-wrap items-center gap-2">
-                        <span className="inline-flex items-center gap-1 rounded-full bg-capital-soft px-2.5 py-1 text-[0.625rem] font-semibold tabular-nums text-capital">
-                          {t('linked.remaining')} {formatDa(view.resteDa)}
-                        </span>
-                        {/* Never collect from a stale window: the employee may
-                            already have taken the cash while we were offline. */}
-                        {!stale && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setCollecting({ id: view.sale.id, resteDa: view.resteDa })
-                            }
-                            className="min-h-10 rounded-full bg-fayda-soft px-3 text-[0.625rem] font-semibold text-fayda"
-                          >
-                            {t('linked.collect')}
-                          </button>
-                        )}
-                      </div>
+                      <p className="mt-2 inline-flex items-center gap-1 rounded-full bg-capital-soft px-2.5 py-1 text-[0.625rem] font-semibold tabular-nums text-capital">
+                        {t('linked.remaining')} {formatDa(view.resteDa)}
+                      </p>
                     )}
                   </li>
                 )
               })}
             </ul>
-
-            {collecting && (
-              <div
-                role="dialog"
-                aria-label={t('linked.collect')}
-                className="rounded-2xl bg-card p-4 shadow-card"
-              >
-                <p className="text-body font-semibold">{t('linked.collect')}</p>
-                <p className="mt-1 text-caption text-muted-foreground">
-                  {t('linked.remaining')} · {formatDa(collecting.resteDa)}
-                </p>
-                <div className="mt-3 flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setCollecting(null)}
-                    className="min-h-11 flex-1 rounded-xl bg-secondary text-caption font-semibold"
-                  >
-                    {t('common.cancel')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void confirmCollect()}
-                    className="min-h-11 flex-1 rounded-xl bg-primary text-caption font-semibold text-primary-foreground"
-                  >
-                    {t('common.confirm')}
-                  </button>
-                </div>
-              </div>
-            )}
           </section>
         </>
       )}

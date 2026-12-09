@@ -119,8 +119,9 @@ try {
   const nav = page.getByRole('navigation', { name: 'Navigation principale' })
   await nav.waitFor({ timeout: 15_000 })
 
-  check(await page.getByRole('button', { name: /Vendre/ }).isVisible(), 'one Vendre tab')
-  for (const label of ['Journal', 'Bilans', 'Réglages']) {
+  check(await page.getByRole('button', { name: /Vendre/ }).isVisible(), 'Vendre tab')
+  check(await page.getByRole('button', { name: /Mes ventes/ }).isVisible(), 'Mes ventes tab')
+  for (const label of ['Bilans', 'Réglages']) {
     check((await page.getByRole('button', { name: label }).count()) === 0, `no ${label} surface`)
   }
 
@@ -130,9 +131,12 @@ try {
   )
 
   // The whole rendered text must stay free of every money term of the owner app.
-  const text = await page.evaluate(() => document.body.innerText)
-  const leak = text.match(FORBIDDEN)
-  check(leak === null, `no forbidden money term${leak ? ` (found “${leak[0]}”)` : ''}`)
+  const checkNoMoney = async (area) => {
+    const text = await page.evaluate(() => document.body.innerText)
+    const leak = text.match(FORBIDDEN)
+    check(leak === null, `no forbidden money term on ${area}${leak ? ` (found “${leak[0]}”)` : ''}`)
+  }
+  await checkNoMoney('Vendre')
 
   const geometry = await page.evaluate(() => {
     const root = document.documentElement
@@ -148,6 +152,12 @@ try {
   check(geometry.minButton >= 44, `tap targets ≥ 44 px (min ${geometry.minButton}px)`)
 
   await screenshot(page, 'vendeur-01-catalogue')
+
+  // His own sales list: tickets only, never a total.
+  await page.getByRole('button', { name: /Mes ventes/ }).click()
+  await page.waitForTimeout(800)
+  await checkNoMoney('Mes ventes')
+  await screenshot(page, 'vendeur-03-sales')
 
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.waitForTimeout(300)

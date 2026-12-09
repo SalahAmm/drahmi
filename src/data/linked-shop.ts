@@ -261,35 +261,3 @@ export function clearLinkedCache(): void {
     // ignore
   }
 }
-
-/**
- * Collects the remaining balance of one linked-shop sale.
- *
- * This is the single write the owner application performs on the linked shop,
- * and it goes through `collect_linked_payment()`, which validates the shop, the
- * sale and the amount in SQL. A direct insert is not granted by RLS at all.
- * Returns `false` on every failure: the caller only refreshes on success.
- */
-export async function collectLinkedPayment(saleId: string, amountDa: number): Promise<boolean> {
-  if (!isUuid(saleId)) return false
-  if (!Number.isInteger(amountDa) || amountDa <= 0) return false
-  const url = baseUrl()
-  if (!url) return false
-  const session = await getSession(url).catch(() => null)
-  if (!session) return false
-
-  try {
-    const response = await fetchWithTimeout(`${url}/rest/v1/rpc/collect_linked_payment`, {
-      method: 'POST',
-      headers: {
-        apikey: import.meta.env.VITE_SUPABASE_ANON_KEY ?? '',
-        authorization: `Bearer ${session.access_token}`,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({ p_sale_id: saleId, p_amount_da: amountDa }),
-    })
-    return response.ok
-  } catch {
-    return false
-  }
-}

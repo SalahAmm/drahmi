@@ -14,7 +14,6 @@ vi.mock('@/data/adapter', async (importOriginal) => {
 
 import {
   clearLinkedCache,
-  collectLinkedPayment,
   fetchLinkedShop,
   fetchLinkedSnapshot,
   readLinkedCache,
@@ -243,29 +242,5 @@ describe('linked-shop cache', () => {
       }),
     )
     expect(readLinkedCache()).toBeNull()
-  })
-})
-
-describe('collectLinkedPayment', () => {
-  it('goes through the vetted RPC with integer dinars', async () => {
-    adapter.fetchWithTimeout.mockResolvedValue(jsonResponse('payment-id'))
-
-    await expect(collectLinkedPayment(SALE_ID, 18_000)).resolves.toBe(true)
-    const [url, init] = adapter.fetchWithTimeout.mock.calls[0] as [string, RequestInit]
-    expect(String(url)).toContain('/rest/v1/rpc/collect_linked_payment')
-    expect(JSON.parse(String(init.body))).toEqual({ p_sale_id: SALE_ID, p_amount_da: 18_000 })
-  })
-
-  it('never calls the network for an invalid amount or id', async () => {
-    await expect(collectLinkedPayment(SALE_ID, 0)).resolves.toBe(false)
-    await expect(collectLinkedPayment(SALE_ID, -5_000)).resolves.toBe(false)
-    await expect(collectLinkedPayment(SALE_ID, 12.5)).resolves.toBe(false)
-    await expect(collectLinkedPayment('s1"', 18_000)).resolves.toBe(false)
-    expect(adapter.fetchWithTimeout).not.toHaveBeenCalled()
-  })
-
-  it('reports a refusal from the cloud', async () => {
-    adapter.fetchWithTimeout.mockResolvedValue(jsonResponse({ code: '22023' }, 400))
-    await expect(collectLinkedPayment(SALE_ID, 18_000)).resolves.toBe(false)
   })
 })

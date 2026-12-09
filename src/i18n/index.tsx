@@ -523,6 +523,7 @@ const fr = {
 
   // --- Boutique liée (deuxième magasin, vendeur) ---------------------------
   'nav.linked': 'Boutique 2',
+  'nav.sales': 'Mes ventes',
   'linked.title': 'Boutique 2',
   'linked.subtitle': 'Les ventes de cette boutique, séparées de la vôtre.',
   'linked.empty': 'Aucune vente sur cette période.',
@@ -542,6 +543,9 @@ const fr = {
   'linked.readOnly': 'Lecture seule',
   'linked.collect': 'Encaisser le reste',
   'linked.collectedOk': 'Reste encaissé',
+  'vendeur.salesTitle': 'Mes ventes',
+  'vendeur.salesHint': 'Vos tickets, sans total ni marge.',
+  'vendeur.salesEmpty': 'Aucune vente sur cette période.',
   'vendeur.catalogPending': 'Catalogue en cours de chargement…',
   'vendeur.catalogPendingHint': 'Connectez l’iPhone à internet une première fois.',
   'vendeur.catalogRetry': 'Réessayer',
@@ -1060,6 +1064,7 @@ const ar: Record<CopyKey, string> = {
 
   // --- Boutique liée (deuxième magasin, vendeur) ---------------------------
   'nav.linked': 'المحل 2',
+  'nav.sales': 'مبيعاتي',
   'linked.title': 'المحل 2',
   'linked.subtitle': 'مبيعات هذا المحل، منفصلة عن محلك.',
   'linked.empty': 'لا مبيعات في هذه الفترة.',
@@ -1078,6 +1083,9 @@ const ar: Record<CopyKey, string> = {
   'linked.readOnly': 'قراءة فقط',
   'linked.collect': 'تحصيل الباقي',
   'linked.collectedOk': 'تم تحصيل الباقي',
+  'vendeur.salesTitle': 'مبيعاتي',
+  'vendeur.salesHint': 'تذاكرك، بدون مجاميع ولا أرباح.',
+  'vendeur.salesEmpty': 'لا مبيعات في هذه الفترة.',
   'vendeur.catalogPending': 'جاري تحميل المنتجات…',
   'vendeur.catalogPendingHint': 'اتصل بالإنترنت مرة واحدة للبدء.',
   'vendeur.catalogRetry': 'إعادة المحاولة',

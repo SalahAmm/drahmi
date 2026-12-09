@@ -104,7 +104,7 @@ describe('AppShell roles', () => {
     expect(screen.getByRole('button', { name: /Bilans/ })).toBeInTheDocument()
   })
 
-  it('gives the vendeur one tab and no settings', () => {
+  it('gives the vendeur his two tabs and no settings', () => {
     role.vendeur = true
     useLinkedShopStore.setState({
       link: { id: 'linked-shop', label: 'Boutique 2', shopName: null },
@@ -113,7 +113,7 @@ describe('AppShell roles', () => {
     renderShell()
 
     expect(screen.getByRole('button', { name: /Vendre/ })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Journal/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Mes ventes/ })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Bilans/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Boutique 2/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Réglages' })).not.toBeInTheDocument()

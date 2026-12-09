@@ -22,6 +22,12 @@ import { ErrorBoundary } from './ErrorBoundary'
 const LazyJournal = lazy(() =>
   import('@/features/journal/JournalScreen').then((module) => ({ default: module.JournalScreen })),
 )
+/** The linked shop's salesman: his own tickets, never a total. */
+const LazyVendeurSales = lazy(() =>
+  import('@/features/journal/VendeurSalesScreen').then((module) => ({
+    default: module.VendeurSalesScreen,
+  })),
+)
 const LazyInsights = lazy(() =>
   import('@/features/insights/InsightsScreen').then((module) => ({
     default: module.InsightsScreen,
@@ -47,6 +53,7 @@ function preloadSettings(): void {
 // re-render an entire screen and its metrics/charts.
 const SellTab = memo(SellScreen)
 const JournalTab = memo(LazyJournal)
+const VendeurSalesTab = memo(LazyVendeurSales)
 const InsightsTab = memo(LazyInsights)
 const LinkedTab = memo(LazyLinked)
 
@@ -94,7 +101,13 @@ function SettingsSkeleton() {
  */
 function useTabs(): TabItem[] {
   const linked = useLinkedShopStore((state) => state.link)
-  if (isVendeur()) return [{ id: 'sell', icon: ShoppingBagIcon, key: 'nav.sell' }]
+  if (isVendeur()) {
+    // The salesman gets the counter and his own tickets. No Bilans, no gear.
+    return [
+      { id: 'sell', icon: ShoppingBagIcon, key: 'nav.sell' },
+      { id: 'journal', icon: ReceiptTextIcon, key: 'nav.sales' },
+    ]
+  }
 
   return [
     { id: 'sell', icon: ShoppingBagIcon, key: 'nav.sell' },
@@ -173,7 +186,7 @@ export function AppShell() {
         {mounted.journal && (
           <div hidden={tab !== 'journal'}>
             <Suspense fallback={<TabSkeleton />}>
-              <JournalTab />
+              {vendeur ? <VendeurSalesTab /> : <JournalTab />}
             </Suspense>
           </div>
         )}

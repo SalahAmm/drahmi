@@ -33,7 +33,6 @@ Drahmi fonctionne déjà **100 % hors-ligne** sur l'iPhone (mode local, code `12
 | `004_shop_credentials.sql`       | code d'accès changeable                   | table `shop_credentials` lue par `/api/verify-pin` et `/api/change-pin`                                                  |
 | `005_categories_and_family.sql`  | catégories et instantané de catégorie     | retire le `check` de `products.family`, ajoute `shop_settings.categories` (`jsonb`) et `sale_lines.category_id` (`text`) |
 | `006_linked_shop.sql`            | boutique liée (vendeur)                   | `shop_links`, `linked_shop_id()`, `linked_catalogue()` (sans prix d'achat), policies `select` additives                  |
-| `007_collect_linked_payment.sql` | encaissement d'un reste (optionnel)       | RPC `collect_linked_payment()` : seul chemin d'écriture du propriétaire dans la boutique liée                            |
 
 **La migration `005` doit être exécutée avant le déploiement de la version qui introduit les catégories.** Sans elle, l'application locale continue de fonctionner (ventes, caisse, bilans, filtres), mais **chaque écriture de réglages** (le client envoie la liste des catégories dès qu'il en a une) et **chaque nouvelle ligne de vente** restent en file d'attente (PostgREST refuse les colonnes `shop_settings.categories` / `sale_lines.category_id` inconnues) ; l'outbox les rejoue et rien n'est perdu. L'erreur est visible dans **Réglages → Synchronisation**. Après exécution, touchez **Synchroniser** : la file repart sans perte. Les lignes de vente anciennes n'ont pas d'instantané de catégorie : elles retombent sur la catégorie actuelle du produit puis sur l'emblème, sans migration de données.
 
@@ -86,7 +85,7 @@ Copiez la ligne `pbkdf2$sha256$...` dans `ACCESS_CODE_HASH`. Ce hash n'est jamai
 
 Une application séparée pour l'employé d'un second magasin, sur la **même base**. Procédure complète et retour arrière : [docs/runbook.md](./docs/runbook.md).
 
-1. Appliquer `006_linked_shop.sql` (puis `007_collect_linked_payment.sql` si vous voulez encaisser les restes).
+1. Appliquer `006_linked_shop.sql`.
 2. Créer le compte de l'employé et le lien :
    `OWNER_EMAIL=… LINKED_EMAIL=… LINKED_PASSWORD=… LINKED_PIN_HASH=… npm run provision:linked`.
 3. Nouveau projet Vercel **drahmi-vendeur** (même dépôt) avec `VITE_ROLE=vendeur` et **ses propres** identifiants ; jamais ceux du propriétaire.

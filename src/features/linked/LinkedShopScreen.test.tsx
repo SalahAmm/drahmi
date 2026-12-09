@@ -1,10 +1,8 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { DEFAULT_SETTINGS } from '@/data/seed'
-import { rangeFor } from '@/domain/dates'
 import type { LinkedShop, LinkedSnapshot } from '@/data/linked-shop'
+import { DEFAULT_SETTINGS } from '@/data/seed'
 import { I18nProvider } from '@/i18n'
 import { useAppStore } from '@/state/store'
 
@@ -17,7 +15,6 @@ export interface MockState {
   stale: boolean
   error: boolean
   refresh: ReturnType<typeof vi.fn>
-  collect: ReturnType<typeof vi.fn>
 }
 
 const store = vi.hoisted(() => ({ state: null as unknown as MockState }))
@@ -104,7 +101,6 @@ beforeEach(() => {
     stale: false,
     error: false,
     refresh: vi.fn().mockResolvedValue(undefined),
-    collect: vi.fn().mockResolvedValue(true),
   }
 })
 
@@ -146,22 +142,5 @@ describe('LinkedShopScreen', () => {
     renderScreen()
 
     expect(screen.getByText(/Aucune vente sur cette période/)).toBeInTheDocument()
-  })
-
-  it('collects the reste through a confirm step', async () => {
-    const user = userEvent.setup()
-    renderScreen()
-
-    await user.click(screen.getByRole('button', { name: /Encaisser le reste/ }))
-    expect(screen.getByRole('dialog', { name: /Encaisser le reste/ })).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: 'Confirmer' }))
-    const today = rangeFor('today', DEFAULT_SETTINGS.dayStartHour)
-    await waitFor(() =>
-      expect(store.state.collect).toHaveBeenCalledWith('s1', 18_000, {
-        from: today.from,
-        to: today.to,
-      }),
-    )
   })
 })

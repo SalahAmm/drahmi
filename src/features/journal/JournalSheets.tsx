@@ -274,11 +274,20 @@ export function SaleDetailSheet({
   open,
   saleId,
   onClose,
+  mode = 'owner',
 }: {
   open: boolean
   saleId: string | null
   onClose: () => void
+  /**
+   * `vendeur` is the linked shop's salesman: same sale detail, but no purchase
+   * price, no Fayda and no refund (money out stays with the owner). Everything
+   * a sale needs on the counter stays: collect a reste, exchange a size, mark
+   * delivered, delete a sale entered by mistake, restore it.
+   */
+  mode?: 'owner' | 'vendeur'
 }) {
+  const vendeur = mode === 'vendeur'
   const { t, lang } = useI18n()
   const sales = useAppStore((state) => state.sales)
   const lines = useAppStore((state) => state.lines)
@@ -486,7 +495,7 @@ export function SaleDetailSheet({
                 tone="danger"
               />
             )}
-            {view.costPending && !view.canceled && (
+            {!vendeur && view.costPending && !view.canceled && (
               <StatusChip label={t('sheet.costPending')} tone="warning" />
             )}
             {!view.canceled && view.resteDa === 0 && (
@@ -521,25 +530,26 @@ export function SaleDetailSheet({
                     {sizeText(line.sizeLabel)} · {line.qty} × {formatDa(line.unitPriceDa)}
                     {line.discountDa > 0 ? ` · −${formatDa(line.discountDa)}` : ''}
                   </p>
-                  {line.costDa == null ? (
-                    view.canceled ? null : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCostLineId(line.id)
-                          setCostDigits('')
-                          setPanel('cost')
-                        }}
-                        className="mt-1 text-[0.625rem] font-semibold text-capital underline underline-offset-2"
-                      >
-                        {t('journal.resolveCost')}
-                      </button>
-                    )
-                  ) : (
-                    <p className="mt-0.5 text-[0.625rem] text-faint-foreground">
-                      {t('journal.costHint')} {formatDa(line.costDa)}
-                    </p>
-                  )}
+                  {!vendeur &&
+                    (line.costDa == null ? (
+                      view.canceled ? null : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCostLineId(line.id)
+                            setCostDigits('')
+                            setPanel('cost')
+                          }}
+                          className="mt-1 text-[0.625rem] font-semibold text-capital underline underline-offset-2"
+                        >
+                          {t('journal.resolveCost')}
+                        </button>
+                      )
+                    ) : (
+                      <p className="mt-0.5 text-[0.625rem] text-faint-foreground">
+                        {t('journal.costHint')} {formatDa(line.costDa)}
+                      </p>
+                    ))}
                 </div>
                 <span className="text-caption font-semibold tabular-nums">
                   {formatDa(line.unitPriceDa * line.qty - line.discountDa)}
@@ -556,17 +566,21 @@ export function SaleDetailSheet({
               value={formatDa(view.resteDa)}
               tone={view.resteDa > 0 ? 'warning' : 'default'}
             />
-            <div className="my-1 h-px bg-hairline" />
-            <Row
-              label={t('sheet.margin')}
-              value={
-                view.costPending
-                  ? t('sheet.costPending')
-                  : `${view.marginDa >= 0 ? '+' : '−'}${formatDa(Math.abs(view.marginDa))} (${formatPct(view.marginPct)})`
-              }
-              tone={view.costPending ? 'warning' : view.marginDa < 0 ? 'danger' : 'success'}
-              strong
-            />
+            {!vendeur && (
+              <>
+                <div className="my-1 h-px bg-hairline" />
+                <Row
+                  label={t('sheet.margin')}
+                  value={
+                    view.costPending
+                      ? t('sheet.costPending')
+                      : `${view.marginDa >= 0 ? '+' : '−'}${formatDa(Math.abs(view.marginDa))} (${formatPct(view.marginPct)})`
+                  }
+                  tone={view.costPending ? 'warning' : view.marginDa < 0 ? 'danger' : 'success'}
+                  strong
+                />
+              </>
+            )}
           </div>
 
           {view.payments.length > 0 && (
@@ -705,54 +719,60 @@ export function SaleDetailSheet({
                 )}
               </AnimatePresence>
 
-              <button
-                type="button"
-                onClick={() => setPanel(panel === 'refund' ? null : 'refund')}
-                className="h-12 w-full rounded-xl bg-perte-soft text-caption font-semibold text-perte"
-              >
-                {t('journal.refund')}
-              </button>
+              {!vendeur && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setPanel(panel === 'refund' ? null : 'refund')}
+                    className="h-12 w-full rounded-xl bg-perte-soft text-caption font-semibold text-perte"
+                  >
+                    {t('journal.refund')}
+                  </button>
 
-              <AnimatePresence initial={false}>
-                {panel === 'refund' && (
-                  <AnimatePresencePanel>
-                    <p className="text-caption font-semibold">{t('journal.refundReason')}</p>
-                    <div className="flex flex-wrap gap-2">
-                      {REFUND_REASONS.map((item) => (
+                  <AnimatePresence initial={false}>
+                    {panel === 'refund' && (
+                      <AnimatePresencePanel>
+                        <p className="text-caption font-semibold">{t('journal.refundReason')}</p>
+                        <div className="flex flex-wrap gap-2">
+                          {REFUND_REASONS.map((item) => (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => setReason(item.id)}
+                              aria-pressed={reason === item.id}
+                              className={cn(
+                                'min-h-9 rounded-full px-3 text-caption font-semibold',
+                                reason === item.id
+                                  ? 'bg-perte text-white'
+                                  : 'bg-card text-foreground',
+                              )}
+                            >
+                              {t(item.key)}
+                            </button>
+                          ))}
+                        </div>
+                        <input
+                          value={refundNote}
+                          onChange={(event) => setRefundNote(event.target.value)}
+                          placeholder={t('journal.refundNote')}
+                          className="h-11 rounded-xl bg-card px-3 text-body outline-none"
+                        />
+                        <p className="text-[0.625rem] text-muted-foreground">
+                          {t('sheet.settleNow', { amount: formatDa(view.paidDa) })}
+                        </p>
                         <button
-                          key={item.id}
                           type="button"
-                          onClick={() => setReason(item.id)}
-                          aria-pressed={reason === item.id}
-                          className={cn(
-                            'min-h-9 rounded-full px-3 text-caption font-semibold',
-                            reason === item.id ? 'bg-perte text-white' : 'bg-card text-foreground',
-                          )}
+                          disabled={busy || !reason}
+                          onClick={() => void refund()}
+                          className="h-11 w-full rounded-xl bg-perte text-caption font-semibold text-white disabled:opacity-40"
                         >
-                          {t(item.key)}
+                          {t('journal.refundAndCancel')}
                         </button>
-                      ))}
-                    </div>
-                    <input
-                      value={refundNote}
-                      onChange={(event) => setRefundNote(event.target.value)}
-                      placeholder={t('journal.refundNote')}
-                      className="h-11 rounded-xl bg-card px-3 text-body outline-none"
-                    />
-                    <p className="text-[0.625rem] text-muted-foreground">
-                      {t('sheet.settleNow', { amount: formatDa(view.paidDa) })}
-                    </p>
-                    <button
-                      type="button"
-                      disabled={busy || !reason}
-                      onClick={() => void refund()}
-                      className="h-11 w-full rounded-xl bg-perte text-caption font-semibold text-white disabled:opacity-40"
-                    >
-                      {t('journal.refundAndCancel')}
-                    </button>
-                  </AnimatePresencePanel>
-                )}
-              </AnimatePresence>
+                      </AnimatePresencePanel>
+                    )}
+                  </AnimatePresence>
+                </>
+              )}
 
               {deleteBlocked === null ? (
                 <div className="flex flex-col gap-1">
@@ -819,32 +839,34 @@ export function SaleDetailSheet({
             </button>
           )}
 
-          <AnimatePresence initial={false}>
-            {panel === 'cost' && (
-              <AnimatePresencePanel>
-                <p className="text-caption font-semibold">{t('journal.costHint')}</p>
-                <div className="flex items-baseline justify-between rounded-xl bg-secondary/60 px-4 py-2.5">
-                  <span className="text-caption text-muted-foreground">{t('sheet.cost')}</span>
-                  <span className="text-h3 tabular-nums">
-                    {formatDa(digitsToAmount(costDigits))}
-                  </span>
-                </div>
-                <Numpad
-                  onDigit={(digit) =>
-                    setCostDigits((current) => (current === '0' ? digit : current + digit))
-                  }
-                  onBackspace={() => setCostDigits((current) => current.slice(0, -1))}
-                />
-                <button
-                  type="button"
-                  onClick={() => void saveCost()}
-                  className="h-11 w-full rounded-xl bg-primary text-caption font-semibold text-primary-foreground"
-                >
-                  {t('common.save')}
-                </button>
-              </AnimatePresencePanel>
-            )}
-          </AnimatePresence>
+          {!vendeur && (
+            <AnimatePresence initial={false}>
+              {panel === 'cost' && (
+                <AnimatePresencePanel>
+                  <p className="text-caption font-semibold">{t('journal.costHint')}</p>
+                  <div className="flex items-baseline justify-between rounded-xl bg-secondary/60 px-4 py-2.5">
+                    <span className="text-caption text-muted-foreground">{t('sheet.cost')}</span>
+                    <span className="text-h3 tabular-nums">
+                      {formatDa(digitsToAmount(costDigits))}
+                    </span>
+                  </div>
+                  <Numpad
+                    onDigit={(digit) =>
+                      setCostDigits((current) => (current === '0' ? digit : current + digit))
+                    }
+                    onBackspace={() => setCostDigits((current) => current.slice(0, -1))}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void saveCost()}
+                    className="h-11 w-full rounded-xl bg-primary text-caption font-semibold text-primary-foreground"
+                  >
+                    {t('common.save')}
+                  </button>
+                </AnimatePresencePanel>
+              )}
+            </AnimatePresence>
+          )}
         </DrawerPanel>
       </DrawerPopup>
     </Drawer>

@@ -2,7 +2,6 @@ import { create } from 'zustand'
 
 import {
   clearLinkedCache,
-  collectLinkedPayment,
   fetchLinkedShop,
   fetchLinkedSnapshot,
   readLinkedCache,
@@ -28,8 +27,6 @@ interface LinkedShopState {
   discovered: boolean
   loadLink: () => Promise<void>
   refresh: (range: LinkedRange) => Promise<void>
-  /** Collects a reste through the vetted RPC, then reloads the window. */
-  collect: (saleId: string, amountDa: number, range: LinkedRange) => Promise<boolean>
   reset: () => void
 }
 
@@ -102,13 +99,6 @@ export const useLinkedShopStore = create<LinkedShopState>()((set, get) => ({
     const cached = readLinkedCache()
     const keep = get().snapshot ?? (cached && cached.link.id === link.id ? cached.snapshot : null)
     set({ loading: false, stale: keep !== null, error: keep === null, snapshot: keep })
-  },
-
-  collect: async (saleId, amountDa, range) => {
-    if (!get().link) return false
-    const collected = await collectLinkedPayment(saleId, amountDa)
-    if (collected) await get().refresh(range)
-    return collected
   },
 
   reset: () => {

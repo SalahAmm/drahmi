@@ -75,7 +75,7 @@ Un employé vend dans un second magasin sur une **application séparée**, sans 
 
 **Mise en place (une fois) :**
 
-1. Appliquer `supabase/migrations/006_linked_shop.sql` puis `007_collect_linked_payment.sql` (rejouables, additives). Sauvegarde nocturne verte au préalable.
+1. Appliquer `supabase/migrations/006_linked_shop.sql` (additive, rejouable). Sauvegarde nocturne verte au préalable.
 2. Générer le hash du code d'accès de l'employé : `node scripts/hash-pin.mjs <6 chiffres>`.
 3. Provisionner, avec la clé service role en variable d'environnement :
 
@@ -145,9 +145,8 @@ node scripts/hash-pin.mjs <6 chiffres>
   d'audit complète.
 - Le branch protection GitHub est indisponible sur un dépôt privé gratuit ; la CI
   et la revue de code sont les garde-fous.
-- **Boutique liée :** l'employé n'a ni Journal, ni clôture, ni correction de ticket ; le propriétaire
-  voit ses tickets mais ne peut pas modifier une vente ; une vente encaissée depuis l'onglet
-  « Boutique 2 » n'apparaît pas dans le téléphone de l'employé (il n'a pas de liste) ; l'encaissement
-  porte toujours sur le reste complet, jamais sur une partie ; le miroir du catalogue se rafraîchit à
-  l'ouverture, au retour du réseau et toutes les cinq minutes, donc un prix modifié peut vivre quelques
-  minutes côté employé.
+- **Boutique liée :** l'employé n'a **aucun total** (ni jour, ni mois), aucune Fayda, aucun Prix
+  d'achat, aucune Caisse, aucun Bilan ; il n'a ni clôture ni remboursement (l'argent qui sort reste au
+  propriétaire) ; le propriétaire lit ses tickets mais ne peut rien modifier ; son miroir du catalogue
+  se rafraîchit à l'ouverture, au retour du réseau et toutes les cinq minutes, donc un prix modifié peut
+  vivre quelques minutes côté employé.
