@@ -205,19 +205,50 @@ describe('VendeurSalesScreen', () => {
     })
     renderScreen()
 
+    // The tab bar itself only offers today and the rolling week.
+    expect(screen.queryByRole('button', { name: /Ce mois/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Tout/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: fr('vendeur.viewsOptions') })).toBeInTheDocument()
+
     // Not in "Aujourd'hui"…
     expect(screen.queryByText('Matelas ancien')).not.toBeInTheDocument()
 
-    // …nor in "Ce mois": the sale predates the current month.
-    await user.click(screen.getByRole('button', { name: /Ce mois/ }))
-    expect(screen.queryByText('Matelas ancien')).not.toBeInTheDocument()
-
-    // "À encaisser" has no date limit, so the reste can still be collected.
+    // "À encaisser" has no date limit, so the reste can still be collected. It
+    // lives behind the options sheet and joins the tabs once chosen.
+    await user.click(screen.getByRole('button', { name: fr('vendeur.viewsOptions') }))
     await user.click(screen.getByRole('button', { name: /À encaisser/ }))
     expect(screen.getByText('Matelas ancien')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: /À encaisser/ })).toHaveLength(1)
 
     await user.click(screen.getByRole('button', { name: /Matelas ancien/ }))
     expect(screen.getByText(fr('journal.collectReste'), { exact: false })).toBeInTheDocument()
+  })
+
+  it('goes back to Aujourd’hui and drops the extra tab', async () => {
+    const user = userEvent.setup()
+    renderScreen()
+
+    await user.click(screen.getByRole('button', { name: fr('vendeur.viewsOptions') }))
+    await user.click(screen.getByRole('button', { name: /^Tout/ }))
+    expect(screen.getAllByRole('button', { name: /^Tout/ })).toHaveLength(1)
+
+    await user.click(screen.getByRole('button', { name: /Aujourd/ }))
+    expect(screen.queryByRole('button', { name: /^Tout/ })).not.toBeInTheDocument()
+  })
+
+  it('offers the wide views in the options sheet, without any money term', async () => {
+    const user = userEvent.setup()
+    renderScreen()
+
+    await user.click(screen.getByRole('button', { name: fr('vendeur.viewsOptions') }))
+
+    expect(screen.getByText(fr('vendeur.viewsTitle'))).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Ce mois/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /À encaisser/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Tout/ })).toBeInTheDocument()
+    expect(screen.queryByText(/Fayda/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Prix d.achat/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Caisse/)).not.toBeInTheDocument()
   })
 
   it('shows the whole history in Tout and only live debts in À encaisser', async () => {
@@ -229,12 +260,14 @@ describe('VendeurSalesScreen', () => {
     })
     renderScreen()
 
+    await user.click(screen.getByRole('button', { name: fr('vendeur.viewsOptions') }))
     await user.click(screen.getByRole('button', { name: /^Tout/ }))
 
     expect(screen.getByText('Ortho')).toBeInTheDocument()
     expect(screen.getByText('Matelas ancien')).toBeInTheDocument()
     expect(screen.getByText('Vente annulée')).toBeInTheDocument()
 
+    await user.click(screen.getByRole('button', { name: fr('vendeur.viewsOptions') }))
     await user.click(screen.getByRole('button', { name: /À encaisser/ }))
 
     expect(screen.getByText('Ortho')).toBeInTheDocument()
@@ -251,6 +284,7 @@ describe('VendeurSalesScreen', () => {
     useAppStore.setState({ payments: [{ ...PAYMENT, amountDa: 38_000 }] })
     renderScreen()
 
+    await user.click(screen.getByRole('button', { name: fr('vendeur.viewsOptions') }))
     await user.click(screen.getByRole('button', { name: /À encaisser/ }))
 
     expect(screen.getByText(fr('journal.noAvances'))).toBeInTheDocument()

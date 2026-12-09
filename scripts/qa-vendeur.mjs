@@ -162,6 +162,36 @@ try {
   await page.getByRole('button', { name: /Mes ventes/ }).click()
   await page.waitForTimeout(800)
   await checkNoMoney('Mes ventes')
+
+  // The tab bar stays minimal: today and the rolling week, nothing else.
+  check(
+    (await page.getByRole('button', { name: /Ce mois/ }).count()) === 0,
+    'no month tab on Mes ventes',
+  )
+  check(
+    (await page.getByRole('button', { name: /^Tout/ }).count()) === 0,
+    'no Tout tab on Mes ventes',
+  )
+  const optionsButton = page.getByRole('button', { name: /Autres vues/ })
+  check(await optionsButton.isVisible(), 'options button on Mes ventes')
+
+  // The wide views live in the options sheet, still free of money terms.
+  await optionsButton.click()
+  await page.waitForTimeout(700)
+  check(
+    (await page.getByRole('button', { name: /Ce mois/ }).count()) > 0,
+    'options sheet lists the wide views',
+  )
+  await checkNoMoney('options sheet')
+  await page.getByRole('button', { name: /^Tout/ }).click()
+  await page.waitForTimeout(500)
+  check(
+    (await page.getByRole('button', { name: /^Tout/ }).count()) === 1,
+    'a chosen wide view joins the tabs',
+  )
+  await page.getByRole('button', { name: /Aujourd/ }).click()
+  await page.waitForTimeout(400)
+
   await screenshot(page, 'vendeur-03-sales')
 
   await page.emulateMedia({ colorScheme: 'dark' })

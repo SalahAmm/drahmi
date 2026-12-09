@@ -1,19 +1,34 @@
+import { ListFilterIcon, XIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { ProductEmblem } from '@/components/brand'
 import { FilterTabs, SectionLabel } from '@/components/controls'
+import {
+  Drawer,
+  DrawerClose,
+  DrawerHeader,
+  DrawerPanel,
+  DrawerPopup,
+  DrawerTitle,
+} from '@/components/ui/drawer'
 import { formatDateShort, formatTime, isInRange, rangeFor } from '@/domain/dates'
 import { formatDa, sizeText } from '@/domain/money'
 import type { SaleView } from '@/domain/types'
 import { useI18n, type I18nKey } from '@/i18n'
+import { cn } from '@/lib/utils'
 import { useSaleViews } from '@/state/hooks'
 import { useAppStore } from '@/state/store'
 
 import { SaleDetailSheet } from './JournalSheets'
 
-type SalesFilter = 'today' | '7d' | 'month' | 'receivable' | 'all'
+/** Two tabs only: the counter needs today, then the rolling week. */
+type BaseFilter = 'today' | '7d'
+/** The wider views live behind the options button, not on the tab bar. */
+type ExtraFilter = 'month' | 'receivable' | 'all'
+type SalesFilter = BaseFilter | ExtraFilter
 
-const FILTERS: SalesFilter[] = ['today', '7d', 'month', 'receivable', 'all']
+const BASE_FILTERS: BaseFilter[] = ['today', '7d']
+const EXTRA_FILTERS: ExtraFilter[] = ['month', 'receivable', 'all']
 
 const FILTER_LABEL: Record<SalesFilter, I18nKey> = {
   today: 'common.today',
@@ -31,6 +46,10 @@ const FILTER_LABEL: Record<SalesFilter, I18nKey> = {
  * which is exactly what is needed to do the job at the counter. The owner
  * keeps the totals on his side.
  *
+ * The tab bar keeps only Aujourd'hui and 7 jours. Ce mois, À encaisser and
+ * Tout stay reachable from the options sheet — an order placed weeks ago must
+ * still be collectable — but they never clutter the daily view.
+ *
  * The period window is recomputed on every render and on foreground return:
  * a ticket sold before midnight must not stay in “Aujourd'hui” the next
  * morning, or the employee would think the sale is lost and key it twice.
@@ -39,7 +58,9 @@ export function VendeurSalesScreen() {
   const { t, lang } = useI18n()
   const settings = useAppStore((state) => state.settings)
   const views = useSaleViews()
-  const [filter, setFilter] = useState<SalesFilter>('today')
+  const [baseFilter, setBaseFilter] = useState<BaseFilter>('today')
+  const [extraFilter, setExtraFilter] = useState<ExtraFilter | null>(null)
+  const [optionsOpen, setOptionsOpen] = useState(false)
   const [selectedSaleId, setSelectedSaleId] = useState<string | null>(null)
   /** Only there to force a fresh render (and a fresh window) on foreground. */
   const [, refreshOnForeground] = useState(0)
@@ -75,24 +96,56 @@ export function VendeurSalesScreen() {
     receivable,
     all: sorted,
   }
-  const tickets = byFilter[filter]
+
+  /** An active extra view joins the tab bar so it stays visible and closable. */
+  const activeFilter: SalesFilter = extraFilter ?? baseFilter
+  const tabs: SalesFilter[] = extraFilter ? [...BASE_FILTERS, extraFilter] : BASE_FILTERS
+  const tickets = byFilter[activeFilter]
+
+  const changeTab = (next: SalesFilter) => {
+    if (next === 'month' || next === 'receivable' || next === 'all') {
+      setExtraFilter(next)
+      return
+    }
+    setBaseFilter(next)
+    setExtraFilter(null)
+  }
+
+  const chooseExtra = (next: ExtraFilter) => {
+    setExtraFilter(next)
+    setOptionsOpen(false)
+  }
 
   return (
     <div className="flex flex-col gap-4 px-4 pb-6 pt-4">
-      <header className="flex flex-col gap-1 px-1">
-        <h1 className="text-h1">{t('vendeur.salesTitle')}</h1>
-        <p className="text-caption text-muted-foreground">{t('vendeur.salesHint')}</p>
+      <header className="flex items-start justify-between gap-3 px-1">
+        <div className="flex min-w-0 flex-col gap-1">
+          <h1 className="text-h1">{t('vendeur.salesTitle')}</h1>
+          <p className="text-caption text-muted-foreground">{t('vendeur.salesHint')}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setOptionsOpen(true)}
+          aria-label={t('vendeur.viewsOptions')}
+          aria-haspopup="dialog"
+          className={cn(
+            'grid size-11 shrink-0 place-items-center rounded-full transition-transform active:scale-95',
+            extraFilter ? 'bg-fayda-soft text-fayda' : 'bg-secondary text-foreground',
+          )}
+        >
+          <ListFilterIcon className="size-4.5" strokeWidth={1.9} aria-hidden="true" />
+        </button>
       </header>
 
       <FilterTabs
         layoutId="vendeur-sales-period"
-        options={FILTERS.map((value) => ({
+        options={tabs.map((value) => ({
           value,
           label: t(FILTER_LABEL[value]),
           count: byFilter[value].length,
         }))}
-        value={filter}
-        onChange={(next) => setFilter(next)}
+        value={activeFilter}
+        onChange={changeTab}
       />
 
       <section className="flex flex-col gap-2.5">
@@ -100,7 +153,7 @@ export function VendeurSalesScreen() {
 
         {tickets.length === 0 && (
           <p className="rounded-2xl bg-card p-5 text-center text-caption text-muted-foreground">
-            {t(filter === 'receivable' ? 'journal.noAvances' : 'vendeur.salesEmpty')}
+            {t(activeFilter === 'receivable' ? 'journal.noAvances' : 'vendeur.salesEmpty')}
           </p>
         )}
 
@@ -110,13 +163,59 @@ export function VendeurSalesScreen() {
               <SaleTile
                 view={view}
                 lang={lang}
-                showDate={filter !== 'today'}
+                showDate={activeFilter !== 'today'}
                 onOpen={() => setSelectedSaleId(view.sale.id)}
               />
             </li>
           ))}
         </ul>
       </section>
+
+      <Drawer open={optionsOpen} onOpenChange={setOptionsOpen}>
+        <DrawerPopup showBar>
+          <DrawerHeader className="px-5 pb-2 pt-1">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 flex-col gap-1">
+                <DrawerTitle className="text-h3">{t('vendeur.viewsTitle')}</DrawerTitle>
+                <p className="text-caption text-muted-foreground">{t('vendeur.viewsHint')}</p>
+              </div>
+              <DrawerClose
+                aria-label={t('common.close')}
+                className="grid size-11 shrink-0 place-items-center rounded-full bg-secondary text-muted-foreground"
+              >
+                <XIcon className="size-4.5" aria-hidden="true" />
+              </DrawerClose>
+            </div>
+          </DrawerHeader>
+          <DrawerPanel className="flex flex-col gap-2 px-5 pb-6 pt-0">
+            {EXTRA_FILTERS.map((value) => {
+              const selected = extraFilter === value
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => chooseExtra(value)}
+                  aria-pressed={selected}
+                  className={cn(
+                    'flex min-h-12 items-center justify-between rounded-xl px-4 text-caption font-semibold transition-colors',
+                    selected ? 'bg-foreground text-background' : 'bg-secondary text-foreground',
+                  )}
+                >
+                  <span>{t(FILTER_LABEL[value])}</span>
+                  <span
+                    className={cn(
+                      'tabular-nums',
+                      selected ? 'text-background/70' : 'text-muted-foreground',
+                    )}
+                  >
+                    {byFilter[value].length}
+                  </span>
+                </button>
+              )
+            })}
+          </DrawerPanel>
+        </DrawerPopup>
+      </Drawer>
 
       <SaleDetailSheet
         open={selectedSaleId !== null}
