@@ -1,12 +1,30 @@
 import { cleanup, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { LinkedShop, LinkedSnapshot } from '@/data/linked-shop'
 import { DEFAULT_SETTINGS } from '@/data/seed'
-import { I18nProvider } from '@/i18n'
+import { I18nProvider, translate } from '@/i18n'
 import { useAppStore } from '@/state/store'
 
+vi.mock('@/components/ui/drawer', () => {
+  const PassThrough = ({ children }: { children?: ReactNode }) => <div>{children}</div>
+  return {
+    Drawer: ({ open, children }: { open?: boolean; children?: ReactNode }) =>
+      open ? <div>{children}</div> : null,
+    DrawerClose: PassThrough,
+    DrawerFooter: PassThrough,
+    DrawerHeader: PassThrough,
+    DrawerPanel: PassThrough,
+    DrawerPopup: PassThrough,
+    DrawerTitle: PassThrough,
+  }
+})
+
 import { LinkedShopScreen } from './LinkedShopScreen'
+
+const fr = (key: Parameters<typeof translate>[1]): string => translate('fr', key)
 
 export interface MockState {
   link: LinkedShop | null
@@ -142,5 +160,39 @@ describe('LinkedShopScreen', () => {
     renderScreen()
 
     expect(screen.getByText(/Aucune vente sur cette période/)).toBeInTheDocument()
+  })
+
+  it('opens the ticket fiche in read-only: no action, no cost, no Fayda', async () => {
+    const user = userEvent.setup()
+    renderScreen()
+
+    await user.click(screen.getByRole('button', { name: /Ortho/ }))
+
+    // The fiche is shown with its lines, payments and totals…
+    expect(screen.getByText(fr('journal.lines'))).toBeInTheDocument()
+    expect(screen.getByText(fr('common.total'))).toBeInTheDocument()
+    expect(screen.getByText(fr('linked.readOnlyHint'), { exact: false })).toBeInTheDocument()
+
+    // …but nothing can be done from here.
+    expect(screen.queryByText(fr('journal.deleteSale'))).not.toBeInTheDocument()
+    expect(screen.queryByText(fr('journal.refund'))).not.toBeInTheDocument()
+    expect(screen.queryByText(fr('journal.collectReste'), { exact: false })).not.toBeInTheDocument()
+    expect(screen.queryByText(fr('sheet.margin'))).not.toBeInTheDocument()
+    expect(screen.queryByText(/Prix d.achat/)).not.toBeInTheDocument()
+  })
+
+  it('shows the linked shop bilans — turnover and cash, never a Fayda', async () => {
+    const user = userEvent.setup()
+    renderScreen()
+
+    await user.click(screen.getByRole('button', { name: fr('linked.viewInsights') }))
+
+    expect(screen.getByText(fr('insights.totalSold'))).toBeInTheDocument()
+    expect(screen.getAllByText(/38\s*000/).length).toBeGreaterThan(0)
+    expect(screen.getByText(fr('insights.basket'))).toBeInTheDocument()
+    expect(screen.getByText(fr('linked.topProducts'))).toBeInTheDocument()
+    expect(screen.getByText(fr('linked.perDay'))).toBeInTheDocument()
+    expect(screen.queryByText(/Fayda/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Prix d.achat/)).not.toBeInTheDocument()
   })
 })

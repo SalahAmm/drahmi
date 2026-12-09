@@ -149,6 +149,7 @@ node scripts/hash-pin.mjs <6 chiffres>
   et la revue de code sont les garde-fous.
 - **Boutique liée :** l'employé n'a **aucun total** (ni jour, ni mois), aucune Fayda, aucun Prix
   d'achat, aucune Caisse, aucun Bilan ; il n'a ni clôture ni remboursement (l'argent qui sort reste au
-  propriétaire) ; le propriétaire lit ses tickets mais ne peut rien modifier ; son miroir du catalogue
-  se rafraîchit à l'ouverture, au retour du réseau et toutes les cinq minutes, donc un prix modifié peut
-  vivre quelques minutes côté employé.
+  propriétaire) ; le propriétaire lit ses tickets (fiche en lecture seule) et ses bilans — total vendu,
+  encaissé, reste, panier moyen, ventes par jour, classements — **sans Fayda ni Prix d'achat**, car
+  cette boutique n'en stocke aucun ; son miroir du catalogue se rafraîchit à l'ouverture, au retour du
+  réseau et toutes les cinq minutes, donc un prix modifié peut vivre quelques minutes côté employé.

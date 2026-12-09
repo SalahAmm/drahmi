@@ -287,7 +287,8 @@ export function SaleDetailSheet({
    */
   mode?: 'owner' | 'vendeur'
 }) {
-  const vendeur = mode === 'vendeur'
+  // The vendeur never sees a purchase price or a Fayda.
+  const hideCost = mode !== 'owner'
   const { t, lang } = useI18n()
   const sales = useAppStore((state) => state.sales)
   const lines = useAppStore((state) => state.lines)
@@ -495,7 +496,7 @@ export function SaleDetailSheet({
                 tone="danger"
               />
             )}
-            {!vendeur && view.costPending && !view.canceled && (
+            {!hideCost && view.costPending && !view.canceled && (
               <StatusChip label={t('sheet.costPending')} tone="warning" />
             )}
             {!view.canceled && view.resteDa === 0 && (
@@ -530,7 +531,7 @@ export function SaleDetailSheet({
                     {sizeText(line.sizeLabel)} · {line.qty} × {formatDa(line.unitPriceDa)}
                     {line.discountDa > 0 ? ` · −${formatDa(line.discountDa)}` : ''}
                   </p>
-                  {!vendeur &&
+                  {!hideCost &&
                     (line.costDa == null ? (
                       view.canceled ? null : (
                         <button
@@ -566,7 +567,7 @@ export function SaleDetailSheet({
               value={formatDa(view.resteDa)}
               tone={view.resteDa > 0 ? 'warning' : 'default'}
             />
-            {!vendeur && (
+            {!hideCost && (
               <>
                 <div className="my-1 h-px bg-hairline" />
                 <Row
@@ -719,7 +720,7 @@ export function SaleDetailSheet({
                 )}
               </AnimatePresence>
 
-              {!vendeur && (
+              {!hideCost && (
                 <>
                   <button
                     type="button"
@@ -839,7 +840,7 @@ export function SaleDetailSheet({
             </button>
           )}
 
-          {!vendeur && (
+          {!hideCost && (
             <AnimatePresence initial={false}>
               {panel === 'cost' && (
                 <AnimatePresencePanel>

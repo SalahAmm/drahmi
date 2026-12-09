@@ -25,14 +25,14 @@ Drahmi fonctionne déjà **100 % hors-ligne** sur l'iPhone (mode local, code `12
 
 À chaque version qui ajoute une colonne, exécutez le fichier de migration correspondant dans **SQL Editor → New query → Run**, **avant** de déployer l'application (le fichier est idempotent, il peut être relancé sans risque).
 
-| Migration                        | Version                                   | Rôle                                                                                                                     |
-| -------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `002_sale_cancel_kind.sql`       | suppression d'une vente saisie par erreur | ajoute `sales.cancel_kind` (`refund` / `mistake`)                                                                        |
-| `002_security_hardening.sql`     | limitation durable du code PIN            | compteurs de tentatives en base (RPC), sans Redis                                                                        |
-| `003_optional_variant_cost.sql`  | prix d'achat encore inconnu               | rend `variants.cost_price_da` nullable                                                                                   |
-| `004_shop_credentials.sql`       | code d'accès changeable                   | table `shop_credentials` lue par `/api/verify-pin` et `/api/change-pin`                                                  |
-| `005_categories_and_family.sql`  | catégories et instantané de catégorie     | retire le `check` de `products.family`, ajoute `shop_settings.categories` (`jsonb`) et `sale_lines.category_id` (`text`) |
-| `006_linked_shop.sql`            | boutique liée (vendeur)                   | `shop_links`, `linked_shop_id()`, `linked_catalogue()` (sans prix d'achat), policies `select` additives                  |
+| Migration                       | Version                                   | Rôle                                                                                                                     |
+| ------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `002_sale_cancel_kind.sql`      | suppression d'une vente saisie par erreur | ajoute `sales.cancel_kind` (`refund` / `mistake`)                                                                        |
+| `002_security_hardening.sql`    | limitation durable du code PIN            | compteurs de tentatives en base (RPC), sans Redis                                                                        |
+| `003_optional_variant_cost.sql` | prix d'achat encore inconnu               | rend `variants.cost_price_da` nullable                                                                                   |
+| `004_shop_credentials.sql`      | code d'accès changeable                   | table `shop_credentials` lue par `/api/verify-pin` et `/api/change-pin`                                                  |
+| `005_categories_and_family.sql` | catégories et instantané de catégorie     | retire le `check` de `products.family`, ajoute `shop_settings.categories` (`jsonb`) et `sale_lines.category_id` (`text`) |
+| `006_linked_shop.sql`           | boutique liée (vendeur)                   | `shop_links`, `linked_shop_id()`, `linked_catalogue()` (sans prix d'achat), policies `select` additives                  |
 
 **La migration `005` doit être exécutée avant le déploiement de la version qui introduit les catégories.** Sans elle, l'application locale continue de fonctionner (ventes, caisse, bilans, filtres), mais **chaque écriture de réglages** (le client envoie la liste des catégories dès qu'il en a une) et **chaque nouvelle ligne de vente** restent en file d'attente (PostgREST refuse les colonnes `shop_settings.categories` / `sale_lines.category_id` inconnues) ; l'outbox les rejoue et rien n'est perdu. L'erreur est visible dans **Réglages → Synchronisation**. Après exécution, touchez **Synchroniser** : la file repart sans perte. Les lignes de vente anciennes n'ont pas d'instantané de catégorie : elles retombent sur la catégorie actuelle du produit puis sur l'emblème, sans migration de données.
 
