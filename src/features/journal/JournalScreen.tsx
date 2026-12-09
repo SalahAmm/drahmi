@@ -1,6 +1,6 @@
 import { motion } from 'motion/react'
 import { ArrowDownLeftIcon, ArrowUpRightIcon, CopyIcon, LockIcon } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 
 import { FilterTabs, SectionLabel } from '@/components/controls'
 import { ProductEmblem } from '@/components/brand'
@@ -80,13 +80,19 @@ export function JournalScreen() {
     [movements],
   )
 
+  // The closing text is the day's cash, not what the screen currently shows:
+  // the count never follows the filter and never counts a deleted mistake.
+  const soldToday = views.filter(
+    (view) => !view.canceled && view.sale.businessDate === today,
+  ).length
+
   const copyClosing = async () => {
     const lines = [
       `${settings.shopName} — ${formatLongDay(today, lang)}`,
       `${t('journal.encaisse')}: ${formatDa(encaisse)}`,
       `${t('journal.sorties')}: ${formatDa(sorties)}`,
       `${t('journal.caisseAttendue')}: ${formatDa(expected)}`,
-      `${t('journal.sales')}: ${visibleSales.length}`,
+      `${t('journal.sales')} : ${soldToday}`,
     ]
     if (refunds > 0) lines.push(`${t('journal.remboursement')}: ${formatDa(refunds)}`)
     if (closing) {
@@ -360,6 +366,28 @@ function ReceivableCard({ view, onOpen }: { view: SaleView; onOpen: () => void }
   const collect = useAppStore((state) => state.addPayment)
   const [collecting, setCollecting] = useState(false)
   const [value, setValue] = useState(view.resteDa)
+  const [busy, setBusy] = useState(false)
+  // A state update is not synchronous: the ref stops a same-frame double tap
+  // from recording the same payment twice.
+  const pending = useRef(false)
+
+  const submitCollect = async () => {
+    const amount = Math.min(value, view.resteDa)
+    if (pending.current || amount <= 0) return
+    pending.current = true
+    setBusy(true)
+    try {
+      await collect(view.sale.id, amount, 'reste')
+      toastManager.add({ title: t('toast.paymentSaved'), type: 'success' })
+      setCollecting(false)
+    } catch {
+      // The panel stays open and its button usable: the operator can retry.
+      toastManager.add({ title: t('toast.error'), type: 'error' })
+    } finally {
+      pending.current = false
+      setBusy(false)
+    }
+  }
 
   return (
     <div className="rounded-2xl bg-capital-soft/60 p-3.5 shadow-card">
@@ -400,20 +428,16 @@ function ReceivableCard({ view, onOpen }: { view: SaleView; onOpen: () => void }
             <button
               type="button"
               onClick={() => setCollecting(false)}
-              className="h-11 flex-1 rounded-lg bg-secondary text-caption font-semibold"
+              disabled={busy}
+              className="h-11 flex-1 rounded-lg bg-secondary text-caption font-semibold disabled:opacity-50"
             >
               {t('common.cancel')}
             </button>
             <button
               type="button"
-              onClick={() => {
-                if (value <= 0) return
-                void collect(view.sale.id, Math.min(value, view.resteDa), 'reste').then(() => {
-                  toastManager.add({ title: t('toast.paymentSaved'), type: 'success' })
-                  setCollecting(false)
-                })
-              }}
-              className="h-11 flex-1 rounded-lg bg-primary text-caption font-semibold text-primary-foreground"
+              disabled={busy || value <= 0}
+              onClick={() => void submitCollect()}
+              className="h-11 flex-1 rounded-lg bg-primary text-caption font-semibold text-primary-foreground disabled:opacity-50"
             >
               {t('journal.collect')}
             </button>

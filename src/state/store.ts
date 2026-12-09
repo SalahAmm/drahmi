@@ -1,11 +1,6 @@
 import { create } from 'zustand'
 
-import {
-  adapter,
-  isOfflineUnlockError,
-  type ChangePinResult,
-  type RemoteSnapshot,
-} from '@/data/adapter'
+import { adapter, type ChangePinResult, type PinVerdict, type RemoteSnapshot } from '@/data/adapter'
 import { getDb, SETTINGS_KEY } from '@/data/db'
 import {
   clearPinVerifier,
@@ -55,6 +50,12 @@ interface LockState {
 
 /** How the PIN was accepted; a rejection never unlocks anything. */
 type UnlockOutcome = 'online' | 'local'
+
+/**
+ * Internal result of a PIN check. `unavailable` is not a wrong code: the cloud
+ * gave no verdict, so it must never be counted as a failed attempt.
+ */
+type PinCheck = UnlockOutcome | 'wrong' | 'unavailable'
 
 function readLock(): LockState {
   try {
@@ -153,6 +154,17 @@ function applyRemoteSnapshot(remote: RemoteSnapshot): Promise<void> {
   })
 }
 
+/**
+ * Operator-facing explanation of the last unlock outcome, read by the lock
+ * screen:
+ * - `network`: the code could not be checked — this device has no trusted
+ *   verifier yet (or the cloud refused to judge it) and the cloud is
+ *   unreachable. No failed attempt is counted.
+ * - `changed`: the cloud refused a code this device still accepted locally, so
+ *   the code was rotated elsewhere; the stale verifier has been dropped.
+ */
+export type AuthNotice = 'network' | 'changed'
+
 export interface AppState {
   ready: boolean
   loadError: string | null
@@ -171,6 +183,8 @@ export interface AppState {
   syncError: string | null
   unlocked: boolean
   lock: LockState
+  /** Why the last unlock did not simply open the shop; null after a success. */
+  authNotice: AuthNotice | null
   adminUntil: number | null
   adapterKind: 'local' | 'supabase'
   syncing: boolean
@@ -229,6 +243,9 @@ export interface AppState {
   resetData: () => Promise<void>
 }
 
+/** Simple selector for the lock screen: it renders `authNotice` when set. */
+export const selectAuthNotice = (state: AppState): AuthNotice | null => state.authNotice
+
 export const useAppStore = create<AppState>()((set, get) => {
   const reload = async (): Promise<Snapshot> => {
     const snapshot = await repo.loadSnapshot()
@@ -248,29 +265,99 @@ export const useAppStore = create<AppState>()((set, get) => {
       .catch(() => undefined)
   }
 
-  /** How the PIN was accepted; a rejection never unlocks anything. */
-  const checkPin = async (pin: string): Promise<UnlockOutcome | null> => {
-    if (hasPinVerifier()) {
-      // Local-first: the stored verifier is authoritative. A wrong code is
-      // rejected immediately without a network call (a dead network must not
-      // slow the keypad, a rate-limited cloud must not lock the operator out),
-      // and a right one opens the shop without waiting for the cloud.
-      if (!(await verifyPinLocally(pin))) return null
-      // Fire-and-forget: this refreshes the stored cloud session so the outbox
-      // can drain, but nothing about the unlock waits on it.
-      void adapter.verifyPin(pin).catch(() => undefined)
-      return 'local'
+  /**
+   * Asks the cloud to judge the PIN in three states. `verifyPinDetail` is
+   * optional: adapters that only implement the historical boolean (the local
+   * dev adapter, test doubles) still work — `false` is a refusal, while a
+   * thrown offline error means "no answer", never "wrong code".
+   */
+  const cloudVerdict = async (pin: string): Promise<PinVerdict> => {
+    if (adapter.verifyPinDetail) {
+      try {
+        return await adapter.verifyPinDetail(pin)
+      } catch {
+        // The contract promises a verdict, never a throw; a broken adapter
+        // must still fail closed without counting a failed attempt.
+        return 'unavailable'
+      }
     }
-
     try {
-      return (await adapter.verifyPin(pin)) ? 'online' : null
-    } catch (error) {
-      if (!isOfflineUnlockError(error)) return null
-      // The cloud is unreachable. Only the verifier created by a previous
-      // online unlock may accept the PIN — never the mere existence of a
-      // session.
-      return (await verifyPinLocally(pin)) ? 'local' : null
+      return (await adapter.verifyPin(pin)) ? 'accepted' : 'rejected'
+    } catch {
+      // `OfflineUnlockError` (offline, timeout, 5xx, 408, 200 without a usable
+      // session) — or any other transport failure: the cloud did not judge it.
+      return 'unavailable'
     }
+  }
+
+  /** First unlock of a device without a verifier: only the cloud can prove it. */
+  const checkPinOnline = async (pin: string): Promise<PinCheck> => {
+    const verdict = await cloudVerdict(pin)
+    if (verdict === 'accepted') return 'online'
+    if (verdict === 'rejected') return 'wrong'
+    return 'unavailable'
+  }
+
+  /**
+   * The stored verifier refused the code, but it may be stale: another device
+   * changed the code. One cloud check proves the entered code and lets this
+   * device adopt it — without this, the new code would be refused forever
+   * while the old one kept opening the shop.
+   */
+  const adoptRotatedPin = async (pin: string): Promise<PinCheck> => {
+    const verdict = await cloudVerdict(pin)
+    if (verdict === 'accepted') {
+      // The server now accepts this code: rewrite the device verifier so the
+      // next opening works offline again. A failed write must not leave a
+      // stale verifier that refuses the current code.
+      const stored = await storePinVerifier(pin)
+      if (!stored) clearPinVerifier()
+      return 'online'
+    }
+    if (verdict === 'rejected') return 'wrong'
+    return 'unavailable'
+  }
+
+  /**
+   * A code the local verifier accepted is checked by the cloud in the
+   * background. An explicit refusal means the code was rotated elsewhere: drop
+   * the stale verifier and tell the operator. `unavailable` is ignored — a dead
+   * cloud must never invalidate a working verifier.
+   */
+  const watchForRotatedPin = (pin: string): void => {
+    void cloudVerdict(pin)
+      .then((verdict) => {
+        if (verdict !== 'rejected') return
+        clearPinVerifier()
+        set({ authNotice: 'changed' })
+      })
+      .catch(() => undefined)
+  }
+
+  /**
+   * Resolves the PIN, local-first when a verifier exists.
+   *
+   * - The verifier accepts: open immediately (`local`); the cloud is asked in
+   *   the background to refresh the session and detect a rotation.
+   * - The verifier refuses: the cloud is asked once, because the code may have
+   *   rotated; an accepted code rewrites the verifier (`online`).
+   * - No verifier: the first unlock of this device must be proven online.
+   *
+   * `wrong` is a real rejection; `unavailable` means the cloud never answered
+   * and must not count as a failed attempt.
+   */
+  const checkPin = async (pin: string): Promise<PinCheck> => {
+    if (!hasPinVerifier()) return checkPinOnline(pin)
+
+    // Local-first: the stored verifier decides in a few milliseconds and never
+    // waits on the network (a dead network must not slow the keypad, a
+    // rate-limited cloud must not lock the operator out).
+    if (!(await verifyPinLocally(pin))) return adoptRotatedPin(pin)
+
+    // Fire-and-forget: this refreshes the stored cloud session and detects a
+    // code changed on another device, but nothing about the unlock waits on it.
+    watchForRotatedPin(pin)
+    return 'local'
   }
 
   /** Honours an active lockout without even touching the PIN. */
@@ -299,13 +386,13 @@ export const useAppStore = create<AppState>()((set, get) => {
     } catch {
       // ignore storage errors
     }
-    set({ unlocked: true, lock: { attempts: 0, until: 0 } })
+    set({ unlocked: true, lock: { attempts: 0, until: 0 }, authNotice: null })
     writeLock({ attempts: 0, until: 0 })
   }
 
   const grantAdmin = (): void => {
     const lock = { attempts: 0, until: 0 }
-    set({ adminUntil: Date.now() + ADMIN_WINDOW_MS, lock })
+    set({ adminUntil: Date.now() + ADMIN_WINDOW_MS, lock, authNotice: null })
     writeLock(lock)
   }
 
@@ -400,6 +487,7 @@ export const useAppStore = create<AppState>()((set, get) => {
     syncError: null,
     unlocked: false,
     lock: { attempts: 0, until: 0 },
+    authNotice: null,
     adminUntil: null,
     adapterKind: adapter.kind,
     syncing: false,
@@ -478,8 +566,17 @@ export const useAppStore = create<AppState>()((set, get) => {
       if (!current) return false
 
       const outcome = await checkPin(pin)
-      if (!outcome) {
+      if (outcome === 'wrong') {
+        // A wrong code is a real answer: it replaces any network hint.
+        set({ authNotice: null })
         registerFailure(current)
+        return false
+      }
+      if (outcome === 'unavailable') {
+        // The cloud could not answer (and this device has no trusted verifier
+        // able to accept the code): fail closed, but do not punish the operator
+        // for a dead network — no failed attempt, just an explanation.
+        set({ authNotice: 'network' })
         return false
       }
       // Session, unlock flag and lock reset land before any cloud work: the
@@ -526,8 +623,21 @@ export const useAppStore = create<AppState>()((set, get) => {
       if (hasPinVerifier()) {
         // Local-first admin gate: the stored verifier already proves the code.
         // Deliberately no network, no session write, no import and no PBKDF2
-        // re-store — opening settings must stay instant and work offline.
-        if (!(await verifyPinLocally(pin))) {
+        // re-store on this path — opening settings must stay instant and work
+        // offline.
+        if (await verifyPinLocally(pin)) {
+          grantAdmin()
+          return true
+        }
+        // The stored verifier refused the code: it may be stale after a code
+        // change. One cloud check lets the new code open the gate too; an
+        // unreachable cloud is not a failed attempt.
+        const rotated = await adoptRotatedPin(pin)
+        if (rotated === 'unavailable') {
+          set({ authNotice: 'network' })
+          return false
+        }
+        if (rotated === 'wrong') {
           registerFailure(current)
           return false
         }
@@ -535,8 +645,12 @@ export const useAppStore = create<AppState>()((set, get) => {
         return true
       }
 
-      const outcome = await checkPin(pin)
-      if (!outcome) {
+      const outcome = await checkPinOnline(pin)
+      if (outcome === 'unavailable') {
+        set({ authNotice: 'network' })
+        return false
+      }
+      if (outcome === 'wrong') {
         registerFailure(current)
         return false
       }

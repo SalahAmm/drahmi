@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { Trash2Icon, XIcon } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { Numpad, SectionLabel } from '@/components/controls'
 import { ProductEmblem } from '@/components/brand'
@@ -63,6 +63,10 @@ export function SortieSheet({ open, onClose }: { open: boolean; onClose: () => v
   const [category, setCategory] = useState<MovementCategory>('masrouf')
   const [digits, setDigits] = useState('')
   const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  // A state update is not synchronous: the ref stops a same-frame double tap
+  // from writing two cash movements.
+  const pending = useRef(false)
   const amount = digitsToAmount(digits)
 
   useEffect(() => {
@@ -74,10 +78,20 @@ export function SortieSheet({ open, onClose }: { open: boolean; onClose: () => v
   }, [open])
 
   const submit = async () => {
-    if (amount <= 0) return
-    await addMovement({ category, amountDa: amount, note: note.trim() || null })
-    toastManager.add({ title: t('toast.movementSaved'), type: 'success' })
-    onClose()
+    if (pending.current || amount <= 0) return
+    pending.current = true
+    setBusy(true)
+    try {
+      await addMovement({ category, amountDa: amount, note: note.trim() || null })
+      toastManager.add({ title: t('toast.movementSaved'), type: 'success' })
+      onClose()
+    } catch {
+      // The sheet stays open and closable: the operator can retry the write.
+      toastManager.add({ title: t('toast.error'), type: 'error' })
+    } finally {
+      pending.current = false
+      setBusy(false)
+    }
   }
 
   return (
@@ -142,7 +156,7 @@ export function SortieSheet({ open, onClose }: { open: boolean; onClose: () => v
         <DrawerFooter className="px-5 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
           <button
             type="button"
-            disabled={amount <= 0}
+            disabled={busy || amount <= 0}
             onClick={() => void submit()}
             className="h-14 w-full rounded-2xl bg-perte text-body-lg font-semibold text-white transition-colors disabled:bg-secondary disabled:text-muted-foreground"
           >
@@ -169,6 +183,10 @@ export function ClosingSheet({
   const closeDay = useAppStore((state) => state.closeDay)
   const [digits, setDigits] = useState('')
   const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  // A state update is not synchronous: the ref stops a same-frame double tap
+  // from closing the same day twice.
+  const pending = useRef(false)
   const counted = digitsToAmount(digits)
   const ecart = counted - expectedDa
 
@@ -180,15 +198,26 @@ export function ClosingSheet({
   }, [open, expectedDa])
 
   const submit = async () => {
+    if (pending.current) return
     if (ecart !== 0 && !note.trim()) return
-    await closeDay({
-      businessDate,
-      countedDa: counted,
-      expectedDa,
-      note: note.trim() || null,
-    })
-    toastManager.add({ title: t('journal.dayClosed'), type: 'success' })
-    onClose()
+    pending.current = true
+    setBusy(true)
+    try {
+      await closeDay({
+        businessDate,
+        countedDa: counted,
+        expectedDa,
+        note: note.trim() || null,
+      })
+      toastManager.add({ title: t('journal.dayClosed'), type: 'success' })
+      onClose()
+    } catch {
+      // The sheet stays open and closable: the operator can retry the close.
+      toastManager.add({ title: t('toast.error'), type: 'error' })
+    } finally {
+      pending.current = false
+      setBusy(false)
+    }
   }
 
   return (
@@ -258,7 +287,7 @@ export function ClosingSheet({
         <DrawerFooter className="px-5 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
           <button
             type="button"
-            disabled={ecart !== 0 && !note.trim()}
+            disabled={busy || (ecart !== 0 && !note.trim())}
             onClick={() => void submit()}
             className="h-14 w-full rounded-2xl bg-primary text-body-lg font-semibold text-primary-foreground transition-colors disabled:bg-secondary disabled:text-muted-foreground"
           >

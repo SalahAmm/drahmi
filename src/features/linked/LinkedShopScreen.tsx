@@ -1,4 +1,4 @@
-import { CloudOffIcon, RefreshCwIcon } from 'lucide-react'
+import { CalendarClockIcon, CloudOffIcon, RefreshCwIcon } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { ProductEmblem } from '@/components/brand'
@@ -72,27 +72,36 @@ export function LinkedShopScreen() {
   const [period, setPeriod] = useState<LinkedPeriod>('today')
   const [selectedSaleId, setSelectedSaleId] = useState<string | null>(null)
 
-  const range = useMemo(
-    () => linkedRange(period, settings.dayStartHour),
-    [period, settings.dayStartHour],
-  )
-  const { from, to } = range
+  // Read the clock on every render. A screen left open past midnight must not
+  // keep "Aujourd'hui" pointing at yesterday: no useMemo on a time-based value.
+  const { from, to } = linkedRange(period, settings.dayStartHour)
 
+  // `reload` reads the clock when it runs, so coming back to the foreground
+  // after midnight fetches the new day, not the one captured at mount.
   const reload = useCallback(() => {
-    void refresh({ from, to })
-  }, [refresh, from, to])
+    void refresh(linkedRange(period, settings.dayStartHour))
+  }, [refresh, period, settings.dayStartHour])
 
   useEffect(() => {
-    if (link) reload()
+    if (!link) return
+    reload()
+    // Returning from the iPhone's background is when a new business day is
+    // usually discovered: refresh then, even if nothing else re-rendered.
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') reload()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
   }, [link, reload])
 
+  // Never leave a fiche open across a window change: its ticket may not belong
+  // to the window now being loaded.
+  useEffect(() => {
+    setSelectedSaleId(null)
+  }, [from, to])
+
   const views = useMemo(
-    () =>
-      snapshot
-        ? buildSaleViews(snapshot.sales, snapshot.lines, snapshot.payments).filter(
-            (entry) => !entry.canceled,
-          )
-        : [],
+    () => (snapshot ? buildSaleViews(snapshot.sales, snapshot.lines, snapshot.payments) : []),
     [snapshot],
   )
 
@@ -116,9 +125,12 @@ export function LinkedShopScreen() {
     [views, selectedSaleId],
   )
 
-  const pending = loading && snapshot === null
-  const failed = error && snapshot === null
-  const showContent = !failed && (snapshot !== null || pending)
+  // Content is only trustworthy when the snapshot covers the selected window:
+  // showing yesterday's tickets under "Aujourd'hui" would lie about the shop.
+  const windowReady = snapshot !== null && snapshot.from === from && snapshot.to === to
+  const readySnapshot = windowReady ? snapshot : null
+  const differentWindow = snapshot !== null && !windowReady
+  const failed = error && !windowReady
 
   return (
     <div className="flex flex-col gap-5 px-4 pb-6 pt-4">
@@ -127,7 +139,7 @@ export function LinkedShopScreen() {
           <p className="text-[0.6875rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
             {t('linked.readOnly')}
           </p>
-          <h1 className="mt-1 truncate text-h2">{link?.label ?? t('linked.title')}</h1>
+          <h1 className="mt-1 truncate text-h2">{link?.label || t('linked.title')}</h1>
           <p className="mt-0.5 truncate text-caption text-muted-foreground">
             {link?.shopName ?? t('linked.subtitle')}
           </p>
@@ -153,6 +165,16 @@ export function LinkedShopScreen() {
         </p>
       )}
 
+      {differentWindow && snapshot && (
+        <p className="flex items-center gap-2 rounded-xl bg-capital-soft px-3 py-2 text-caption font-medium text-capital">
+          <CalendarClockIcon className="size-4 shrink-0" strokeWidth={1.9} aria-hidden="true" />
+          {t('linked.otherWindow', {
+            from: formatDateShort(snapshot.from, lang),
+            to: formatDateShort(snapshot.to, lang),
+          })}
+        </p>
+      )}
+
       <FilterTabs
         layoutId="linked-view"
         options={VIEWS.map((value) => ({ value, label: t(VIEW_LABEL[value]) }))}
@@ -165,6 +187,9 @@ export function LinkedShopScreen() {
         options={PERIODS.map((value) => ({ value, label: t(PERIOD_LABEL[value]) }))}
         value={period}
         onChange={(next) => setPeriod(next)}
+        // The selection stays visible but greys out when the snapshot on screen
+        // covers another window: it must not pretend to show this period.
+        className={differentWindow ? 'opacity-60' : undefined}
       />
 
       {failed && (
@@ -180,24 +205,30 @@ export function LinkedShopScreen() {
         </div>
       )}
 
-      {showContent && snapshot?.truncated && (
+      {!windowReady && !failed && (
+        <div role="status" className="flex flex-col gap-2.5">
+          <p className="text-caption font-medium text-muted-foreground">{t('linked.loading')}</p>
+          <WindowSkeleton view={view} />
+        </div>
+      )}
+
+      {readySnapshot?.truncated && (
         <p className="rounded-xl bg-capital-soft px-3 py-2 text-caption font-medium text-capital">
           {t('linked.truncated')}
         </p>
       )}
 
-      {showContent && view === 'sales' && (
+      {windowReady && view === 'sales' && (
         <SalesPanel
           views={tickets}
           totals={totals}
-          pending={pending}
           period={period}
           lang={lang}
           onOpen={(saleId) => setSelectedSaleId(saleId)}
         />
       )}
 
-      {showContent && view === 'insights' && (
+      {windowReady && view === 'insights' && (
         <InsightsPanel
           totals={totals}
           days={days}
@@ -205,23 +236,21 @@ export function LinkedShopScreen() {
           yearly={period === 'year'}
           topProducts={topProducts}
           topSizes={topSizes}
-          pending={pending}
           lang={lang}
         />
       )}
 
-      {showContent && view === 'products' && (
+      {windowReady && view === 'products' && (
         <ProductsPanel
           lines={soldLines}
           topProducts={topProducts}
-          pending={pending}
           lang={lang}
           onOpen={(saleId) => setSelectedSaleId(saleId)}
         />
       )}
 
       <LinkedSaleSheet
-        open={selectedView !== null}
+        open={windowReady && selectedView !== null}
         view={selectedView}
         onClose={() => setSelectedSaleId(null)}
         lang={lang}
@@ -230,22 +259,41 @@ export function LinkedShopScreen() {
   )
 }
 
+/** Placeholder shown while the requested window is not on screen yet. */
+function WindowSkeleton({ view }: { view: LinkedView }) {
+  return (
+    <div className="flex flex-col gap-2.5" aria-hidden="true">
+      {view === 'sales' ? (
+        [0, 1, 2].map((index) => (
+          <div key={index} className="h-[5.25rem] animate-pulse rounded-2xl bg-card/60" />
+        ))
+      ) : (
+        <>
+          <div className="h-28 animate-pulse rounded-[1.5rem] bg-card/60" />
+          <div className="h-24 animate-pulse rounded-[1.25rem] bg-card/60" />
+        </>
+      )}
+    </div>
+  )
+}
+
 function SalesPanel({
   views,
   totals,
-  pending,
   period,
   lang,
   onOpen,
 }: {
   views: SaleView[]
   totals: ReturnType<typeof linkedTotals>
-  pending: boolean
   period: LinkedPeriod
   lang: 'fr' | 'ar'
   onOpen: (saleId: string) => void
 }) {
   const { t } = useI18n()
+  // Canceled tickets stay listed as a trace but never count as a sale: the
+  // section counter, like every aggregate, only sees the live ones.
+  const liveCount = views.filter((view) => !view.canceled).length
 
   return (
     <>
@@ -270,24 +318,14 @@ function SalesPanel({
         <SectionLabel
           trailing={
             <span className="text-[0.625rem] tabular-nums text-faint-foreground">
-              {views.length === 1
-                ? t('linked.saleOne')
-                : t('linked.salesCount', { n: views.length })}
+              {liveCount === 1 ? t('linked.saleOne') : t('linked.salesCount', { n: liveCount })}
             </span>
           }
         >
           {t(PERIOD_LABEL[period])}
         </SectionLabel>
 
-        {pending && (
-          <ul className="flex flex-col gap-2.5" aria-hidden="true">
-            {[0, 1, 2].map((index) => (
-              <li key={index} className="h-[5.25rem] animate-pulse rounded-2xl bg-card/60" />
-            ))}
-          </ul>
-        )}
-
-        {!pending && views.length === 0 && (
+        {views.length === 0 && (
           <p className="rounded-2xl bg-card p-5 text-center text-caption text-muted-foreground">
             {t('linked.empty')}
           </p>
@@ -327,7 +365,10 @@ function SaleTile({
     <button
       type="button"
       onClick={onOpen}
-      className="flex w-full flex-col gap-2 rounded-2xl bg-card p-3.5 text-start shadow-card transition-transform active:scale-[0.99]"
+      className={cn(
+        'flex w-full flex-col gap-2 rounded-2xl bg-card p-3.5 text-start shadow-card transition-transform active:scale-[0.99]',
+        view.canceled && 'opacity-55',
+      )}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-3">
@@ -349,19 +390,32 @@ function SaleTile({
         <MoneyDual amountDa={view.totalDa} align="end" />
       </div>
 
-      {(view.resteDa > 0 || view.sale.orderState) && (
+      {view.canceled ? (
+        // A canceled ticket must leave a visible trace: what happened, and the
+        // fact that it stays out of every total of this screen.
         <div className="flex flex-wrap gap-1.5">
-          {view.sale.orderState && (
-            <span className="rounded-full bg-secondary px-2 py-0.5 text-[0.5625rem] font-semibold uppercase tracking-[0.04em] text-muted-foreground">
-              {t(view.sale.orderState === 'delivered' ? 'journal.delivered' : 'journal.order')}
-            </span>
-          )}
-          {view.resteDa > 0 && (
-            <span className="rounded-full bg-capital-soft px-2.5 py-1 text-[0.625rem] font-semibold tabular-nums text-capital">
-              {t('linked.remaining')} {formatDa(view.resteDa)}
-            </span>
-          )}
+          <span className="rounded-full bg-secondary px-2 py-0.5 text-[0.5625rem] font-bold uppercase tracking-[0.04em] text-muted-foreground">
+            {t(view.cancelKind === 'mistake' ? 'journal.deletedMistake' : 'journal.canceled')}
+          </span>
+          <span className="rounded-full bg-secondary px-2 py-0.5 text-[0.5625rem] font-semibold uppercase tracking-[0.04em] text-faint-foreground">
+            {t('linked.excludedTotals')}
+          </span>
         </div>
+      ) : (
+        (view.resteDa > 0 || view.sale.orderState) && (
+          <div className="flex flex-wrap gap-1.5">
+            {view.sale.orderState && (
+              <span className="rounded-full bg-secondary px-2 py-0.5 text-[0.5625rem] font-semibold uppercase tracking-[0.04em] text-muted-foreground">
+                {t(view.sale.orderState === 'delivered' ? 'journal.delivered' : 'journal.order')}
+              </span>
+            )}
+            {view.resteDa > 0 && (
+              <span className="rounded-full bg-capital-soft px-2.5 py-1 text-[0.625rem] font-semibold tabular-nums text-capital">
+                {t('linked.remaining')} {formatDa(view.resteDa)}
+              </span>
+            )}
+          </div>
+        )
       )}
     </button>
   )
@@ -374,7 +428,6 @@ function InsightsPanel({
   yearly,
   topProducts,
   topSizes,
-  pending,
   lang,
 }: {
   totals: ReturnType<typeof linkedTotals>
@@ -383,19 +436,9 @@ function InsightsPanel({
   yearly: boolean
   topProducts: LinkedTopEntry[]
   topSizes: LinkedTopEntry[]
-  pending: boolean
   lang: 'fr' | 'ar'
 }) {
   const { t } = useI18n()
-
-  if (pending) {
-    return (
-      <div className="flex flex-col gap-3" aria-hidden="true">
-        <div className="h-28 animate-pulse rounded-[1.5rem] bg-card/60" />
-        <div className="h-24 animate-pulse rounded-[1.25rem] bg-card/60" />
-      </div>
-    )
-  }
 
   if (totals.tickets === 0) {
     return (
@@ -511,26 +554,15 @@ function monthLabel(month: string, lang: 'fr' | 'ar'): string {
 function ProductsPanel({
   lines,
   topProducts,
-  pending,
   lang,
   onOpen,
 }: {
   lines: LinkedSoldLine[]
   topProducts: LinkedTopEntry[]
-  pending: boolean
   lang: 'fr' | 'ar'
   onOpen: (saleId: string) => void
 }) {
   const { t } = useI18n()
-
-  if (pending) {
-    return (
-      <div className="flex flex-col gap-3" aria-hidden="true">
-        <div className="h-24 animate-pulse rounded-[1.25rem] bg-card/60" />
-        <div className="h-16 animate-pulse rounded-xl bg-card/60" />
-      </div>
-    )
-  }
 
   if (lines.length === 0) {
     return (

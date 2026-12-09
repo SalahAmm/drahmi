@@ -6,7 +6,7 @@ import { Wordmark } from '@/components/brand'
 import { Skeleton } from '@/components/ui/skeleton'
 import { hasPinVerifier } from '@/data/pin-verifier'
 import { useI18n } from '@/i18n'
-import { useAppStore } from '@/state/store'
+import { selectAuthNotice, useAppStore } from '@/state/store'
 
 const PIN_LENGTH = 6
 
@@ -15,6 +15,7 @@ export function LockScreen() {
   const unlock = useAppStore((state) => state.unlock)
   const lock = useAppStore((state) => state.lock)
   const adapterKind = useAppStore((state) => state.adapterKind)
+  const authNotice = useAppStore(selectAuthNotice)
 
   const [pin, setPin] = useState('')
   const [error, setError] = useState(false)
@@ -40,9 +41,14 @@ export function LockScreen() {
       if (cancelled) return
       setSubmitting(false)
       if (!valid) {
-        setError(true)
+        // A network/rotation notice explains the refusal better than "wrong
+        // code", and the store did not count it as a failed attempt.
+        const notice = useAppStore.getState().authNotice
         setPin('')
-        window.setTimeout(() => setError(false), 1500)
+        if (!notice) {
+          setError(true)
+          window.setTimeout(() => setError(false), 1500)
+        }
       }
     })
     return () => {
@@ -116,6 +122,17 @@ export function LockScreen() {
           ) : error ? (
             <p role="alert" className="text-caption font-semibold text-perte">
               {t('auth.wrong')}
+            </p>
+          ) : authNotice === 'changed' ? (
+            <p role="status" className="text-caption font-semibold text-capital">
+              {t('auth.changed')}
+            </p>
+          ) : authNotice === 'network' ? (
+            <p
+              role="status"
+              className="text-caption font-medium leading-snug text-muted-foreground"
+            >
+              {t('auth.needNetwork')}
             </p>
           ) : null}
         </div>

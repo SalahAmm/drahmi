@@ -86,7 +86,7 @@ describe('fetchLinkedShop', () => {
       const url = String(input)
       if (url.includes('shop_links')) {
         return jsonResponse([
-          { linked_id: '0b8e1f2a-1111-4111-8111-111111111111', label: 'Boutique 2' },
+          { linked_id: '0b8e1f2a-1111-4111-8111-111111111111', label: 'Atelier Ali' },
         ])
       }
       if (url.includes('shop_settings')) return jsonResponse([{ shop_name: 'Magasin 2' }])
@@ -97,10 +97,30 @@ describe('fetchLinkedShop', () => {
       status: 'linked',
       shop: {
         id: '0b8e1f2a-1111-4111-8111-111111111111',
-        label: 'Boutique 2',
+        label: 'Atelier Ali',
         shopName: 'Magasin 2',
       },
     })
+  })
+
+  it('returns an empty label for the DB default so the UI translates its own title', async () => {
+    async function labelFor(label: unknown): Promise<string | undefined> {
+      adapter.fetchWithTimeout.mockImplementation(async (input) => {
+        const url = String(input)
+        if (url.includes('shop_links')) {
+          return jsonResponse([{ linked_id: SHOP_ID, label }])
+        }
+        return jsonResponse([], 200)
+      })
+      const lookup = await fetchLinkedShop()
+      return lookup.status === 'linked' ? lookup.shop.label : undefined
+    }
+
+    await expect(labelFor('Boutique 2')).resolves.toBe('')
+    await expect(labelFor('  Boutique 2  ')).resolves.toBe('')
+    await expect(labelFor('   ')).resolves.toBe('')
+    await expect(labelFor(null)).resolves.toBe('')
+    await expect(labelFor('Boutique 3')).resolves.toBe('Boutique 3')
   })
 
   it('needs a cloud session', async () => {
@@ -206,6 +226,43 @@ describe('linked-shop cache', () => {
 
     clearLinkedCache()
     expect(readLinkedCache()).toBeNull()
+  })
+
+  it('normalises a cached DB default label so the tab can translate it', () => {
+    localStorage.setItem(
+      'drahmi.linked.v1',
+      JSON.stringify({
+        version: 1,
+        link: { id: SHOP_ID, label: 'Boutique 2', shopName: null },
+        snapshot: {
+          from: '2026-02-01',
+          to: '2026-02-01',
+          sales: [],
+          lines: [],
+          payments: [],
+          fetchedAt: 'now',
+        },
+      }),
+    )
+
+    expect(readLinkedCache()?.link.label).toBe('')
+
+    localStorage.setItem(
+      'drahmi.linked.v1',
+      JSON.stringify({
+        version: 1,
+        link: { id: SHOP_ID, label: 'Atelier Ali', shopName: null },
+        snapshot: {
+          from: '2026-02-01',
+          to: '2026-02-01',
+          sales: [],
+          lines: [],
+          payments: [],
+          fetchedAt: 'now',
+        },
+      }),
+    )
+    expect(readLinkedCache()?.link.label).toBe('Atelier Ali')
   })
 
   it('ignores an old cache version and a corrupted payload', () => {

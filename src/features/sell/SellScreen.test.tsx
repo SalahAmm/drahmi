@@ -1,13 +1,28 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DEFAULT_SETTINGS } from '@/data/seed'
 import type { Product, Variant } from '@/domain/types'
-import { I18nProvider } from '@/i18n'
+import { I18nProvider, translate } from '@/i18n'
 import { useAppStore } from '@/state/store'
 
 import { SellScreen } from './SellScreen'
+
+const role = vi.hoisted(() => ({ vendeur: false }))
+const catalogue = vi.hoisted(() => ({ sync: vi.fn() }))
+
+vi.mock('@/lib/role', () => ({
+  appRole: () => (role.vendeur ? 'vendeur' : 'owner'),
+  isVendeur: () => role.vendeur,
+  isOwner: () => !role.vendeur,
+}))
+
+vi.mock('@/data/vendeur-catalogue', () => ({
+  syncVendeurCatalogue: catalogue.sync,
+}))
+
+const fr = (key: Parameters<typeof translate>[1]): string => translate('fr', key)
 
 const product: Product = {
   id: 'p-aut',
@@ -47,6 +62,9 @@ function renderSellScreen() {
 }
 
 beforeEach(() => {
+  role.vendeur = false
+  catalogue.sync.mockReset()
+  catalogue.sync.mockResolvedValue('offline')
   useAppStore.setState(useAppStore.getInitialState())
   useAppStore.setState({
     settings: DEFAULT_SETTINGS,
@@ -89,6 +107,92 @@ describe('SellScreen categories', () => {
     // The card leaves through AnimatePresence, so wait for the exit animation.
     await waitFor(() => {
       expect(screen.queryByText('Table de chevet')).not.toBeInTheDocument()
+    })
+  })
+})
+
+describe('SellScreen vendeur catalogue', () => {
+  beforeEach(() => {
+    role.vendeur = true
+  })
+
+  it('reports a failed first sync instead of charging forever', async () => {
+    useAppStore.setState({ products: [], variants: [] })
+    catalogue.sync.mockResolvedValue('offline')
+    renderSellScreen()
+
+    expect(await screen.findByText(fr('vendeur.catalogOffline'))).toBeInTheDocument()
+    expect(screen.getByText(fr('vendeur.catalogPendingHint'))).toBeInTheDocument()
+    expect(screen.queryByText(fr('vendeur.catalogPending'))).not.toBeInTheDocument()
+
+    // Nothing the owner keeps on his side leaks into the employee screen.
+    expect(screen.queryByText(/Fayda|Prix d.achat|Caisse|Bilans|Clôture/)).not.toBeInTheDocument()
+
+    expect(catalogue.sync).toHaveBeenCalledTimes(1)
+    expect(catalogue.sync).toHaveBeenCalledWith({ force: true })
+
+    // Retrying answers: the offline message stays put, never a dead button.
+    await userEvent.setup().click(screen.getByRole('button', { name: /Réessayer/ }))
+    expect(await screen.findByText(fr('vendeur.catalogOffline'))).toBeInTheDocument()
+    expect(catalogue.sync).toHaveBeenCalledTimes(2)
+  })
+
+  it('tells the employee the owner has no product yet', async () => {
+    useAppStore.setState({ products: [], variants: [] })
+    catalogue.sync.mockResolvedValue('empty')
+    renderSellScreen()
+
+    expect(await screen.findByText(fr('vendeur.catalogEmptyOwner'))).toBeInTheDocument()
+    expect(screen.queryByText(fr('vendeur.catalogPending'))).not.toBeInTheDocument()
+    expect(screen.queryByText(fr('vendeur.catalogOffline'))).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Réessayer/ })).not.toBeInTheDocument()
+  })
+
+  it('warns that a non-empty mirror may be outdated after a failed refresh', async () => {
+    catalogue.sync.mockResolvedValue('offline')
+    renderSellScreen()
+
+    // With products on screen there is no forced mount sync: the banner can
+    // only appear once a real refresh attempt has failed.
+    expect(screen.queryByText(fr('vendeur.staleCatalogue'))).not.toBeInTheDocument()
+    expect(catalogue.sync).not.toHaveBeenCalled()
+
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+
+    expect(await screen.findByText(fr('vendeur.staleCatalogue'))).toBeInTheDocument()
+    // Silent refresh: non-forced, so the 5 min TTL of the mirror still applies.
+    expect(catalogue.sync).toHaveBeenCalledTimes(1)
+    expect(catalogue.sync).toHaveBeenCalledWith()
+  })
+
+  it('disables Réessayer while the sync is in flight', async () => {
+    useAppStore.setState({ products: [], variants: [] })
+    catalogue.sync.mockResolvedValue('offline')
+    renderSellScreen()
+
+    await screen.findByText(fr('vendeur.catalogOffline'))
+
+    let resolveSync: (value: string) => void = () => undefined
+    catalogue.sync.mockReturnValueOnce(
+      new Promise<string>((resolve) => {
+        resolveSync = resolve
+      }),
+    )
+
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /Réessayer/ }))
+
+    expect(screen.getByRole('button', { name: /Réessayer/ })).toBeDisabled()
+    expect(screen.getByText(fr('vendeur.catalogPending'))).toBeInTheDocument()
+
+    await act(async () => {
+      resolveSync('offline')
+    })
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Réessayer/ })).toBeEnabled()
     })
   })
 })

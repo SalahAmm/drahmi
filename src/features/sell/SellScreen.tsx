@@ -1,10 +1,12 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { PlusIcon, RulerIcon } from 'lucide-react'
-import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { MoneyDual, SectionLabel } from '@/components/controls'
 import { DeltaPill, FilterTabs } from '@/components/controls'
 import { ProductEmblem } from '@/components/brand'
+import { Spinner } from '@/components/ui/spinner'
+import { toastManager } from '@/components/ui/toast'
 import { categoryLabel, categoryName, resolveCategories } from '@/domain/categories'
 import { formatDual, formatNumber, formatPct, sizeText } from '@/domain/money'
 import { variationPct } from '@/domain/metrics'
@@ -21,6 +23,15 @@ import { SaleSheet } from './SaleSheet'
 /** `all` or the id of one of the operator's categories. */
 type CategoryFilter = 'all' | CategoryId
 
+/**
+ * What the vendeur's read-only mirror looks like right now.
+ *
+ * `offline` and `empty` are real answers from the last sync attempt — the
+ * screen used to say “chargement…” forever after a failed first launch, which
+ * reads as “wait” when nothing is coming.
+ */
+type CatalogueState = 'idle' | 'syncing' | 'offline' | 'empty'
+
 export function SellScreen() {
   const { t, lang } = useI18n()
   const products = useAppStore((state) => state.products)
@@ -34,12 +45,79 @@ export function SellScreen() {
   const openProduct = useCallback((productId: string) => {
     setSheet({ productId, custom: false })
   }, [])
+  /** Vendeur only: the state of the owner's catalogue mirror. */
+  const [catalogue, setCatalogue] = useState<CatalogueState>('idle')
+  const initialCatalogueSync = useRef(false)
+  const catalogueBusy = catalogue === 'syncing'
+
   /** Vendeur only: fetch the owner's catalogue again after a failed mirror. */
   const retryCatalogue = useCallback(() => {
-    void syncVendeurCatalogue({ force: true }).then((result) => {
-      if (result === 'updated') void useAppStore.getState().refresh()
-    })
-  }, [])
+    if (catalogueBusy) return
+    setCatalogue('syncing')
+    void syncVendeurCatalogue({ force: true })
+      .then((result) => {
+        if (result === 'updated') {
+          setCatalogue('idle')
+          void useAppStore.getState().refresh()
+          return
+        }
+        if (result === 'empty') {
+          setCatalogue('empty')
+          return
+        }
+        if (result === 'offline') {
+          setCatalogue('offline')
+          // A tap must answer: silence looks like a dead button.
+          toastManager.add({ title: t('vendeur.catalogOffline'), type: 'error' })
+          return
+        }
+        setCatalogue('idle')
+      })
+      .catch(() => setCatalogue('offline'))
+  }, [catalogueBusy, t])
+
+  // `init` already fired a background mirror sync before this screen mounted.
+  // When the mirror is still empty there is no way to tell a first launch from
+  // a failed fetch, so ask once — forced — and surface what actually happened.
+  useEffect(() => {
+    if (!vendeur || initialCatalogueSync.current) return
+    if (products.length > 0) return
+    initialCatalogueSync.current = true
+    setCatalogue('syncing')
+    void syncVendeurCatalogue({ force: true })
+      .then((result) => {
+        if (result === 'updated') {
+          setCatalogue('idle')
+          void useAppStore.getState().refresh()
+          return
+        }
+        if (result === 'offline') setCatalogue('offline')
+        else if (result === 'empty') setCatalogue('empty')
+        else setCatalogue('idle')
+      })
+      .catch(() => setCatalogue('offline'))
+  }, [vendeur, products.length])
+
+  // The mirror is read once at launch: refresh it quietly when the phone comes
+  // back to the foreground. Non-forced, so the 5 min TTL still throttles it.
+  useEffect(() => {
+    if (!vendeur) return
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return
+      void syncVendeurCatalogue()
+        .then((result) => {
+          if (result === 'updated') {
+            setCatalogue('idle')
+            void useAppStore.getState().refresh()
+          } else if (result === 'offline') {
+            setCatalogue('offline')
+          }
+        })
+        .catch(() => undefined)
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
+  }, [vendeur])
 
   // A category can disappear (renamed list restored, custom category removed):
   // never leave the catalogue filtered on an id that no longer exists.
@@ -241,15 +319,46 @@ export function SellScreen() {
 
       {vendeur && products.length === 0 && (
         <div className="rounded-2xl bg-card p-5 shadow-card">
-          <p className="text-body font-semibold">{t('vendeur.catalogPending')}</p>
-          <p className="mt-1 text-caption text-muted-foreground">
-            {t('vendeur.catalogPendingHint')}
+          <p className="text-body font-semibold">
+            {t(
+              catalogue === 'offline'
+                ? 'vendeur.catalogOffline'
+                : catalogue === 'empty'
+                  ? 'vendeur.catalogEmptyOwner'
+                  : 'vendeur.catalogPending',
+            )}
           </p>
+          {catalogue !== 'empty' && (
+            <>
+              <p className="mt-1 text-caption text-muted-foreground">
+                {t('vendeur.catalogPendingHint')}
+              </p>
+              <button
+                type="button"
+                onClick={retryCatalogue}
+                disabled={catalogueBusy}
+                className="mt-3 inline-flex min-h-11 items-center gap-2 rounded-xl bg-secondary px-4 text-caption font-semibold disabled:opacity-60"
+              >
+                {catalogueBusy && <Spinner className="size-4" />}
+                {t('vendeur.catalogRetry')}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* The mirror still has prices, but the last fetch failed: selling with
+          them is fine, pretending they are current is not. */}
+      {vendeur && products.length > 0 && catalogue !== 'idle' && (
+        <div className="flex items-center justify-between gap-3 rounded-2xl bg-capital-soft px-4 py-3">
+          <p className="text-caption font-semibold text-capital">{t('vendeur.staleCatalogue')}</p>
           <button
             type="button"
             onClick={retryCatalogue}
-            className="mt-3 min-h-11 rounded-xl bg-secondary px-4 text-caption font-semibold"
+            disabled={catalogueBusy}
+            className="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-xl bg-card px-3 text-[0.6875rem] font-semibold disabled:opacity-60"
           >
+            {catalogueBusy && <Spinner className="size-3.5" />}
             {t('vendeur.catalogRetry')}
           </button>
         </div>

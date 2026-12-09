@@ -457,6 +457,97 @@ describe('SupabaseAdapter.verifyPin offline behaviour', () => {
   })
 })
 
+describe('SupabaseAdapter.verifyPinDetail', () => {
+  function stubFetchResponse(makeResponse: () => Response | Promise<Response>): void {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () => makeResponse()),
+    )
+  }
+
+  it('accepts the PIN and stores the cloud session on a 200 with a session', async () => {
+    stubFetchResponse(() =>
+      jsonResponse({
+        ok: true,
+        access_token: 'token',
+        refresh_token: 'refresh',
+        expires_at: Math.floor(Date.now() / 1000) + 3600,
+        user: { id: 'shop-user' },
+      }),
+    )
+
+    await expect(new SupabaseAdapter(SUPABASE_URL).verifyPinDetail('123456')).resolves.toBe(
+      'accepted',
+    )
+    expect(localStorage.getItem(SESSION_KEY)).not.toBeNull()
+  })
+
+  it('reads a 401 invalid_code as a real rejection and writes no session', async () => {
+    stubFetchResponse(() => jsonResponse({ ok: false, error: 'invalid_code' }, 401))
+
+    await expect(new SupabaseAdapter(SUPABASE_URL).verifyPinDetail('0000000')).resolves.toBe(
+      'rejected',
+    )
+    expect(localStorage.getItem(SESSION_KEY)).toBeNull()
+  })
+
+  it('reads a 429 rate_limited as a real rejection (the cloud decided)', async () => {
+    stubFetchResponse(() => jsonResponse({ ok: false, error: 'rate_limited' }, 429))
+
+    await expect(new SupabaseAdapter(SUPABASE_URL).verifyPinDetail('123456')).resolves.toBe(
+      'rejected',
+    )
+  })
+
+  it('reports a 5xx as unavailable instead of a wrong code', async () => {
+    stubFetchResponse(() => jsonResponse({ message: 'boom' }, 503))
+
+    await expect(new SupabaseAdapter(SUPABASE_URL).verifyPinDetail('123456')).resolves.toBe(
+      'unavailable',
+    )
+    expect(localStorage.getItem(SESSION_KEY)).toBeNull()
+  })
+
+  it('reports a 408 timeout as unavailable', async () => {
+    stubFetchResponse(() => jsonResponse({ message: 'timeout' }, 408))
+
+    await expect(new SupabaseAdapter(SUPABASE_URL).verifyPinDetail('123456')).resolves.toBe(
+      'unavailable',
+    )
+  })
+
+  it('reports a network failure as unavailable, never accepting the PIN', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () => {
+        throw new TypeError('Failed to fetch')
+      }),
+    )
+
+    await expect(new SupabaseAdapter(SUPABASE_URL).verifyPinDetail('123456')).resolves.toBe(
+      'unavailable',
+    )
+    expect(localStorage.getItem(SESSION_KEY)).toBeNull()
+  })
+
+  it('reports a 200 without a usable session as unavailable, not accepted', async () => {
+    stubFetchResponse(() => jsonResponse({ ok: true }))
+
+    await expect(new SupabaseAdapter(SUPABASE_URL).verifyPinDetail('123456')).resolves.toBe(
+      'unavailable',
+    )
+    expect(localStorage.getItem(SESSION_KEY)).toBeNull()
+  })
+
+  it('does not treat a refusal that says nothing about the code (400) as wrong', async () => {
+    stubFetchResponse(() => jsonResponse({ error: 'invalid_request' }, 400))
+
+    await expect(new SupabaseAdapter(SUPABASE_URL).verifyPinDetail('123456')).resolves.toBe(
+      'unavailable',
+    )
+  })
+})
+
 describe('SupabaseAdapter.pushOutbox', () => {
   it('keeps pushing after a failed row and reports only that failure', async () => {
     seedSession()

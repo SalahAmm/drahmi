@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -13,6 +13,24 @@ import { translate } from '@/i18n'
 import { useAppStore } from '@/state/store'
 
 import { SaleSheet } from './SaleSheet'
+
+// The toast is the undo entry point: capture it instead of rendering it.
+const toastAdd = vi.hoisted(() => vi.fn())
+vi.mock('@/components/ui/toast', () => ({
+  toastManager: { add: toastAdd },
+}))
+
+interface CapturedToast {
+  title?: string
+  type?: string
+  actionProps?: { children?: unknown; onClick?: () => void }
+}
+
+/** The last toast shown, so a test can press its undo action. */
+function lastToast(): CapturedToast {
+  const calls = toastAdd.mock.calls
+  return (calls[calls.length - 1]?.[0] ?? {}) as CapturedToast
+}
 
 // Base UI's drawer relies on a real layout engine. The free-sale sheet logic is
 // what this suite covers, so the drawer becomes a pass-through container.
@@ -99,6 +117,7 @@ function resetStore(): void {
 
 beforeEach(async () => {
   localStorage.clear()
+  toastAdd.mockClear()
   await clearDatabase()
   resetStore()
 })
@@ -198,5 +217,66 @@ describe('SaleSheet free sale', () => {
     const snapshot = await loadSnapshot()
     expect(snapshot.lines[0]?.costDa).toBeNull()
     expect(snapshot.lines[0]?.categoryId).toBe('autre')
+  })
+})
+
+describe('SaleSheet undo after a sale', () => {
+  it('voids a normal sale as a mistake, with no cash movement', async () => {
+    const user = userEvent.setup()
+    const { onClose } = renderFreeSale()
+
+    await enterSalePrice(user)
+    await user.click(screen.getByRole('button', { name: /^20\s*000$/ }))
+    await confirmSale(user)
+    expect(onClose).toHaveBeenCalledTimes(1)
+
+    const undo = lastToast().actionProps
+    expect(undo).toBeDefined()
+    await act(async () => {
+      undo?.onClick?.()
+    })
+
+    await waitFor(async () => {
+      const snapshot = await loadSnapshot()
+      expect(snapshot.sales[0]?.cancelKind).toBe('mistake')
+      // A data-entry correction, not a refund: the drawer keeps no movement.
+      expect(snapshot.movements).toHaveLength(0)
+    })
+  })
+})
+
+describe('SaleSheet loss confirmation', () => {
+  it('offers an explicit loss confirmation and ignores a simple CTA click', async () => {
+    const user = userEvent.setup()
+    const { onClose } = renderFreeSale()
+
+    await enterSalePrice(user)
+    // 40 000 DA sold for a 50 000 DA purchase price: a loss.
+    await user.click(screen.getByRole('button', { name: /^50\s*000$/ }))
+
+    // First tap arms the loss and opens the motif panel.
+    await user.click(screen.getByRole('button', { name: /VENDU/ }))
+    expect(await screen.findByText(fr('sheet.motif'))).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: fr('motif.destockage') }))
+
+    const lossConfirm = document.querySelector('[data-loss-confirm]')
+    expect(lossConfirm).not.toBeNull()
+    expect((lossConfirm as HTMLButtonElement).disabled).toBe(false)
+
+    // The pointer CTA still requires the 700 ms hold: a simple click does not
+    // validate the sale.
+    await user.click(screen.getByRole('button', { name: fr('sheet.holdToConfirm') }))
+    expect(onClose).not.toHaveBeenCalled()
+    expect(useAppStore.getState().sales).toHaveLength(0)
+
+    // The explicit button is the keyboard/screen-reader path.
+    await user.click(lossConfirm as Element)
+    await waitFor(() => expect(useAppStore.getState().sales).toHaveLength(1))
+
+    const snapshot = await loadSnapshot()
+    expect(snapshot.sales[0]?.note).toBe('destockage')
+    // A loss cannot be deleted: no undo action is offered, and no fake refund
+    // movement is ever written.
+    expect(lastToast().actionProps).toBeUndefined()
   })
 })

@@ -79,10 +79,29 @@ export type ChangePinReason =
 
 export type ChangePinResult = { ok: true } | { ok: false; reason: ChangePinReason }
 
+/**
+ * Tri-state outcome of a cloud PIN check:
+ * - `accepted`: the cloud proved the code and returned a usable session.
+ * - `rejected`: the cloud made a decision (invalid code, rate limited).
+ * - `unavailable`: the cloud gave no verdict (network, timeout, 5xx/408, a 200
+ *   without a usable session, or a refusal that says nothing about the code).
+ *
+ * The distinction matters on the device: only `rejected` may be counted as a
+ * failed attempt or invalidate the on-device verifier. A boolean cannot say
+ * "we could not ask".
+ */
+export type PinVerdict = 'accepted' | 'rejected' | 'unavailable'
+
 export interface BackendAdapter {
   kind: 'local' | 'supabase'
   label: string
   verifyPin(pin: string): Promise<boolean>
+  /**
+   * Optional tri-state variant of `verifyPin`. The store falls back to the
+   * boolean when an adapter omits it (`LocalDevAdapter` does), where `false`
+   * is a rejection and an `OfflineUnlockError` means "no answer".
+   */
+  verifyPinDetail?(pin: string): Promise<PinVerdict>
   changePin(currentPin: string, newPin: string): Promise<ChangePinResult>
   pushOutbox(items: OutboxItem[]): Promise<PushResult>
   fetchAll(): Promise<RemoteSnapshot | null>
@@ -454,7 +473,15 @@ export class SupabaseAdapter implements BackendAdapter {
     this.url = url
   }
 
-  async verifyPin(pin: string): Promise<boolean> {
+  /**
+   * Posts the PIN and maps the cloud's answer to a verdict:
+   * - 200 with a usable session → `accepted` (the session is stored);
+   * - 401 (invalid_code) or 429 (rate_limited) → `rejected`, a real decision;
+   * - anything else → `unavailable`: network failure, timeout, 5xx/408, a 200
+   *   without a usable session, and the refusals that say nothing about the
+   *   code (400/405/413/415 from a broken client or proxy).
+   */
+  private async requestPin(pin: string): Promise<PinVerdict> {
     let response: Response
     try {
       response = await fetchWithTimeout('/api/verify-pin', {
@@ -463,17 +490,16 @@ export class SupabaseAdapter implements BackendAdapter {
         body: JSON.stringify({ pin }),
       })
     } catch {
-      // The request never reached the cloud. Never accept the PIN here: the
-      // store checks the local verifier and enforces the lockout.
-      throw new OfflineUnlockError()
+      // The request never reached the cloud.
+      return 'unavailable'
     }
 
     if (!response.ok) {
-      // A degraded cloud is not a wrong PIN. 5xx/408 mean "we could not get an
-      // answer"; the store may then verify the locally cached hash. 401/429
-      // remain real rejections so a rate limit cannot be bypassed offline.
-      if (response.status >= 500 || response.status === 408) throw new OfflineUnlockError()
-      return false
+      // 401/429 are the cloud judging the attempt (a rate limit must not be
+      // bypassed offline). A degraded cloud (5xx/408) and every other refusal
+      // (400/405/413/415) mean no verdict on the PIN: never a failed attempt.
+      if (response.status === 401 || response.status === 429) return 'rejected'
+      return 'unavailable'
     }
 
     let data: (Partial<RemoteSession> & { ok?: boolean }) | null = null
@@ -484,8 +510,8 @@ export class SupabaseAdapter implements BackendAdapter {
     }
     if (!data?.access_token || !data.refresh_token || !data.user?.id) {
       // A 200 without a usable session means the auth proxy is broken, not
-      // that the PIN is wrong: allow the offline verifier path.
-      throw new OfflineUnlockError()
+      // that the PIN is wrong.
+      return 'unavailable'
     }
     writeSession({
       access_token: data.access_token,
@@ -493,7 +519,34 @@ export class SupabaseAdapter implements BackendAdapter {
       expires_at: data.expires_at ?? Math.floor(Date.now() / 1000) + 3600,
       user: { id: data.user.id },
     })
-    return true
+    return 'accepted'
+  }
+
+  async verifyPin(pin: string): Promise<boolean> {
+    const verdict = await this.requestPin(pin)
+    // Historical boolean contract: "no verdict" keeps throwing the typed
+    // offline error the local-verifier fallback understands. Never accept the
+    // PIN here: the store checks the local verifier and enforces the lockout.
+    if (verdict === 'unavailable') throw new OfflineUnlockError()
+    return verdict === 'accepted'
+  }
+
+  /**
+   * Tri-state variant of `verifyPin`, used when the on-device verifier refuses
+   * a code: the store must tell "the cloud refused" apart from "the cloud never
+   * answered", because only the former may be counted as a failed attempt.
+   *
+   * Shares `requestPin` with `verifyPin`, so both always agree; the
+   * `OfflineUnlockError` thrown by the boolean method is translated back into
+   * the `unavailable` verdict instead of escaping.
+   */
+  async verifyPinDetail(pin: string): Promise<PinVerdict> {
+    try {
+      return (await this.verifyPin(pin)) ? 'accepted' : 'rejected'
+    } catch {
+      // Fail closed: never treat an adapter failure as an accepted PIN.
+      return 'unavailable'
+    }
   }
 
   async changePin(currentPin: string, newPin: string): Promise<ChangePinResult> {

@@ -90,7 +90,18 @@ export function LinkedSaleSheet({
                 {t(view.sale.orderState === 'delivered' ? 'journal.delivered' : 'journal.order')}
               </span>
             )}
-            {view.resteDa === 0 ? (
+            {view.canceled ? (
+              // A canceled ticket is shown as a trace: its state replaces the
+              // paid/reste chips, which no longer describe anything real.
+              <>
+                <span className="rounded-full bg-secondary px-2.5 py-1 text-[0.625rem] font-bold uppercase tracking-[0.04em] text-muted-foreground">
+                  {t(view.cancelKind === 'mistake' ? 'journal.deletedMistake' : 'journal.canceled')}
+                </span>
+                <span className="rounded-full bg-secondary px-2.5 py-1 text-[0.625rem] font-semibold uppercase tracking-[0.04em] text-faint-foreground">
+                  {t('linked.excludedTotals')}
+                </span>
+              </>
+            ) : view.resteDa === 0 ? (
               <span className="rounded-full bg-fayda-soft px-2.5 py-1 text-[0.625rem] font-bold uppercase tracking-[0.04em] text-fayda">
                 {t('journal.paid')}
               </span>
@@ -127,11 +138,13 @@ export function LinkedSaleSheet({
           <div className="flex flex-col gap-1 rounded-2xl bg-card p-4 shadow-card">
             <Row label={t('common.total')} value={formatDa(view.totalDa)} strong />
             <Row label={t('common.paid')} value={formatDa(view.paidDa)} />
-            <Row
-              label={t('journal.reste')}
-              value={formatDa(view.resteDa)}
-              tone={view.resteDa > 0 ? 'warning' : 'default'}
-            />
+            {!view.canceled && (
+              <Row
+                label={t('journal.reste')}
+                value={formatDa(view.resteDa)}
+                tone={view.resteDa > 0 ? 'warning' : 'default'}
+              />
+            )}
           </div>
 
           {view.payments.length > 0 && (

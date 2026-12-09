@@ -26,13 +26,27 @@ const MAX_SALES = 3000
 /** `sale_id=in.(…)` chunks: one sale carries 1..3 lines and 1..2 payments. */
 const ID_CHUNK = 80
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+/** The column default: a placeholder, not a name authored by the owner. */
+const DEFAULT_LABEL = 'Boutique 2'
 
 function isUuid(value: string): boolean {
   return UUID.test(value)
 }
 
+/**
+ * The label the UI may display, or `''` when the source only carries the DB
+ * default. The screen then falls back to the translated `linked.title`, so the
+ * Arabic tab and title never show a French placeholder.
+ */
+function displayLabel(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  const label = value.trim()
+  return label && label !== DEFAULT_LABEL ? label : ''
+}
+
 export interface LinkedShop {
   id: string
+  /** Empty when the owner has not named the shop: callers translate a fallback. */
   label: string
   shopName: string | null
 }
@@ -127,7 +141,7 @@ export async function fetchLinkedShop(): Promise<LinkedShopLookup> {
     status: 'linked',
     shop: {
       id,
-      label: typeof row.label === 'string' && row.label.trim() ? row.label : 'Boutique 2',
+      label: displayLabel(row.label),
       shopName: settings?.[0]?.shop_name ? String(settings[0].shop_name) : null,
     },
   }
@@ -240,7 +254,9 @@ export function readLinkedCache(): LinkedCache | null {
     }
     if (!payments.every((payment) => typeof payment?.id === 'string')) return null
 
-    return { link, snapshot }
+    // A cache written before the label fix can still hold the DB default: show
+    // the translated fallback instead of a French placeholder in Arabic.
+    return { link: { ...link, label: displayLabel(link.label) }, snapshot }
   } catch {
     return null
   }

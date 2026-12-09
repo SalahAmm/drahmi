@@ -69,7 +69,7 @@ Un employé vend dans un second magasin sur une **application séparée**, sans 
 **Invariants à ne jamais casser :**
 
 1. La boutique liée **ne contient aucun prix d'achat** : pas de lignes `variants`, `sale_lines.cost_da` nul. C'est ce qui garantit qu'aucun coût ne peut fuir, même avec la clé `anon`.
-2. Le propriétaire **n'écrit pas** dans la boutique liée par PostgREST ; le seul chemin d'écriture est le RPC `collect_linked_payment()`.
+2. Le propriétaire **n'écrit jamais** dans la boutique liée : son onglet est en lecture seule, aucune policy d'écriture n'existe pour lui. C'est l'employé qui encaisse et corrige, dans sa propre application.
 3. Le projet Vercel « drahmi » (propriétaire) ne porte **jamais** `VITE_ROLE` ; le projet « drahmi-vendeur » ne porte **jamais** les identifiants du propriétaire.
 4. Sans `shop_links`, l'application du propriétaire est identique à avant : trois onglets.
 

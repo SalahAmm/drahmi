@@ -30,6 +30,14 @@ interface LinkedShopState {
   reset: () => void
 }
 
+/**
+ * Request counter: the screen changes period faster than the cloud answers.
+ * Numbering each read lets a late answer be dropped instead of overwriting the
+ * window the owner asked for last. Module-level on purpose: the sequence must
+ * survive re-renders and belongs to the store instance, not to a component.
+ */
+let refreshSequence = 0
+
 export const useLinkedShopStore = create<LinkedShopState>()((set, get) => ({
   link: null,
   snapshot: null,
@@ -84,10 +92,23 @@ export const useLinkedShopStore = create<LinkedShopState>()((set, get) => ({
 
   refresh: async (range) => {
     const link = get().link
-    if (!link || get().loading) return
+    if (!link) return
 
+    // Never drop a request because another one is in flight: changing period
+    // during a load is a normal gesture. The newest request wins instead.
+    const requestId = (refreshSequence += 1)
     set({ loading: true })
     const snapshot = await fetchLinkedSnapshot(link.id, range).catch(() => null)
+
+    // A newer refresh owns the screen now: this answer is stale, keep it out.
+    if (requestId !== refreshSequence) return
+    // The link changed (revoked or replaced) while reading: never restore the
+    // old shop's tickets, even though no newer read superseded this one.
+    if (get().link?.id !== link.id) {
+      set({ loading: false })
+      return
+    }
+
     if (snapshot) {
       writeLinkedCache(link, snapshot)
       set({ snapshot, loading: false, stale: false, error: false })

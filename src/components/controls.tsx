@@ -184,7 +184,10 @@ export function Numpad({
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '000', '0', '⌫'] as const
 
   return (
-    <div className={cn('grid grid-cols-3 gap-2', className)}>
+    // A phone keypad reads left-to-right even inside the Arabic RTL interface:
+    // without this isolation the CSS grid mirrors 1-2-3 and moves 000/0/⌫.
+    // Only the grid is isolated; labels keep the ambient direction.
+    <div dir="ltr" className={cn('grid grid-cols-3 gap-2', className)}>
       {keys.map((key) => {
         const isBackspace = key === '⌫'
         return (
@@ -223,7 +226,9 @@ export function PinPad({
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'] as const
 
   return (
-    <div className="grid grid-cols-3 gap-x-6 gap-y-3">
+    // Same RTL isolation as `Numpad`: the 1-2-3 row stays top-left and the
+    // empty cell keeps its place in the last row, whatever the page direction.
+    <div dir="ltr" className="grid grid-cols-3 gap-x-6 gap-y-3">
       {keys.map((key, index) => {
         if (key === '') return <span key={`empty-${index}`} aria-hidden="true" />
         const isBackspace = key === '⌫'

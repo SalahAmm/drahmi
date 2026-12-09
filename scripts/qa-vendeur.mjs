@@ -23,7 +23,8 @@ const PORT = 4174
 const BASE = `http://localhost:${PORT}`
 const OUT = path.join(process.cwd(), '.qa-screenshots')
 const PIN = '123456'
-const FORBIDDEN = /Fayda|Prix d’achat|Prix d'achat|Caisse|Bilans|Journal|Bénéfice|Ras El Mal/i
+// Word boundaries matter: « À encaisser » contains « caisse » and is a legitimate label.
+const FORBIDDEN = /\bFayda\b|Prix d[’']achat|\bCaisse\b|\bBilans\b|\bJournal\b|Bénéfice|Ras El Mal/i
 
 function buildVendeur() {
   return new Promise((resolve, reject) => {
@@ -126,8 +127,12 @@ try {
   }
 
   check(
-    (await page.getByText(/Catalogue en cours de chargement/).count()) > 0,
-    'catalogue pending state instead of a blank grid',
+    (await page
+      .getByText(
+        /Catalogue en cours de chargement|Catalogue indisponible hors ligne|Le propriétaire n[’']a encore aucun produit/,
+      )
+      .count()) > 0,
+    'catalogue state card instead of a blank grid',
   )
 
   // The whole rendered text must stay free of every money term of the owner app.

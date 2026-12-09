@@ -2,9 +2,20 @@ import 'fake-indexeddb/auto'
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { OfflineUnlockError, type PushResult, type RemoteSnapshot } from '@/data/adapter'
+import {
+  adapter,
+  OfflineUnlockError,
+  type PinVerdict,
+  type PushResult,
+  type RemoteSnapshot,
+} from '@/data/adapter'
 import { getDb, SETTINGS_KEY } from '@/data/db'
-import { clearPinVerifier, hasPinVerifier, storePinVerifier } from '@/data/pin-verifier'
+import {
+  clearPinVerifier,
+  hasPinVerifier,
+  storePinVerifier,
+  verifyPinLocally,
+} from '@/data/pin-verifier'
 import { createSale, loadSnapshot, markOutboxSynced } from '@/data/repo'
 import { DEFAULT_SETTINGS } from '@/data/seed'
 import { seedCatalog } from '@/data/seed-runner'
@@ -12,6 +23,7 @@ import type { NewSaleInput, OutboxItem } from '@/domain/types'
 
 const adapterMocks = vi.hoisted(() => ({
   verifyPin: vi.fn<(pin: string) => Promise<boolean>>(),
+  verifyPinDetail: vi.fn<(pin: string) => Promise<PinVerdict>>(),
   pushOutbox: vi.fn<(items: OutboxItem[]) => Promise<PushResult>>(),
   fetchAll: vi.fn<() => Promise<RemoteSnapshot | null>>(),
   changePin:
@@ -26,6 +38,7 @@ vi.mock('@/data/adapter', async (importOriginal) => {
       kind: 'supabase' as const,
       label: 'Supabase',
       verifyPin: adapterMocks.verifyPin,
+      verifyPinDetail: adapterMocks.verifyPinDetail,
       pushOutbox: adapterMocks.pushOutbox,
       fetchAll: adapterMocks.fetchAll,
       changePin: adapterMocks.changePin,
@@ -195,9 +208,13 @@ beforeEach(async () => {
   await seedCatalog()
 
   adapterMocks.verifyPin.mockReset()
+  adapterMocks.verifyPinDetail.mockReset()
   adapterMocks.pushOutbox.mockReset()
   adapterMocks.fetchAll.mockReset()
   adapterMocks.verifyPin.mockResolvedValue(false)
+  // The tri-state contract is what the store uses when it is available. The
+  // default mirrors the old boolean default: the cloud refuses the code.
+  adapterMocks.verifyPinDetail.mockResolvedValue('rejected')
   adapterMocks.pushOutbox.mockResolvedValue({ syncedIds: [], failures: [] })
   adapterMocks.fetchAll.mockResolvedValue(null)
 
@@ -217,6 +234,7 @@ beforeEach(async () => {
     syncError: null,
     unlocked: false,
     lock: { attempts: 0, until: 0 },
+    authNotice: null,
     adminUntil: null,
     adapterKind: 'supabase',
     syncing: false,
@@ -225,22 +243,26 @@ beforeEach(async () => {
 
 describe('offline unlock', () => {
   it('creates the verifier only after an online unlock, then accepts it offline', async () => {
-    adapterMocks.verifyPin.mockResolvedValueOnce(true)
+    adapterMocks.verifyPinDetail.mockResolvedValueOnce('accepted')
     await expect(useAppStore.getState().unlock(PIN)).resolves.toBe(true)
     expect(useAppStore.getState().unlocked).toBe(true)
     expect(localStorage.getItem(SESSION_KEY)).toBe('1')
     expect(hasPinVerifier()).toBe(true)
+    expect(useAppStore.getState().authNotice).toBeNull()
 
     useAppStore.getState().lockNow()
     expect(hasPinVerifier()).toBe(true)
 
-    adapterMocks.verifyPin.mockRejectedValue(new OfflineUnlockError())
+    adapterMocks.verifyPinDetail.mockResolvedValue('unavailable')
     await expect(useAppStore.getState().unlock(PIN)).resolves.toBe(true)
     expect(useAppStore.getState().unlocked).toBe(true)
     expect(useAppStore.getState().lock).toEqual({ attempts: 0, until: 0 })
+    expect(useAppStore.getState().authNotice).toBeNull()
   })
 
-  it('never accepts an offline PIN when no verifier exists, even with a cloud session', async () => {
+  it('asks for a connection on a device that never proved its code online', async () => {
+    // A stale cloud session is not enough: without a verifier the PIN can only
+    // be proven by the cloud.
     localStorage.setItem(
       CLOUD_SESSION_KEY,
       JSON.stringify({
@@ -250,19 +272,32 @@ describe('offline unlock', () => {
         user: { id: 'shop-user' },
       }),
     )
-    adapterMocks.verifyPin.mockRejectedValue(new OfflineUnlockError())
+    adapterMocks.verifyPinDetail.mockResolvedValue('unavailable')
 
     await expect(useAppStore.getState().unlock(PIN)).resolves.toBe(false)
     expect(useAppStore.getState().unlocked).toBe(false)
-    expect(useAppStore.getState().lock.attempts).toBe(1)
+    // A dead cloud is not a wrong code: the lockout must not advance.
+    expect(useAppStore.getState().lock.attempts).toBe(0)
+    expect(useAppStore.getState().authNotice).toBe('network')
+    expect(hasPinVerifier()).toBe(false)
   })
 
-  it('rejects an offline PIN that does not match the verifier and counts the failure', async () => {
-    adapterMocks.verifyPin.mockResolvedValueOnce(true)
+  it('clears the network notice on the next successful unlock', async () => {
+    adapterMocks.verifyPinDetail.mockResolvedValueOnce('unavailable')
+    await expect(useAppStore.getState().unlock(PIN)).resolves.toBe(false)
+    expect(useAppStore.getState().authNotice).toBe('network')
+
+    adapterMocks.verifyPinDetail.mockResolvedValueOnce('accepted')
+    await expect(useAppStore.getState().unlock(PIN)).resolves.toBe(true)
+    expect(useAppStore.getState().authNotice).toBeNull()
+  })
+
+  it('rejects a PIN the cloud confirms is wrong and counts the failure', async () => {
+    adapterMocks.verifyPinDetail.mockResolvedValueOnce('accepted')
     await useAppStore.getState().unlock(PIN)
     useAppStore.getState().lockNow()
 
-    adapterMocks.verifyPin.mockRejectedValue(new OfflineUnlockError())
+    adapterMocks.verifyPinDetail.mockResolvedValue('rejected')
     await expect(useAppStore.getState().unlock(OTHER_PIN)).resolves.toBe(false)
     expect(useAppStore.getState().unlocked).toBe(false)
     expect(useAppStore.getState().lock.attempts).toBe(1)
@@ -270,20 +305,48 @@ describe('offline unlock', () => {
   })
 
   it('does not create a verifier from a PIN the cloud rejected', async () => {
-    adapterMocks.verifyPin.mockResolvedValue(false)
+    adapterMocks.verifyPinDetail.mockResolvedValue('rejected')
 
     await expect(useAppStore.getState().unlock(OTHER_PIN)).resolves.toBe(false)
     expect(hasPinVerifier()).toBe(false)
     expect(useAppStore.getState().lock.attempts).toBe(1)
+  })
+
+  it('falls back to the legacy boolean adapter when no detail check exists', async () => {
+    // LocalDevAdapter (and older test doubles) only implement `verifyPin`.
+    const patched = adapter as { verifyPinDetail?: (pin: string) => Promise<PinVerdict> }
+    const original = patched.verifyPinDetail
+    delete patched.verifyPinDetail
+    try {
+      adapterMocks.verifyPin.mockResolvedValueOnce(true)
+      await expect(useAppStore.getState().unlock(PIN)).resolves.toBe(true)
+      expect(hasPinVerifier()).toBe(true)
+    } finally {
+      patched.verifyPinDetail = original
+    }
+  })
+
+  it('treats a legacy offline error as no verdict, not as a wrong code', async () => {
+    const patched = adapter as { verifyPinDetail?: (pin: string) => Promise<PinVerdict> }
+    const original = patched.verifyPinDetail
+    delete patched.verifyPinDetail
+    try {
+      adapterMocks.verifyPin.mockRejectedValue(new OfflineUnlockError())
+      await expect(useAppStore.getState().unlock(PIN)).resolves.toBe(false)
+      expect(useAppStore.getState().lock.attempts).toBe(0)
+      expect(useAppStore.getState().authNotice).toBe('network')
+    } finally {
+      patched.verifyPinDetail = original
+    }
   })
 })
 
 describe('local-first unlock', () => {
   it('opens from the verifier without waiting on the cloud', async () => {
     await storePinVerifier(PIN)
-    // A dead cloud: the verify request never resolves. The unlock must not
-    // await it — the local verifier already proved the code.
-    adapterMocks.verifyPin.mockReturnValue(new Promise<boolean>(() => {}))
+    // A dead cloud: the cloud check never resolves. The unlock must not await
+    // it — the local verifier already proved the code.
+    adapterMocks.verifyPinDetail.mockReturnValue(new Promise<PinVerdict>(() => {}))
 
     await expect(useAppStore.getState().unlock(PIN)).resolves.toBe(true)
 
@@ -291,17 +354,74 @@ describe('local-first unlock', () => {
     expect(localStorage.getItem(SESSION_KEY)).toBe('1')
     expect(useAppStore.getState().lock).toEqual({ attempts: 0, until: 0 })
     // The session refresh is attempted in the background, not awaited.
-    expect(adapterMocks.verifyPin).toHaveBeenCalled()
+    expect(adapterMocks.verifyPinDetail).toHaveBeenCalled()
   })
 
-  it('rejects a wrong PIN against the verifier without touching the network', async () => {
+  it('asks the cloud once when the stored verifier refuses the code', async () => {
     await storePinVerifier(PIN)
+    adapterMocks.verifyPinDetail.mockResolvedValue('rejected')
 
     await expect(useAppStore.getState().unlock(OTHER_PIN)).resolves.toBe(false)
 
+    expect(adapterMocks.verifyPinDetail).toHaveBeenCalledTimes(1)
+    // The tri-state contract is used instead of the legacy boolean.
     expect(adapterMocks.verifyPin).not.toHaveBeenCalled()
     expect(useAppStore.getState().unlocked).toBe(false)
     expect(useAppStore.getState().lock.attempts).toBe(1)
+    expect(hasPinVerifier()).toBe(true)
+  })
+
+  it('adopts a code rotated on the cloud instead of refusing it forever', async () => {
+    // The device still trusts the old code; the cloud now accepts the new one.
+    await storePinVerifier(PIN)
+    adapterMocks.verifyPinDetail.mockResolvedValue('accepted')
+
+    await expect(useAppStore.getState().unlock('654321')).resolves.toBe(true)
+
+    expect(useAppStore.getState().unlocked).toBe(true)
+    expect(useAppStore.getState().lock).toEqual({ attempts: 0, until: 0 })
+    // The verifier now trusts the rotated code, and only that one.
+    await expect(verifyPinLocally('654321')).resolves.toBe(true)
+    await expect(verifyPinLocally(PIN)).resolves.toBe(false)
+    expect(adapterMocks.verifyPinDetail).toHaveBeenCalledWith('654321')
+  })
+
+  it('drops the stale verifier when the cloud revokes a code it still accepted', async () => {
+    // The local verifier accepts the old code, but the cloud says it changed.
+    await storePinVerifier(PIN)
+    adapterMocks.verifyPinDetail.mockResolvedValue('rejected')
+
+    await expect(useAppStore.getState().unlock(PIN)).resolves.toBe(true)
+    await vi.waitFor(() => expect(hasPinVerifier()).toBe(false))
+
+    expect(useAppStore.getState().authNotice).toBe('changed')
+    expect(useAppStore.getState().unlocked).toBe(true)
+    // The notice survives the next lock so the keypad can explain the change.
+    useAppStore.getState().lockNow()
+    expect(useAppStore.getState().authNotice).toBe('changed')
+  })
+
+  it('keeps the verifier authoritative when the cloud cannot answer', async () => {
+    await storePinVerifier(PIN)
+    adapterMocks.verifyPinDetail.mockResolvedValue('unavailable')
+
+    await expect(useAppStore.getState().unlock(PIN)).resolves.toBe(true)
+    await waitForBackground()
+
+    expect(useAppStore.getState().unlocked).toBe(true)
+    expect(hasPinVerifier()).toBe(true)
+    expect(useAppStore.getState().authNotice).toBeNull()
+    expect(useAppStore.getState().lock).toEqual({ attempts: 0, until: 0 })
+  })
+
+  it('never counts an unreachable cloud as a failed attempt', async () => {
+    await storePinVerifier(PIN)
+    adapterMocks.verifyPinDetail.mockResolvedValue('unavailable')
+
+    await expect(useAppStore.getState().unlock(OTHER_PIN)).resolves.toBe(false)
+
+    expect(useAppStore.getState().lock.attempts).toBe(0)
+    expect(useAppStore.getState().authNotice).toBe('network')
     expect(hasPinVerifier()).toBe(true)
   })
 
@@ -314,13 +434,25 @@ describe('local-first unlock', () => {
     expect(useAppStore.getState().lock).toEqual({ attempts: 0, until: 0 })
     // Local verifier only: no cloud check, no cloud pull, no session write.
     expect(adapterMocks.verifyPin).not.toHaveBeenCalled()
+    expect(adapterMocks.verifyPinDetail).not.toHaveBeenCalled()
+    expect(adapterMocks.fetchAll).not.toHaveBeenCalled()
+  })
+
+  it('repairs a rotated code at the admin gate too', async () => {
+    await storePinVerifier(PIN)
+    adapterMocks.verifyPinDetail.mockResolvedValueOnce('accepted')
+
+    await expect(useAppStore.getState().unlockAdmin('654321')).resolves.toBe(true)
+
+    expect(useAppStore.getState().isAdmin()).toBe(true)
+    await expect(verifyPinLocally('654321')).resolves.toBe(true)
     expect(adapterMocks.fetchAll).not.toHaveBeenCalled()
   })
 })
 
 describe('one-time post-unlock import', () => {
   it('imports the cloud snapshot on the first-ever unlock and stamps it', async () => {
-    adapterMocks.verifyPin.mockResolvedValue(true)
+    adapterMocks.verifyPinDetail.mockResolvedValue('accepted')
     adapterMocks.fetchAll.mockResolvedValue(defaultSettingsSnapshot())
 
     await expect(useAppStore.getState().unlock(PIN)).resolves.toBe(true)
@@ -333,7 +465,7 @@ describe('one-time post-unlock import', () => {
   })
 
   it('does not pull again on a later unlock once the snapshot was imported', async () => {
-    adapterMocks.verifyPin.mockResolvedValue(true)
+    adapterMocks.verifyPinDetail.mockResolvedValue('accepted')
     // Settings identical to the defaults: only `remoteImportedAt` can stop the
     // second pull.
     adapterMocks.fetchAll.mockResolvedValue(defaultSettingsSnapshot())
@@ -355,7 +487,7 @@ describe('one-time post-unlock import', () => {
   })
 
   it('never imports over a sale recorded while the cloud was answering', async () => {
-    adapterMocks.verifyPin.mockResolvedValue(true)
+    adapterMocks.verifyPinDetail.mockResolvedValue('accepted')
     let resolveFetch!: (snapshot: RemoteSnapshot | null) => void
     adapterMocks.fetchAll.mockReturnValue(
       new Promise<RemoteSnapshot | null>((resolve) => {
@@ -379,7 +511,7 @@ describe('one-time post-unlock import', () => {
   })
 
   it('stamps an empty cloud snapshot so a catalogue-only device stops pulling', async () => {
-    adapterMocks.verifyPin.mockResolvedValue(true)
+    adapterMocks.verifyPinDetail.mockResolvedValue('accepted')
     const empty: RemoteSnapshot = {
       ...defaultSettingsSnapshot(),
       products: [],
@@ -425,7 +557,7 @@ describe('one-time post-unlock import', () => {
 
 describe('unlock lockout', () => {
   it('locks the keypad after five failed attempts and stops asking the cloud', async () => {
-    adapterMocks.verifyPin.mockResolvedValue(false)
+    adapterMocks.verifyPinDetail.mockResolvedValue('rejected')
 
     for (let attempt = 0; attempt < 5; attempt += 1) {
       await useAppStore.getState().unlock(OTHER_PIN)
@@ -437,14 +569,14 @@ describe('unlock lockout', () => {
     const persisted = JSON.parse(localStorage.getItem(LOCK_KEY) ?? '{}') as { until?: number }
     expect(persisted.until).toBe(lock.until)
 
-    const callsBefore = adapterMocks.verifyPin.mock.calls.length
+    const callsBefore = adapterMocks.verifyPinDetail.mock.calls.length
     await expect(useAppStore.getState().unlock(PIN)).resolves.toBe(false)
-    expect(adapterMocks.verifyPin.mock.calls.length).toBe(callsBefore)
+    expect(adapterMocks.verifyPinDetail.mock.calls.length).toBe(callsBefore)
   })
 
   it('escalates to the five-minute lockout on the tenth failure', async () => {
     useAppStore.setState({ lock: { attempts: 9, until: 0 } })
-    adapterMocks.verifyPin.mockResolvedValue(false)
+    adapterMocks.verifyPinDetail.mockResolvedValue('rejected')
 
     await useAppStore.getState().unlock(OTHER_PIN)
 
@@ -458,6 +590,7 @@ describe('unlock lockout', () => {
 
     await expect(useAppStore.getState().unlockAdmin(PIN)).resolves.toBe(false)
     expect(adapterMocks.verifyPin).not.toHaveBeenCalled()
+    expect(adapterMocks.verifyPinDetail).not.toHaveBeenCalled()
   })
 })
 
@@ -537,7 +670,7 @@ describe('automatic pull gating', () => {
   })
 
   it('imports the cloud snapshot on a pristine first online unlock', async () => {
-    adapterMocks.verifyPin.mockResolvedValue(true)
+    adapterMocks.verifyPinDetail.mockResolvedValue('accepted')
     adapterMocks.fetchAll.mockResolvedValue(remoteSnapshot())
 
     await useAppStore.getState().unlock(PIN)
@@ -548,7 +681,7 @@ describe('automatic pull gating', () => {
 
   it('never pulls the cloud over a local sale on unlock', async () => {
     await createSale(saleInput(), { ...DEFAULT_SETTINGS, dayStartHour: 0 })
-    adapterMocks.verifyPin.mockResolvedValue(true)
+    adapterMocks.verifyPinDetail.mockResolvedValue('accepted')
     adapterMocks.fetchAll.mockResolvedValue(remoteSnapshot())
 
     await useAppStore.getState().unlock(PIN)
@@ -559,7 +692,7 @@ describe('automatic pull gating', () => {
 
 describe('changePin', () => {
   it('updates the offline verifier only after the server accepts the new code', async () => {
-    adapterMocks.verifyPin.mockResolvedValue(true)
+    adapterMocks.verifyPinDetail.mockResolvedValue('accepted')
     await useAppStore.getState().unlock(PIN)
     expect(hasPinVerifier()).toBe(true)
 
@@ -567,21 +700,21 @@ describe('changePin', () => {
     const result = await useAppStore.getState().changePin(PIN, '654321')
     expect(result.ok).toBe(true)
 
-    adapterMocks.verifyPin.mockRejectedValue(new OfflineUnlockError())
+    adapterMocks.verifyPinDetail.mockResolvedValue('unavailable')
     await useAppStore.getState().lockNow()
     await expect(useAppStore.getState().unlock(PIN)).resolves.toBe(false)
     await expect(useAppStore.getState().unlock('654321')).resolves.toBe(true)
   })
 
   it('keeps the old offline verifier when the server rejects the change', async () => {
-    adapterMocks.verifyPin.mockResolvedValue(true)
+    adapterMocks.verifyPinDetail.mockResolvedValue('accepted')
     await useAppStore.getState().unlock(PIN)
 
     adapterMocks.changePin.mockResolvedValue({ ok: false, reason: 'invalid_code' })
     const result = await useAppStore.getState().changePin(PIN, '654321')
     expect(result.ok).toBe(false)
 
-    adapterMocks.verifyPin.mockRejectedValue(new OfflineUnlockError())
+    adapterMocks.verifyPinDetail.mockResolvedValue('unavailable')
     await useAppStore.getState().lockNow()
     await expect(useAppStore.getState().unlock(PIN)).resolves.toBe(true)
     await expect(useAppStore.getState().unlock('654321')).resolves.toBe(false)

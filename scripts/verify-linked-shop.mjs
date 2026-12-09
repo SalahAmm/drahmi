@@ -216,21 +216,6 @@ async function main() {
     )
   }
 
-  // --- Phase 6 : le RPC d'encaissement refuse les montants invalides -------
-  const collectInvalid = await rest('rpc/collect_linked_payment', owner.token, {
-    method: 'POST',
-    body: JSON.stringify({ p_sale_id: randomUUID(), p_amount_da: 0 }),
-  })
-  if (collectInvalid.status === 404) {
-    console.log('info collect_linked_payment is not deployed (phase 6) — skipped')
-  } else {
-    check(
-      'collect_linked_payment rejects an invalid amount',
-      collectInvalid.status === 400 || collectInvalid.status === 403,
-      `status ${collectInvalid.status}`,
-    )
-  }
-
   const failures = results.filter((entry) => !entry.ok)
   console.log(
     JSON.stringify({ checks: failures.length === 0 ? 'pass' : 'fail', failures }, null, 2),

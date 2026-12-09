@@ -25,6 +25,7 @@ import {
   marginTone,
   sizeText,
 } from '@/domain/money'
+import { buildSaleViews, canVoidSale } from '@/domain/metrics'
 import type { CategoryId, Emblem, NewSaleInput, NewSaleLineInput, Variant } from '@/domain/types'
 import { useI18n } from '@/i18n'
 import { isVendeur } from '@/lib/role'
@@ -72,7 +73,6 @@ export function SaleSheet({
 }) {
   const { t } = useI18n()
   const createSale = useAppStore((state) => state.createSale)
-  const cancelSale = useAppStore((state) => state.cancelSale)
   const products = useAppStore((state) => state.products)
   const variants = useAppStore((state) => state.variants)
   /** The linked shop's employee never sees a purchase price or a Fayda. */
@@ -95,6 +95,9 @@ export function SaleSheet({
   const [costDigits, setCostDigits] = useState<string | null>(null)
   const holdTimer = useRef<number | null>(null)
   const wasOpen = useRef(false)
+  // `saving` is not synchronous: the ref stops a same-frame double submit
+  // (hold timer and keyboard/pointer activation racing each other).
+  const submitting = useRef(false)
 
   const product = products.find((item) => item.id === productId) ?? null
   const productVariants = useMemo(
@@ -172,6 +175,7 @@ export function SaleSheet({
     setCostPad(false)
     setCostDigits(null)
     setSaving(false)
+    submitting.current = false
     setHolding(false)
   }, [open, productId, custom])
 
@@ -327,12 +331,13 @@ export function SaleSheet({
   }
 
   const submit = async () => {
-    if (saving) return
+    if (submitting.current || saving) return
     if (totalDa <= 0) {
       toastManager.add({ title: t('toast.error'), type: 'error' })
       return
     }
     if (isLoss && (!lossArmed || !motif)) return
+    submitting.current = true
     setSaving(true)
 
     const paymentDa = mode === 'avance' ? Math.min(totalDa, Math.max(0, avanceDa)) : totalDa
@@ -381,23 +386,42 @@ export function SaleSheet({
 
     try {
       const saleId = await createSale(input)
-      const refund = paymentDa
-      toastManager.add({
-        title: t('toast.saleSaved'),
-        type: 'success',
-        timeout: 5000,
-        actionProps: {
-          children: t('toast.undo'),
-          onClick: () => {
-            void cancelSale(saleId, refund, 'Annulation immédiate').then(() => {
-              toastManager.add({ title: t('toast.undone'), type: 'info' })
-            })
+      const state = useAppStore.getState()
+      const created = buildSaleViews(state.sales, state.lines, state.payments).find(
+        (view) => view.sale.id === saleId,
+      )
+      if (created && canVoidSale(created)) {
+        // "Annuler la vente" is a data-entry correction, never a refund: the
+        // sale is voided traceably, with no cash movement, and can be restored.
+        toastManager.add({
+          title: t('toast.saleSaved'),
+          type: 'success',
+          timeout: 5000,
+          actionProps: {
+            children: t('toast.undo'),
+            onClick: () => {
+              void useAppStore
+                .getState()
+                .voidMistakenSale(saleId)
+                .then(() => {
+                  toastManager.add({ title: t('insights.deleted'), type: 'info' })
+                })
+                .catch(() => {
+                  // The sale may have become undeletable meanwhile (a loss):
+                  // report it instead of writing a fake refund movement.
+                  toastManager.add({ title: t('toast.error'), type: 'error' })
+                })
+            },
           },
-        },
-      })
+        })
+      } else {
+        // A loss keeps the Journal refund flow: no deletion action is offered.
+        toastManager.add({ title: t('toast.saleSaved'), type: 'success', timeout: 5000 })
+      }
       onClose()
     } catch {
       toastManager.add({ title: t('toast.error'), type: 'error' })
+      submitting.current = false
       setSaving(false)
     }
   }
@@ -982,6 +1006,14 @@ export function SaleSheet({
             type="button"
             disabled={saving || (isLoss && lossArmed && !motif)}
             onClick={onMainPress}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' && event.key !== ' ') return
+              if (!isLoss || !lossArmed || !motif) return
+              // Keyboard and screen readers cannot hold: they get the same
+              // explicit path as the confirmation button below.
+              event.preventDefault()
+              void submit()
+            }}
             onPointerDown={() => {
               if (isLoss && lossArmed && motif) startHold()
             }}
@@ -1024,6 +1056,26 @@ export function SaleSheet({
               transition={{ duration: holding ? 0.7 : 0.12, ease: 'linear' }}
             />
           </button>
+          {isLoss && lossArmed && motif && (
+            <button
+              type="button"
+              data-loss-confirm
+              disabled={saving}
+              onClick={() => {
+                // Pointer activation of the main CTA keeps requiring the hold;
+                // this explicit button is the keyboard/screen-reader way in.
+                cancelHold()
+                void submit()
+              }}
+              aria-label={`${t('common.confirm')} — ${t('sheet.loss', { amount: formatDa(Math.abs(marginDa ?? 0)) })}`}
+              className="mt-2 flex h-16 w-full flex-col items-center justify-center rounded-2xl bg-perte text-white shadow-card transition-transform active:scale-[0.99] disabled:opacity-50"
+            >
+              <span className="text-body-lg font-semibold">{t('common.confirm')}</span>
+              <span className="text-[0.625rem] font-bold uppercase tracking-[0.16em] opacity-70">
+                {t('insights.rowLoss')} · {formatDa(Math.abs(marginDa ?? 0))}
+              </span>
+            </button>
+          )}
         </DrawerFooter>
       </DrawerPopup>
     </Drawer>

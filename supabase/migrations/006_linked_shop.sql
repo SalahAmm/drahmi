@@ -12,8 +12,8 @@
 --   * `linked_catalogue()` ne nomme jamais `cost_price_da` : la colonne n'est
 --     pas seulement filtrée côté client, elle n'est pas sélectionnée.
 --   * Le propriétaire ne peut pas écrire dans la boutique liée : aucune policy
---     insert/update/delete n'est ajoutée. Le seul chemin d'écriture prévu est
---     la fonction `collect_linked_payment()` de la migration 007.
+--     insert/update/delete n'est ajoutée, et aucun RPC d'écriture n'existe.
+--     C'est l'employé qui encaisse et corrige, dans sa propre application.
 --
 -- Ordre de déploiement : cette migration peut être appliquée avant OU après le
 -- déploiement de l'application. Sans elle, le client lit `shop_links` en erreur

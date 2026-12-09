@@ -5,6 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { LinkedShop, LinkedSnapshot } from '@/data/linked-shop'
 import { DEFAULT_SETTINGS } from '@/data/seed'
+import { addDays, formatDateShort, startOfYear, todayKey } from '@/domain/dates'
+import { buildSaleViews } from '@/domain/metrics'
+import type { Payment, Sale, SaleLine } from '@/domain/types'
 import { I18nProvider, translate } from '@/i18n'
 import { useAppStore } from '@/state/store'
 
@@ -22,9 +25,17 @@ vi.mock('@/components/ui/drawer', () => {
   }
 })
 
+import { LinkedSaleSheet } from './LinkedSaleSheet'
 import { LinkedShopScreen } from './LinkedShopScreen'
 
-const fr = (key: Parameters<typeof translate>[1]): string => translate('fr', key)
+const fr = (key: Parameters<typeof translate>[1], vars?: Parameters<typeof translate>[2]): string =>
+  translate('fr', key, vars)
+
+const DAY_START_HOUR = DEFAULT_SETTINGS.dayStartHour
+// The screen now only renders a snapshot that covers the selected window, so
+// the fixture is dated in the current business day instead of 2026-02-01.
+const TODAY = todayKey(DAY_START_HOUR)
+const YESTERDAY = addDays(TODAY, -1)
 
 export interface MockState {
   link: LinkedShop | null
@@ -44,14 +55,14 @@ vi.mock('@/state/linked-shop', () => ({
 const LINK: LinkedShop = { id: 'shop-b', label: 'Boutique 2', shopName: 'Magasin 2' }
 
 const SNAPSHOT: LinkedSnapshot = {
-  from: '2026-02-01',
-  to: '2026-02-01',
-  fetchedAt: '2026-02-01T12:00:00.000Z',
+  from: TODAY,
+  to: TODAY,
+  fetchedAt: `${TODAY}T12:00:00.000Z`,
   sales: [
     {
       id: 's1',
-      createdAt: '2026-02-01T10:00:00.000Z',
-      businessDate: '2026-02-01',
+      createdAt: `${TODAY}T10:00:00.000Z`,
+      businessDate: TODAY,
       clientName: 'Ali',
       clientPhone: null,
       note: null,
@@ -59,7 +70,7 @@ const SNAPSHOT: LinkedSnapshot = {
       deliveryDate: null,
       canceledAt: null,
       cancelReason: null,
-      updatedAt: '2026-02-01T10:00:00.000Z',
+      updatedAt: `${TODAY}T10:00:00.000Z`,
     },
   ],
   lines: [
@@ -83,12 +94,86 @@ const SNAPSHOT: LinkedSnapshot = {
       id: 'p1',
       saleId: 's1',
       amountDa: 20_000,
-      paidAt: '2026-02-01T10:00:00.000Z',
-      businessDate: '2026-02-01',
+      paidAt: `${TODAY}T10:00:00.000Z`,
+      businessDate: TODAY,
       kind: 'avance',
       note: null,
     },
   ],
+}
+
+/** A ticket the salesman deleted by mistake: a trace, never a counted sale. */
+const CANCELED_SALE: Sale = {
+  id: 's2',
+  createdAt: `${TODAY}T11:00:00.000Z`,
+  businessDate: TODAY,
+  clientName: 'Sami',
+  clientPhone: null,
+  note: null,
+  orderState: null,
+  deliveryDate: null,
+  canceledAt: `${TODAY}T11:30:00.000Z`,
+  cancelReason: null,
+  cancelKind: 'mistake',
+  updatedAt: `${TODAY}T11:30:00.000Z`,
+}
+
+const CANCELED_LINES: SaleLine[] = [
+  {
+    id: 'l2',
+    saleId: 's2',
+    productId: null,
+    variantId: null,
+    nameFr: 'Sommeil',
+    nameAr: 'سومي',
+    emblem: 'matelas',
+    sizeLabel: '140×190',
+    unitPriceDa: 45_000,
+    discountDa: 0,
+    costDa: null,
+    qty: 1,
+  },
+]
+
+const CANCELED_PAYMENTS: Payment[] = [
+  {
+    id: 'p2',
+    saleId: 's2',
+    amountDa: 45_000,
+    paidAt: `${TODAY}T11:00:00.000Z`,
+    businessDate: TODAY,
+    kind: 'avance',
+    note: null,
+  },
+]
+
+function withCanceledSnapshot(): LinkedSnapshot {
+  return {
+    ...SNAPSHOT,
+    sales: [...SNAPSHOT.sales, CANCELED_SALE],
+    lines: [...SNAPSHOT.lines, ...CANCELED_LINES],
+    payments: [...SNAPSHOT.payments, ...CANCELED_PAYMENTS],
+  }
+}
+
+/** The same tickets, read for another business day. */
+function datedSnapshot(date: string): LinkedSnapshot {
+  return {
+    ...SNAPSHOT,
+    from: date,
+    to: date,
+    sales: SNAPSHOT.sales.map((sale) => ({
+      ...sale,
+      businessDate: date,
+      createdAt: `${date}T10:00:00.000Z`,
+      updatedAt: `${date}T10:00:00.000Z`,
+    })),
+    payments: SNAPSHOT.payments.map((payment) => ({
+      ...payment,
+      businessDate: date,
+      paidAt: `${date}T10:00:00.000Z`,
+    })),
+  }
 }
 
 beforeEach(() => {
@@ -126,9 +211,9 @@ afterEach(() => {
   cleanup()
 })
 
-function renderScreen() {
+function renderScreen(language: 'fr' | 'ar' = 'fr') {
   render(
-    <I18nProvider language="fr">
+    <I18nProvider language={language}>
       <LinkedShopScreen />
     </I18nProvider>,
   )
@@ -152,6 +237,7 @@ describe('LinkedShopScreen', () => {
     renderScreen()
 
     expect(store.state.refresh).toHaveBeenCalledTimes(1)
+    expect(store.state.refresh).toHaveBeenCalledWith({ from: TODAY, to: TODAY })
     expect(screen.getByText(/Caisse séparée/)).toBeInTheDocument()
   })
 
@@ -160,6 +246,65 @@ describe('LinkedShopScreen', () => {
     renderScreen()
 
     expect(screen.getByText(/Aucune vente sur cette période/)).toBeInTheDocument()
+  })
+
+  it('keeps a deleted (mistake) ticket visible but out of the totals and the count', () => {
+    store.state.snapshot = withCanceledSnapshot()
+    renderScreen()
+
+    // The trace is there, labelled with what happened and with the fact that it
+    // stays out of every total.
+    expect(screen.getByText('Sommeil')).toBeInTheDocument()
+    expect(screen.getByText(fr('journal.deletedMistake'))).toBeInTheDocument()
+    expect(screen.getByText(fr('linked.excludedTotals'))).toBeInTheDocument()
+
+    // Totals are still the live ticket only: 38 000 sold, 20 000 collected.
+    // 65 000 would mean the canceled 45 000 leaked into the cash.
+    expect(screen.getByText(/20\s*000/)).toBeInTheDocument()
+    expect(screen.queryByText(/65\s*000/)).not.toBeInTheDocument()
+
+    // The section counter counts live sales, not canceled traces.
+    expect(screen.getByText(fr('linked.saleOne'))).toBeInTheDocument()
+    expect(screen.queryByText(fr('linked.salesCount', { n: 2 }))).not.toBeInTheDocument()
+  })
+
+  it('explains a canceled ticket in its fiche and hides any paid/reste claim', () => {
+    const view = buildSaleViews(
+      [...SNAPSHOT.sales, CANCELED_SALE],
+      [...SNAPSHOT.lines, ...CANCELED_LINES],
+      [...SNAPSHOT.payments, ...CANCELED_PAYMENTS],
+    ).find((entry) => entry.sale.id === CANCELED_SALE.id)
+
+    render(
+      <I18nProvider language="fr">
+        <LinkedSaleSheet open view={view ?? null} onClose={() => undefined} lang="fr" />
+      </I18nProvider>,
+    )
+
+    expect(screen.getByText(fr('journal.deletedMistake'))).toBeInTheDocument()
+    expect(screen.getByText(fr('linked.excludedTotals'))).toBeInTheDocument()
+    // The only "Payé" left is the amount row: the paid chip is gone.
+    expect(screen.getAllByText(fr('journal.paid'))).toHaveLength(1)
+    // No reste chip, no reste row: the cancellation replaces both.
+    expect(screen.queryByText(fr('journal.reste'))).not.toBeInTheDocument()
+    expect(screen.getByText(fr('linked.readOnlyHint'), { exact: false })).toBeInTheDocument()
+  })
+
+  it('never shows another window of tickets under the selected period', () => {
+    store.state.snapshot = datedSnapshot(YESTERDAY)
+    renderScreen()
+
+    expect(screen.queryByText('Ortho')).not.toBeInTheDocument()
+    expect(screen.queryByText(/38\s*000/)).not.toBeInTheDocument()
+    expect(screen.getByText(fr('linked.loading'))).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        translate('fr', 'linked.otherWindow', {
+          from: formatDateShort(YESTERDAY, 'fr'),
+          to: formatDateShort(YESTERDAY, 'fr'),
+        }),
+      ),
+    ).toBeInTheDocument()
   })
 
   it('opens the ticket fiche in read-only: no action, no cost, no Fayda', async () => {
@@ -196,8 +341,25 @@ describe('LinkedShopScreen', () => {
     expect(screen.queryByText(/Prix d.achat/)).not.toBeInTheDocument()
   })
 
+  it('keeps a canceled ticket out of the bilans KPI', async () => {
+    const user = userEvent.setup()
+    store.state.snapshot = withCanceledSnapshot()
+    renderScreen()
+
+    await user.click(screen.getByRole('button', { name: fr('linked.viewInsights') }))
+
+    // The 45 000 canceled ticket is not part of the turnover, the basket or the
+    // top products: no aggregate may see it.
+    expect(screen.queryByText(/45\s*000/)).not.toBeInTheDocument()
+    expect(screen.getAllByText(/38\s*000/).length).toBeGreaterThan(0)
+    expect(screen.queryByText(/83\s*000/)).not.toBeInTheDocument()
+  })
+
   it('switches the yearly view to months, with a monthly breakdown', async () => {
     const user = userEvent.setup()
+    // The mock store does not answer the year refresh: give it the year window
+    // up front, as a settled refresh would.
+    store.state.snapshot = { ...SNAPSHOT, from: startOfYear(TODAY), to: TODAY }
     renderScreen()
 
     await user.click(screen.getByRole('button', { name: fr('common.year') }))
@@ -219,5 +381,50 @@ describe('LinkedShopScreen', () => {
     expect(screen.getByText(/160×190/)).toBeInTheDocument()
     expect(screen.queryByText(/Fayda/)).not.toBeInTheDocument()
     expect(screen.queryByText(/Prix d.achat/)).not.toBeInTheDocument()
+  })
+
+  it('uses the translated title when the linked shop has no label', () => {
+    store.state.link = { ...LINK, label: '' }
+    renderScreen('ar')
+
+    expect(screen.getByText(translate('ar', 'linked.title'))).toBeInTheDocument()
+    expect(screen.queryByText('Boutique 2')).not.toBeInTheDocument()
+  })
+
+  it('reloads the freshly computed window when the app returns to the foreground', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-03-01T22:00:00'))
+    try {
+      store.state.snapshot = { ...SNAPSHOT, from: '2026-03-01', to: '2026-03-01' }
+      renderScreen()
+
+      expect(store.state.refresh).toHaveBeenLastCalledWith({
+        from: '2026-03-01',
+        to: '2026-03-01',
+      })
+
+      // Past midnight, "Aujourd'hui" is the next business day.
+      vi.setSystemTime(new Date('2026-03-02T00:10:00'))
+      document.dispatchEvent(new Event('visibilitychange'))
+
+      expect(store.state.refresh).toHaveBeenLastCalledWith({
+        from: '2026-03-02',
+        to: '2026-03-02',
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('reads the window of the newly selected period', async () => {
+    const user = userEvent.setup()
+    renderScreen()
+
+    await user.click(screen.getByRole('button', { name: fr('common.7d') }))
+
+    expect(store.state.refresh).toHaveBeenLastCalledWith({
+      from: addDays(TODAY, -6),
+      to: TODAY,
+    })
   })
 })
