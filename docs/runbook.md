@@ -9,7 +9,7 @@
 | Surface                 | URL                                                              |
 | ----------------------- | ---------------------------------------------------------------- |
 | Application             | https://drahmi-kappa.vercel.app                                  |
-| Vendeur (boutique liée) | projet Vercel `drahmi-vendeur` (même dépôt, `VITE_ROLE=vendeur`) |
+| Vendeur (boutique liée) | https://drahmi-vendeur.vercel.app (projet Vercel `drahmi-vendeur`, connecté au même dépôt) |
 | Alias Git main          | https://drahmi-git-main-salahs-projects-3d6de3d3.vercel.app      |
 | Projet Vercel           | https://vercel.com/salahs-projects-3d6de3d3/drahmi               |
 | Base Supabase           | https://supabase.com/dashboard/project/azhxiusqgtnzksrzommo      |
