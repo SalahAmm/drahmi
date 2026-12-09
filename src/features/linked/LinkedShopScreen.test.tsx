@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,6 +10,20 @@ import { buildSaleViews } from '@/domain/metrics'
 import type { Payment, Sale, SaleLine } from '@/domain/types'
 import { I18nProvider, translate } from '@/i18n'
 import { useAppStore } from '@/state/store'
+
+// The canvas renderer needs a real browser: the screen test only asserts that
+// it is called with the right report. The dynamic import resolves to this mock.
+const pdfMock = vi.hoisted(() => ({ buildLinkedReportPdf: vi.fn() }))
+vi.mock('@/features/report/pdf', () => pdfMock)
+
+// The toast is the operator feedback: assert the call instead of rendering it.
+const toastAdd = vi.hoisted(() => vi.fn())
+vi.mock('@/components/ui/toast', () => ({ toastManager: { add: toastAdd } }))
+
+// iOS share sheet, stubbed so the component takes the share branch without a
+// download navigation jsdom does not implement.
+const shareMock = vi.hoisted(() => vi.fn())
+const canShareMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@/components/ui/drawer', () => {
   const PassThrough = ({ children }: { children?: ReactNode }) => <div>{children}</div>
@@ -36,6 +50,9 @@ const DAY_START_HOUR = DEFAULT_SETTINGS.dayStartHour
 // the fixture is dated in the current business day instead of 2026-02-01.
 const TODAY = todayKey(DAY_START_HOUR)
 const YESTERDAY = addDays(TODAY, -1)
+
+const PDF_BYTES = new Uint8Array([37, 80, 68, 70])
+const PDF_FILENAME = `bilan-boutique-2-${TODAY}_${TODAY}.pdf`
 
 export interface MockState {
   link: LinkedShop | null
@@ -205,6 +222,15 @@ beforeEach(() => {
     error: false,
     refresh: vi.fn().mockResolvedValue(undefined),
   }
+  toastAdd.mockReset()
+  pdfMock.buildLinkedReportPdf.mockReset()
+  pdfMock.buildLinkedReportPdf.mockResolvedValue({ bytes: PDF_BYTES, filename: PDF_FILENAME })
+  shareMock.mockReset()
+  shareMock.mockResolvedValue(undefined)
+  canShareMock.mockReset()
+  canShareMock.mockReturnValue(true)
+  Object.defineProperty(navigator, 'canShare', { configurable: true, value: canShareMock })
+  Object.defineProperty(navigator, 'share', { configurable: true, value: shareMock })
 })
 
 afterEach(() => {
@@ -426,5 +452,94 @@ describe('LinkedShopScreen', () => {
       from: addDays(TODAY, -6),
       to: TODAY,
     })
+  })
+
+  it('disables the PDF export until the window holds a sale', async () => {
+    const user = userEvent.setup()
+    store.state.snapshot = { ...SNAPSHOT, sales: [], lines: [], payments: [] }
+    renderScreen()
+
+    await user.click(screen.getByRole('button', { name: fr('linked.viewInsights') }))
+
+    // The action exists, in the Bilans header, but cannot produce an empty PDF.
+    const button = screen.getByRole('button', { name: fr('linked.exportPdf') })
+    expect(button).toBeDisabled()
+    expect(button).toHaveAttribute('aria-busy', 'false')
+  })
+
+  it('exports the window on screen as a PDF, then shares it on iOS', async () => {
+    const user = userEvent.setup()
+    renderScreen()
+
+    await user.click(screen.getByRole('button', { name: fr('linked.viewInsights') }))
+    await user.click(screen.getByRole('button', { name: fr('linked.exportPdf') }))
+
+    await waitFor(() => expect(pdfMock.buildLinkedReportPdf).toHaveBeenCalledTimes(1))
+    // The report is built from the displayed window, never from another period
+    // and never from a fresh network read.
+    expect(pdfMock.buildLinkedReportPdf).toHaveBeenCalledWith(
+      expect.objectContaining({
+        label: 'Boutique 2',
+        shopName: 'Magasin 2',
+        from: TODAY,
+        to: TODAY,
+        dataAt: SNAPSHOT.fetchedAt,
+        truncated: false,
+        canceledTickets: 0,
+        totals: expect.objectContaining({ ca: 38_000, collected: 20_000, tickets: 1 }),
+      }),
+      { language: 'fr' },
+    )
+
+    // The share sheet receives the PDF the renderer returned…
+    expect(shareMock).toHaveBeenCalledTimes(1)
+    const shared = shareMock.mock.calls[0]?.[0] as { files: File[]; title?: string } | undefined
+    expect(shared?.title).toBe(fr('linked.pdfShareTitle', { shop: 'Boutique 2' }))
+    expect(shared?.files[0]?.name).toBe(PDF_FILENAME)
+
+    // …and the operator is told the file is ready.
+    await waitFor(() =>
+      expect(toastAdd).toHaveBeenCalledWith({ title: fr('report.pdfReady'), type: 'success' }),
+    )
+    expect(toastAdd).not.toHaveBeenCalledWith(
+      expect.objectContaining({ title: fr('report.pdfFailed') }),
+    )
+  })
+
+  it('counts the canceled tickets in the exported PDF but keeps them out of the totals', async () => {
+    const user = userEvent.setup()
+    store.state.snapshot = withCanceledSnapshot()
+    renderScreen()
+
+    await user.click(screen.getByRole('button', { name: fr('linked.viewInsights') }))
+    await user.click(screen.getByRole('button', { name: fr('linked.exportPdf') }))
+
+    await waitFor(() => expect(pdfMock.buildLinkedReportPdf).toHaveBeenCalledTimes(1))
+    // The 45 000 canceled ticket is reported as excluded, never added back.
+    expect(pdfMock.buildLinkedReportPdf).toHaveBeenCalledWith(
+      expect.objectContaining({
+        canceledTickets: 1,
+        totals: expect.objectContaining({ ca: 38_000, tickets: 1 }),
+      }),
+      { language: 'fr' },
+    )
+  })
+
+  it('shows a failure toast when the PDF renderer throws', async () => {
+    const user = userEvent.setup()
+    renderScreen()
+    pdfMock.buildLinkedReportPdf.mockRejectedValueOnce(new Error('canvas indisponible'))
+
+    await user.click(screen.getByRole('button', { name: fr('linked.viewInsights') }))
+    await user.click(screen.getByRole('button', { name: fr('linked.exportPdf') }))
+
+    await waitFor(() =>
+      expect(toastAdd).toHaveBeenCalledWith({ title: fr('report.pdfFailed'), type: 'error' }),
+    )
+    expect(toastAdd).not.toHaveBeenCalledWith({
+      title: fr('report.pdfReady'),
+      type: 'success',
+    })
+    expect(shareMock).not.toHaveBeenCalled()
   })
 })

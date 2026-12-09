@@ -8,6 +8,7 @@ import {
   LocalDevAdapter,
   OfflineUnlockError,
   SupabaseAdapter,
+  UnconfiguredAdapter,
 } from './adapter'
 
 const SUPABASE_URL = 'https://supabase.test'
@@ -862,6 +863,92 @@ describe('SupabaseAdapter categories sync', () => {
 
     expect(snapshot).not.toBeNull()
     expect(snapshot?.settings.categories).toBeUndefined()
+  })
+})
+
+describe('SupabaseAdapter.changeLinkedPin', () => {
+  function stubPinReply(status: number, body: unknown): void {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () => jsonResponse(body, status)),
+    )
+  }
+
+  it('posts the owner and employee codes to /api/change-linked-pin', async () => {
+    const requests: { url: URL; init: RequestInit }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async (input, init = {}) => {
+        // The endpoint is called with a same-origin relative path.
+        requests.push({ url: new URL(String(input), 'https://drahmi.test'), init })
+        return jsonResponse({ ok: true })
+      }),
+    )
+
+    const result = await new SupabaseAdapter(SUPABASE_URL).changeLinkedPin('123456', '482913')
+
+    expect(result).toEqual({ ok: true })
+    expect(requests).toHaveLength(1)
+    expect(requests[0]?.url.pathname).toBe('/api/change-linked-pin')
+    expect(requests[0]?.init.method).toBe('POST')
+    expect(JSON.parse(String(requests[0]?.init.body))).toEqual({
+      currentPin: '123456',
+      newPin: '482913',
+    })
+  })
+
+  it('maps every documented refusal to its typed reason', async () => {
+    const cases: { status: number; error: string; reason: string }[] = [
+      { status: 401, error: 'invalid_code', reason: 'invalid_code' },
+      { status: 400, error: 'invalid_new_code', reason: 'invalid_new_code' },
+      { status: 400, error: 'unchanged', reason: 'unchanged' },
+      { status: 429, error: 'rate_limited', reason: 'rate_limited' },
+      { status: 409, error: 'no_linked_shop', reason: 'no_linked_shop' },
+      { status: 500, error: 'server_error', reason: 'server_error' },
+      // A degraded server is not a verdict on any code: generic failure.
+      { status: 503, error: 'service_unavailable', reason: 'server_error' },
+    ]
+
+    for (const entry of cases) {
+      stubPinReply(entry.status, { ok: false, error: entry.error })
+      const result = await new SupabaseAdapter(SUPABASE_URL).changeLinkedPin('123456', '482913')
+      expect(result).toEqual({ ok: false, reason: entry.reason })
+    }
+  })
+
+  it('reads a non-JSON refusal as a generic server error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () => jsonResponse('<html>gateway</html>', 502)),
+    )
+
+    await expect(
+      new SupabaseAdapter(SUPABASE_URL).changeLinkedPin('123456', '482913'),
+    ).resolves.toEqual({ ok: false, reason: 'server_error' })
+  })
+
+  it('reports a network failure as offline, never as a wrong code', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () => {
+        throw new TypeError('Failed to fetch')
+      }),
+    )
+
+    await expect(
+      new SupabaseAdapter(SUPABASE_URL).changeLinkedPin('123456', '482913'),
+    ).resolves.toEqual({ ok: false, reason: 'offline' })
+  })
+
+  it('is unavailable on the adapters that have no second shop', async () => {
+    await expect(new LocalDevAdapter().changeLinkedPin()).resolves.toEqual({
+      ok: false,
+      reason: 'cloud_required',
+    })
+    await expect(new UnconfiguredAdapter().changeLinkedPin()).resolves.toEqual({
+      ok: false,
+      reason: 'cloud_required',
+    })
   })
 })
 

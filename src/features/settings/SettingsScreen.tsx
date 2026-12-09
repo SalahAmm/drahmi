@@ -14,6 +14,7 @@ import { formatNumber } from '@/domain/money'
 import type { Product } from '@/domain/types'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
+import { useLinkedShopStore } from '@/state/linked-shop'
 import { useAppStore } from '@/state/store'
 
 import { CategoriesSettings } from './CategoriesSettings'
@@ -155,7 +156,9 @@ function SettingsContent({ onClose }: { onClose: () => void }) {
 
           <PinChangeCard index={2} />
 
-          <Card title={t('settings.cash')} index={3}>
+          <LinkedPinChangeCard index={3} />
+
+          <Card title={t('settings.cash')} index={4}>
             <Field label={t('settings.float')}>
               <input
                 value={floatInput}
@@ -185,7 +188,7 @@ function SettingsContent({ onClose }: { onClose: () => void }) {
             </Field>
           </Card>
 
-          <Card title={t('settings.display')} index={4}>
+          <Card title={t('settings.display')} index={5}>
             <Field label={t('settings.language')}>
               <div className="grid grid-cols-2 gap-2">
                 {(['fr', 'ar'] as const).map((option) => (
@@ -235,7 +238,7 @@ function SettingsContent({ onClose }: { onClose: () => void }) {
             </Field>
           </Card>
 
-          <Card title={t('settings.data')} index={5}>
+          <Card title={t('settings.data')} index={6}>
             {pendingImport ? (
               <div className="flex flex-col gap-2 rounded-xl bg-capital-soft p-3">
                 <p className="text-caption font-semibold text-capital">
@@ -324,7 +327,7 @@ function SettingsContent({ onClose }: { onClose: () => void }) {
             )}
           </Card>
 
-          <Card title={t('settings.sync')} index={6}>
+          <Card title={t('settings.sync')} index={7}>
             <div className="flex items-center justify-between gap-3">
               <span className="text-caption font-medium text-muted-foreground">
                 {adapterKind === 'supabase' ? t('settings.connected') : t('settings.local')}
@@ -436,7 +439,7 @@ function SettingsContent({ onClose }: { onClose: () => void }) {
             )}
           </Card>
 
-          <Card title={t('settings.costTitle')} index={7}>
+          <Card title={t('settings.costTitle')} index={8}>
             <p className="text-caption leading-snug text-muted-foreground">
               {t('settings.costHelp')}
             </p>
@@ -469,7 +472,7 @@ function SettingsContent({ onClose }: { onClose: () => void }) {
             </div>
           </Card>
 
-          <Card title={t('settings.catalog')} index={8}>
+          <Card title={t('settings.catalog')} index={9}>
             <div className="flex flex-col gap-2">
               {products.length === 0 ? (
                 <p className="text-caption text-muted-foreground">{t('settings.noProducts')}</p>
@@ -516,7 +519,7 @@ function SettingsContent({ onClose }: { onClose: () => void }) {
             </button>
           </Card>
 
-          <Card title={t('settings.about')} index={9}>
+          <Card title={t('settings.about')} index={10}>
             <p className="text-caption text-muted-foreground">
               {t('common.version', { v: '0.1.0' })}
             </p>
@@ -680,6 +683,133 @@ function PinChangeCard({ index }: { index: number }) {
           </div>
         </div>
       )}
+    </Card>
+  )
+}
+
+/**
+ * Owner-only card that rewrites the **employee's** code on the linked shop.
+ * Rendered only when a shop is actually linked: the server would answer
+ * `no_linked_shop` and there would be no second account to target.
+ *
+ * The owner proves himself with his own code (`currentPin`); the confirmation
+ * field and the "new === owner code" guard are local only — the server rechecks
+ * everything and owns the truth (including "already the employee's code").
+ */
+export function LinkedPinChangeCard({ index }: { index: number }) {
+  const { t } = useI18n()
+  const link = useLinkedShopStore((state) => state.link)
+  const changeLinkedPin = useAppStore((state) => state.changeLinkedPin)
+  const [currentPin, setCurrentPin] = useState('')
+  const [newPin, setNewPin] = useState('')
+  const [confirmPin, setConfirmPin] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  // A plain shop has no second account: keep the settings page unchanged.
+  if (!link) return null
+
+  const digits = (value: string) => value.replace(/\D/g, '').slice(0, 6)
+  const complete = currentPin.length === 6 && newPin.length === 6 && confirmPin.length === 6
+
+  const clear = () => {
+    setCurrentPin('')
+    setNewPin('')
+    setConfirmPin('')
+    setError(null)
+  }
+
+  const submit = async () => {
+    if (!complete || saving) return
+    if (newPin !== confirmPin) {
+      setError(t('settings.pinMismatch'))
+      return
+    }
+    // Local guard only: the owner code must never become the employee's code.
+    if (newPin === currentPin) {
+      setError(t('settings.linkedPinSameAsEmployee'))
+      return
+    }
+    setSaving(true)
+    setError(null)
+    const result = await changeLinkedPin(currentPin, newPin)
+    setSaving(false)
+    if (result.ok) {
+      toastManager.add({ title: t('settings.linkedPinChanged'), type: 'success' })
+      clear()
+      return
+    }
+    const message =
+      result.reason === 'invalid_code'
+        ? t('settings.pinWrong')
+        : result.reason === 'invalid_new_code'
+          ? t('settings.pinWeak')
+          : result.reason === 'unchanged'
+            ? t('settings.linkedPinSameAsEmployee')
+            : result.reason === 'rate_limited'
+              ? t('settings.pinRateLimited')
+              : result.reason === 'offline'
+                ? t('settings.pinOffline')
+                : result.reason === 'no_linked_shop'
+                  ? t('settings.linkedPinNoLink')
+                  : t('settings.pinError')
+    setError(message)
+  }
+
+  return (
+    <Card title={t('settings.linkedPinTitle')} index={index}>
+      <p className="text-[0.6875rem] leading-snug text-muted-foreground">
+        {t('settings.linkedPinHint')}
+      </p>
+      <Field label={t('settings.linkedPinCurrent')}>
+        <input
+          type="password"
+          inputMode="numeric"
+          autoComplete="off"
+          maxLength={6}
+          value={currentPin}
+          aria-label={t('settings.linkedPinCurrent')}
+          onChange={(event) => setCurrentPin(digits(event.target.value))}
+          className="h-11 w-full rounded-xl bg-secondary px-3 text-body tracking-[0.3em] outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
+      </Field>
+      <Field label={t('settings.linkedPinNew')}>
+        <input
+          type="password"
+          inputMode="numeric"
+          autoComplete="off"
+          maxLength={6}
+          value={newPin}
+          aria-label={t('settings.linkedPinNew')}
+          onChange={(event) => setNewPin(digits(event.target.value))}
+          className="h-11 w-full rounded-xl bg-secondary px-3 text-body tracking-[0.3em] outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
+      </Field>
+      <Field label={t('settings.linkedPinConfirm')}>
+        <input
+          type="password"
+          inputMode="numeric"
+          autoComplete="off"
+          maxLength={6}
+          value={confirmPin}
+          aria-label={t('settings.linkedPinConfirm')}
+          onChange={(event) => setConfirmPin(digits(event.target.value))}
+          className="h-11 w-full rounded-xl bg-secondary px-3 text-body tracking-[0.3em] outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
+      </Field>
+      {error && (
+        <p role="alert" className="text-[0.6875rem] font-medium text-perte">
+          {error}
+        </p>
+      )}
+      <button
+        type="button"
+        onClick={() => void submit()}
+        disabled={!complete || saving}
+        className="h-11 w-full rounded-xl bg-fayda text-caption font-semibold text-white disabled:opacity-40"
+      >
+        {saving ? '…' : t('settings.pinSave')}
+      </button>
     </Card>
   )
 }

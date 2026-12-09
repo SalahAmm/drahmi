@@ -1,9 +1,12 @@
-import { CalendarClockIcon, CloudOffIcon, RefreshCwIcon } from 'lucide-react'
+import { CalendarClockIcon, CloudOffIcon, DownloadIcon, RefreshCwIcon } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { ProductEmblem } from '@/components/brand'
 import { FilterTabs, MoneyDual, SectionLabel } from '@/components/controls'
+import { Spinner } from '@/components/ui/spinner'
+import { toastManager } from '@/components/ui/toast'
 import { formatDateShort, formatTime } from '@/domain/dates'
+import { buildLinkedReport } from '@/domain/linked-report'
 import {
   linkedDailySeries,
   linkedMonthlySeries,
@@ -29,6 +32,22 @@ import { useAppStore } from '@/state/store'
 import { LinkedSaleSheet } from './LinkedSaleSheet'
 
 type LinkedView = 'sales' | 'insights' | 'products'
+
+/**
+ * Blob download that survives iOS Safari: the anchor must live in the document
+ * while the browser starts the download, and the URL must outlive the click.
+ * Same guarantees as the owner's report export.
+ */
+function downloadFile(file: File): void {
+  const url = URL.createObjectURL(file)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = file.name
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
 
 const PERIODS: LinkedPeriod[] = ['today', '7d', 'month', 'year']
 const PERIOD_LABEL: Record<
@@ -71,6 +90,7 @@ export function LinkedShopScreen() {
   const [view, setView] = useState<LinkedView>('sales')
   const [period, setPeriod] = useState<LinkedPeriod>('today')
   const [selectedSaleId, setSelectedSaleId] = useState<string | null>(null)
+  const [generatingPdf, setGeneratingPdf] = useState(false)
 
   // Read the clock on every render. A screen left open past midnight must not
   // keep "Aujourd'hui" pointing at yesterday: no useMemo on a time-based value.
@@ -131,6 +151,57 @@ export function LinkedShopScreen() {
   const readySnapshot = windowReady ? snapshot : null
   const differentWindow = snapshot !== null && !windowReady
   const failed = error && !windowReady
+
+  /**
+   * Export the balance of the window on screen. The report is built from the
+   * same `views` as the panels — no network call, no re-fetch, no write — and
+   * the PDF renderer is only loaded when the operator asks for it.
+   */
+  const exportPdf = useCallback(async () => {
+    if (generatingPdf || !link || !snapshot || !windowReady || totals.tickets === 0) return
+    setGeneratingPdf(true)
+    try {
+      const module = await import('@/features/report/pdf')
+      const report = buildLinkedReport({
+        views,
+        label: link.label || t('linked.title'),
+        shopName: link.shopName,
+        from: snapshot.from,
+        to: snapshot.to,
+        fetchedAt: snapshot.fetchedAt,
+        truncated: snapshot.truncated === true,
+      })
+      const { bytes, filename } = await module.buildLinkedReportPdf(report, { language: lang })
+      const file = new File([new Uint8Array(bytes)], filename, { type: 'application/pdf' })
+      const nav = navigator as Navigator & {
+        canShare?: (data: { files: File[] }) => boolean
+        share?: (data: { files: File[]; title?: string }) => Promise<void>
+      }
+      if (nav.canShare?.({ files: [file] }) && nav.share) {
+        try {
+          await nav.share({
+            files: [file],
+            title: t('linked.pdfShareTitle', { shop: report.label }),
+          })
+        } catch (error) {
+          // Dismissing the share sheet is silent; any other share failure still
+          // gives the operator the PDF through the direct download.
+          if (error instanceof DOMException && error.name === 'AbortError') return
+          downloadFile(file)
+        }
+      } else {
+        downloadFile(file)
+      }
+      toastManager.add({ title: t('report.pdfReady'), type: 'success' })
+    } catch (error) {
+      // Dismissing the iOS share sheet is not a failure.
+      if (!(error instanceof DOMException && error.name === 'AbortError')) {
+        toastManager.add({ title: t('report.pdfFailed'), type: 'error' })
+      }
+    } finally {
+      setGeneratingPdf(false)
+    }
+  }, [generatingPdf, link, snapshot, windowReady, totals.tickets, views, t, lang])
 
   return (
     <div className="flex flex-col gap-5 px-4 pb-6 pt-4">
@@ -237,6 +308,8 @@ export function LinkedShopScreen() {
           topProducts={topProducts}
           topSizes={topSizes}
           lang={lang}
+          generating={generatingPdf}
+          onExportPdf={exportPdf}
         />
       )}
 
@@ -429,6 +502,8 @@ function InsightsPanel({
   topProducts,
   topSizes,
   lang,
+  generating,
+  onExportPdf,
 }: {
   totals: ReturnType<typeof linkedTotals>
   days: LinkedDayPoint[]
@@ -437,74 +512,125 @@ function InsightsPanel({
   topProducts: LinkedTopEntry[]
   topSizes: LinkedTopEntry[]
   lang: 'fr' | 'ar'
+  generating: boolean
+  onExportPdf: () => Promise<void>
 }) {
   const { t } = useI18n()
 
-  if (totals.tickets === 0) {
-    return (
-      <p className="rounded-2xl bg-card p-5 text-center text-caption text-muted-foreground">
-        {t('linked.insightsEmpty')}
-      </p>
-    )
-  }
-
   return (
     <>
-      <section
-        className="rounded-[1.5rem] bg-card p-5 shadow-card"
-        aria-label={t('linked.viewInsights')}
+      {/* The section header doubles as the export bar: the PDF is the only
+          action of this read-only view, and it cannot exist without a sale. */}
+      <SectionLabel
+        trailing={
+          <ExportPdfButton
+            generating={generating}
+            disabled={totals.tickets === 0 || generating}
+            onExport={() => void onExportPdf()}
+          />
+        }
       >
-        <p className="text-[0.6875rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-          {t('insights.totalSold')}
+        {t('linked.viewInsights')}
+      </SectionLabel>
+
+      {totals.tickets === 0 ? (
+        <p className="rounded-2xl bg-card p-5 text-center text-caption text-muted-foreground">
+          {t('linked.insightsEmpty')}
         </p>
-        <div className="mt-2 flex items-baseline gap-2">
-          <span className="text-[2.375rem] font-bold leading-none tracking-[-0.04em] tabular-nums text-foreground">
-            {formatNumber(totals.ca)}
-          </span>
-          <span className="text-caption font-semibold text-muted-foreground">{t('money.da')}</span>
-        </div>
-        <p className="mt-1 text-caption font-medium tabular-nums text-muted-foreground">
-          {totals.tickets === 1
-            ? t('linked.saleOne')
-            : t('linked.salesCount', { n: totals.tickets })}
-        </p>
-      </section>
+      ) : (
+        <>
+          <section
+            className="rounded-[1.5rem] bg-card p-5 shadow-card"
+            aria-label={t('linked.viewInsights')}
+          >
+            <p className="text-[0.6875rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+              {t('insights.totalSold')}
+            </p>
+            <div className="mt-2 flex items-baseline gap-2">
+              <span className="text-[2.375rem] font-bold leading-none tracking-[-0.04em] tabular-nums text-foreground">
+                {formatNumber(totals.ca)}
+              </span>
+              <span className="text-caption font-semibold text-muted-foreground">
+                {t('money.da')}
+              </span>
+            </div>
+            <p className="mt-1 text-caption font-medium tabular-nums text-muted-foreground">
+              {totals.tickets === 1
+                ? t('linked.saleOne')
+                : t('linked.salesCount', { n: totals.tickets })}
+            </p>
+          </section>
 
-      <section className="grid grid-cols-2 gap-3" aria-label={t('linked.viewInsights')}>
-        <KpiCard label={t('linked.collected')} amountDa={totals.collected} />
-        <KpiCard label={t('linked.remaining')} amountDa={totals.remaining} />
-        <KpiCard label={t('insights.basket')} amountDa={totals.basketDa} />
-        <KpiCard label={t('journal.sales')} value={String(totals.tickets)} />
-      </section>
+          <section className="grid grid-cols-2 gap-3" aria-label={t('linked.viewInsights')}>
+            <KpiCard label={t('linked.collected')} amountDa={totals.collected} />
+            <KpiCard label={t('linked.remaining')} amountDa={totals.remaining} />
+            <KpiCard label={t('insights.basket')} amountDa={totals.basketDa} />
+            <KpiCard label={t('journal.sales')} value={String(totals.tickets)} />
+          </section>
 
-      <section className="flex flex-col gap-2 rounded-[1.25rem] bg-card p-4 shadow-card">
-        <SectionLabel
-          trailing={<span className="text-[0.625rem] text-faint-foreground">{t('money.da')}</span>}
-        >
-          {yearly ? t('linked.perMonth') : t('linked.perDay')}
-        </SectionLabel>
-        {yearly ? (
-          <LinkedBars
-            bars={months.map((month) => ({ key: month.month, value: month.ca }))}
-            label={t('linked.perMonth')}
-            unit={t('linked.monthsUnit')}
-          />
-        ) : (
-          <LinkedBars
-            bars={days.map((day) => ({ key: day.date, value: day.ca }))}
-            label={t('linked.perDay')}
-            unit={t('linked.daysUnit')}
-            first={days[0]?.date.slice(5)}
-            last={days[days.length - 1]?.date.slice(5)}
-          />
-        )}
-      </section>
+          <section className="flex flex-col gap-2 rounded-[1.25rem] bg-card p-4 shadow-card">
+            <SectionLabel
+              trailing={
+                <span className="text-[0.625rem] text-faint-foreground">{t('money.da')}</span>
+              }
+            >
+              {yearly ? t('linked.perMonth') : t('linked.perDay')}
+            </SectionLabel>
+            {yearly ? (
+              <LinkedBars
+                bars={months.map((month) => ({ key: month.month, value: month.ca }))}
+                label={t('linked.perMonth')}
+                unit={t('linked.monthsUnit')}
+              />
+            ) : (
+              <LinkedBars
+                bars={days.map((day) => ({ key: day.date, value: day.ca }))}
+                label={t('linked.perDay')}
+                unit={t('linked.daysUnit')}
+                first={days[0]?.date.slice(5)}
+                last={days[days.length - 1]?.date.slice(5)}
+              />
+            )}
+          </section>
 
-      {yearly && <MonthsTable months={months} lang={lang} />}
+          {yearly && <MonthsTable months={months} lang={lang} />}
 
-      <TopList title={t('linked.topProducts')} entries={topProducts} lang={lang} />
-      <TopList title={t('linked.topSizes')} entries={topSizes} lang={lang} sizeMode />
+          <TopList title={t('linked.topProducts')} entries={topProducts} lang={lang} />
+          <TopList title={t('linked.topSizes')} entries={topSizes} lang={lang} sizeMode />
+        </>
+      )}
     </>
+  )
+}
+
+/** Compact export action: label + icon, spinner while the PDF is generated. */
+function ExportPdfButton({
+  disabled,
+  generating,
+  onExport,
+}: {
+  disabled: boolean
+  generating: boolean
+  onExport: () => void
+}) {
+  const { t } = useI18n()
+
+  return (
+    <button
+      type="button"
+      onClick={onExport}
+      disabled={disabled}
+      aria-label={t('linked.exportPdf')}
+      aria-busy={generating}
+      className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full bg-secondary px-3.5 text-[0.6875rem] font-semibold text-foreground transition-transform active:scale-95 disabled:opacity-40"
+    >
+      {generating ? (
+        <Spinner className="size-3.5" aria-hidden="true" />
+      ) : (
+        <DownloadIcon className="size-3.5" strokeWidth={1.9} aria-hidden="true" />
+      )}
+      <span>{t('linked.exportPdf')}</span>
+    </button>
   )
 }
 

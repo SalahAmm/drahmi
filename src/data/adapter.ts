@@ -73,6 +73,7 @@ export type ChangePinReason =
   | 'invalid_new_code'
   | 'unchanged'
   | 'rate_limited'
+  | 'no_linked_shop'
   | 'offline'
   | 'cloud_required'
   | 'server_error'
@@ -103,6 +104,13 @@ export interface BackendAdapter {
    */
   verifyPinDetail?(pin: string): Promise<PinVerdict>
   changePin(currentPin: string, newPin: string): Promise<ChangePinResult>
+  /**
+   * Changes the PIN of the linked shop's employee. Optional on purpose: the
+   * owner's shop is the only target of most adapters (and of every existing
+   * test double), and a missing implementation must not break them.
+   * `currentPin` is always the owner's code; `newPin` the employee's.
+   */
+  changeLinkedPin?(currentPin: string, newPin: string): Promise<ChangePinResult>
   pushOutbox(items: OutboxItem[]): Promise<PushResult>
   fetchAll(): Promise<RemoteSnapshot | null>
 }
@@ -158,6 +166,11 @@ export class LocalDevAdapter implements BackendAdapter {
   }
 
   async changePin(): Promise<ChangePinResult> {
+    return { ok: false, reason: 'cloud_required' }
+  }
+
+  async changeLinkedPin(): Promise<ChangePinResult> {
+    // The local demo shop has no second, cloud-held account to target.
     return { ok: false, reason: 'cloud_required' }
   }
 
@@ -549,10 +562,20 @@ export class SupabaseAdapter implements BackendAdapter {
     }
   }
 
-  async changePin(currentPin: string, newPin: string): Promise<ChangePinResult> {
+  /**
+   * Posts a PIN change and maps the server's answer to a typed reason. Both
+   * endpoints share the same contract (generic `{ok:false,error}` bodies); only
+   * `/api/change-linked-pin` can answer `no_linked_shop`, which is harmless for
+   * the owner endpoint because it never emits that error.
+   */
+  private async requestChangePin(
+    path: '/api/change-pin' | '/api/change-linked-pin',
+    currentPin: string,
+    newPin: string,
+  ): Promise<ChangePinResult> {
     let response: Response
     try {
-      response = await fetchWithTimeout('/api/change-pin', {
+      response = await fetchWithTimeout(path, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ currentPin, newPin }),
@@ -569,10 +592,20 @@ export class SupabaseAdapter implements BackendAdapter {
       else if (body.error === 'invalid_new_code') reason = 'invalid_new_code'
       else if (body.error === 'rate_limited') reason = 'rate_limited'
       else if (body.error === 'unchanged') reason = 'unchanged'
+      else if (body.error === 'no_linked_shop') reason = 'no_linked_shop'
     } catch {
       // keep generic
     }
     return { ok: false, reason }
+  }
+
+  async changePin(currentPin: string, newPin: string): Promise<ChangePinResult> {
+    return this.requestChangePin('/api/change-pin', currentPin, newPin)
+  }
+
+  /** Owner-initiated change of the linked shop's employee code. */
+  async changeLinkedPin(currentPin: string, newPin: string): Promise<ChangePinResult> {
+    return this.requestChangePin('/api/change-linked-pin', currentPin, newPin)
   }
 
   private session(): Promise<RemoteSession | null> {
@@ -839,6 +872,10 @@ export class UnconfiguredAdapter implements BackendAdapter {
   }
 
   async changePin(): Promise<ChangePinResult> {
+    return { ok: false, reason: 'cloud_required' }
+  }
+
+  async changeLinkedPin(): Promise<ChangePinResult> {
     return { ok: false, reason: 'cloud_required' }
   }
 

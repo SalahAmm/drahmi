@@ -193,6 +193,12 @@ export interface AppState {
   refresh: () => Promise<void>
   unlock: (pin: string) => Promise<boolean>
   changePin: (currentPin: string, newPin: string) => Promise<ChangePinResult>
+  /**
+   * Owner-initiated change of the linked shop's employee code. Deliberately
+   * inert on this device: the employee unlocks elsewhere, so the owner's
+   * verifier, session, lock and `authNotice` must not move.
+   */
+  changeLinkedPin: (currentPin: string, newPin: string) => Promise<ChangePinResult>
   lockNow: () => void
   unlockAdmin: (pin: string) => Promise<boolean>
   lockAdmin: () => void
@@ -603,6 +609,13 @@ export const useAppStore = create<AppState>()((set, get) => {
       set({ lock: { attempts: 0, until: 0 } })
       writeLock({ attempts: 0, until: 0 })
       return result
+    },
+
+    changeLinkedPin: async (currentPin, newPin) => {
+      // Optional on the interface: an adapter that cannot address a second shop
+      // says so instead of pretending the employee's code changed.
+      if (!adapter.changeLinkedPin) return { ok: false, reason: 'cloud_required' }
+      return adapter.changeLinkedPin(currentPin, newPin)
     },
 
     lockNow: () => {

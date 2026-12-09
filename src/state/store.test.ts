@@ -28,6 +28,8 @@ const adapterMocks = vi.hoisted(() => ({
   fetchAll: vi.fn<() => Promise<RemoteSnapshot | null>>(),
   changePin:
     vi.fn<(currentPin: string, newPin: string) => Promise<{ ok: boolean; reason?: string }>>(),
+  changeLinkedPin:
+    vi.fn<(currentPin: string, newPin: string) => Promise<{ ok: boolean; reason?: string }>>(),
 }))
 
 vi.mock('@/data/adapter', async (importOriginal) => {
@@ -42,6 +44,7 @@ vi.mock('@/data/adapter', async (importOriginal) => {
       pushOutbox: adapterMocks.pushOutbox,
       fetchAll: adapterMocks.fetchAll,
       changePin: adapterMocks.changePin,
+      changeLinkedPin: adapterMocks.changeLinkedPin,
     },
   }
 })
@@ -211,12 +214,14 @@ beforeEach(async () => {
   adapterMocks.verifyPinDetail.mockReset()
   adapterMocks.pushOutbox.mockReset()
   adapterMocks.fetchAll.mockReset()
+  adapterMocks.changeLinkedPin.mockReset()
   adapterMocks.verifyPin.mockResolvedValue(false)
   // The tri-state contract is what the store uses when it is available. The
   // default mirrors the old boolean default: the cloud refuses the code.
   adapterMocks.verifyPinDetail.mockResolvedValue('rejected')
   adapterMocks.pushOutbox.mockResolvedValue({ syncedIds: [], failures: [] })
   adapterMocks.fetchAll.mockResolvedValue(null)
+  adapterMocks.changeLinkedPin.mockResolvedValue({ ok: false, reason: 'cloud_required' })
 
   useAppStore.setState({
     ready: false,
@@ -718,6 +723,47 @@ describe('changePin', () => {
     await useAppStore.getState().lockNow()
     await expect(useAppStore.getState().unlock(PIN)).resolves.toBe(true)
     await expect(useAppStore.getState().unlock('654321')).resolves.toBe(false)
+  })
+})
+
+describe('changeLinkedPin', () => {
+  it('forwards the change without touching the owner unlock or verifier', async () => {
+    adapterMocks.verifyPinDetail.mockResolvedValue('accepted')
+    await useAppStore.getState().unlock(PIN)
+    expect(useAppStore.getState().unlocked).toBe(true)
+    expect(hasPinVerifier()).toBe(true)
+
+    adapterMocks.changeLinkedPin.mockResolvedValue({ ok: true })
+    const result = await useAppStore.getState().changeLinkedPin(PIN, '654321')
+
+    expect(result).toEqual({ ok: true })
+    expect(adapterMocks.changeLinkedPin).toHaveBeenCalledWith(PIN, '654321')
+    const state = useAppStore.getState()
+    // The employee unlocks elsewhere: the owner's session, lock and unlock
+    // notice must not move because a second shop's code changed.
+    expect(state.unlocked).toBe(true)
+    expect(state.lock).toEqual({ attempts: 0, until: 0 })
+    expect(state.authNotice).toBeNull()
+    // The owner's on-device verifier still proves the owner's code only.
+    await expect(verifyPinLocally(PIN)).resolves.toBe(true)
+    await expect(verifyPinLocally('654321')).resolves.toBe(false)
+  })
+
+  it('relays a refusal and changes no local auth state', async () => {
+    adapterMocks.verifyPinDetail.mockResolvedValue('accepted')
+    await useAppStore.getState().unlock(PIN)
+    useAppStore.getState().lockNow()
+    expect(useAppStore.getState().unlocked).toBe(false)
+
+    adapterMocks.changeLinkedPin.mockResolvedValue({ ok: false, reason: 'no_linked_shop' })
+    const result = await useAppStore.getState().changeLinkedPin(PIN, '654321')
+
+    expect(result).toEqual({ ok: false, reason: 'no_linked_shop' })
+    const state = useAppStore.getState()
+    expect(state.unlocked).toBe(false)
+    expect(state.authNotice).toBeNull()
+    // A refusal must not drop the verifier that still opens the owner shop.
+    await expect(verifyPinLocally(PIN)).resolves.toBe(true)
   })
 })
 
