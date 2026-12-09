@@ -19,5 +19,6 @@ Une décision est enregistrée seulement si elle est **difficile à inverser**, 
 - [0007 — Catégories personnalisées, catégorie snapshotée](./0007-categories-personnalisees.md)
 - [0008 — « Ras El Mal » renommé « Prix d'achat », alias internes](./0008-prix-achat.md)
 - [0009 — Icônes produits : Hugeicons](./0009-icones-hugeicons.md)
+- [0010 — Deuxième boutique : vendeur en lecture seule](./0010-boutique-liee-vendeur.md)
 
 L'ADR 0004 reste un document historique : ses exemples de vocabulaire comptoir (`رأس المال`) ont été renommés depuis (voir 0008).

@@ -243,6 +243,29 @@ describe('SupabaseAdapter.fetchAll pagination', () => {
     expect(settingsRequests[0]?.searchParams.get('offset')).toBeNull()
   })
 
+  it('scopes every read to the session shop, even when RLS would allow more', async () => {
+    // The linked-shop policies widen `select` for the owner. `fetchAll` must not
+    // trust that breadth: `applyRemoteSnapshot` clears the local tables, so a
+    // linked shop's rows would land in the owner's IndexedDB.
+    seedSession()
+    const requests: URL[] = []
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = requestUrl(input)
+      requests.push(url)
+      const table = url.pathname.split('/').pop()
+      if (table === 'shop_settings') return jsonResponse([settingsRow()])
+      return jsonResponse([])
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await new SupabaseAdapter(SUPABASE_URL).fetchAll()
+
+    expect(requests).toHaveLength(8)
+    for (const request of requests) {
+      expect(request.searchParams.get('shop_id')).toBe('eq.shop-user')
+    }
+  })
+
   it('keeps paging when a table has exactly one full page', async () => {
     seedSession()
     const variants = Array.from({ length: 1000 }, (_, index) => ({

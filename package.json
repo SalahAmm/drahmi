@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:vendeur": "node scripts/build-vendeur.mjs",
     "preview": "vite preview",
     "typecheck": "tsc -b --force",
     "lint": "oxlint",
@@ -16,6 +17,9 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "smoke:staging": "node scripts/staging-smoke.mjs",
+    "qa:vendeur": "node scripts/qa-vendeur.mjs",
+    "provision:linked": "node scripts/provision-linked-shop.mjs",
+    "verify:linked": "node scripts/verify-linked-shop.mjs",
     "typecheck:api": "tsc -p tsconfig.api.json --noEmit"
   },
   "dependencies": {

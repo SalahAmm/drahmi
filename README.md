@@ -43,6 +43,7 @@
 - **Hébergement :** projet Vercel `drahmi`, connecté au dépôt GitHub privé `SalahAmm/drahmi` ; base Supabase provisionnée par l'intégration Marketplace.
 - **Production :** CI GitHub Actions (typecheck, lint, suite complète, build, QA iPhone), sauvegarde cloud nocturne, en-têtes CSP/noindex, limitation du code PIN durable côté base, déverrouillage local-first vérifié.
 - **Base :** exécuter `supabase/migrations/005_categories_and_family.sql` **avant** de déployer cette version (voir [DEPLOY_CHECKLIST.md](./DEPLOY_CHECKLIST.md)). Sans elle, toutes les écritures de réglages et les nouvelles lignes de vente restent en file d'attente ; l'outbox les rejoue et rien n'est perdu, mais l'erreur est visible dans Réglages → Synchronisation.
+- **Boutique liée (vendeur) :** une deuxième application, même base et même dépôt, pour l'employé du second magasin. Il ne voit que le catalogue et la feuille de vente ; le propriétaire lit ses tickets dans un onglet « Boutique 2 », en lecture seule. Migrations `006_linked_shop.sql` (+ `007_collect_linked_payment.sql` pour encaisser un reste), procédure dans [docs/runbook.md](./docs/runbook.md). Un déploiement sans ces migrations reste sûr : l'application lit l'absence de lien comme « aucune boutique liée ».
 
 ## Démarrage
 
@@ -55,9 +56,14 @@ npm run dev        # mode local, code 123456
 npm run typecheck
 npm run lint
 npm run test
-npm run build
-npm run qa         # build puis captures Playwright dans .qa-screenshots/
+npm run build           # application du propriétaire
+npm run build:vendeur   # application de la boutique liée (VITE_ROLE=vendeur)
+npm run qa              # build puis captures Playwright dans .qa-screenshots/
+npm run qa:vendeur      # QA du vendeur : un seul onglet, aucun terme monétaire
 ```
+
+Provisionnement de la boutique liée (service role, jamais de secret affiché) :
+`npm run provision:linked` puis `npm run verify:linked` — voir [docs/runbook.md](./docs/runbook.md).
 
 En local, sans variables `VITE_SUPABASE_*`, l'application démarre en mode local avec le catalogue de démarrage et le code `123456`. La production est déjà branchée sur Supabase via l'intégration Vercel : le code d'accès et le compte boutique sont gérés côté serveur.
 
@@ -68,10 +74,11 @@ src/
 ├── app/            # coquille, onglets, effets de thème et de langue
 ├── components/     # primitives (coss) + marque + contrôles (montant, numpad, filtres)
 ├── data/           # IndexedDB, seed, repository, outbox, adaptateurs local/Supabase
+│                   # + linked-shop (lecture propriétaire) et vendeur-catalogue (miroir)
 ├── domain/         # types, argent entier, dates métier, métriques (fonctions pures)
-├── features/       # auth, install, onboarding, sell, journal, insights, settings
+├── features/       # auth, install, onboarding, sell, journal, insights, settings, linked
 ├── i18n/           # dictionnaire FR/AR typé
-└── state/          # store zustand + hooks de sélection
+└── state/          # store zustand + hooks de sélection (+ store linked-shop séparé)
 api/                # /api/verify-pin, /api/change-pin (PBKDF2 + rate limit) et /api/health
 supabase/           # migrations + seed + RLS
 scripts/            # icônes PWA, hash du code, QA Playwright

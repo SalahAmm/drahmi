@@ -18,8 +18,11 @@ const OUT = path.join(process.cwd(), '.qa-screenshots')
 const results = []
 
 function startPreview() {
-  return spawn('npm', ['run', 'preview', '--', '--port', String(PORT), '--strictPort'], {
-    shell: true,
+  // Start Vite directly (no npm/shell wrapper) so the tracked pid is the real
+  // server: killing an `npm run preview` shell on Windows leaves the child node
+  // process holding the port, and the next QA run fails on `--strictPort`.
+  const viteBin = path.join(process.cwd(), 'node_modules', 'vite', 'bin', 'vite.js')
+  return spawn(process.execPath, [viteBin, 'preview', '--port', String(PORT), '--strictPort'], {
     stdio: 'ignore',
     env: process.env,
   })
@@ -49,10 +52,10 @@ function buildLocal() {
 }
 
 function stopPreview(child) {
+  // The preview is started directly now: a plain kill is enough on every OS.
+  child.kill()
   if (process.platform === 'win32' && child.pid) {
     spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' })
-  } else {
-    child.kill()
   }
 }
 

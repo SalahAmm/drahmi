@@ -66,6 +66,12 @@ Le comptage de fin de journée qui compare la **Caisse Attendue** à l'argent r�
 **Perte** :
 Une **Vente** conclue sous le **Prix d'achat** de l'article. La **Fayda** de cette vente est négative.
 
+**Boutique liée** :
+La boutique d'un second magasin rattachée à un propriétaire. Elle partage la base du propriétaire mais garde sa propre caisse : sa **Caisse**, sa **Clôture** et sa **Fayda** ne se mélangent jamais à celles de la boutique propriétaire. Elle ne contient aucun **Prix d'achat**.
+
+**Vendeur** :
+L'employé qui tient une **Boutique liée**. Il vend, reçoit des **Avances** et laisse des **Restes** ; il ne voit ni **Fayda**, ni **Prix d'achat**, ni **Caisse**, ni **Bilans**. Le propriétaire lit ses **Ventes** en lecture seule.
+
 ## Termes évités
 
 - Ne pas dire « profit », « bénéfice » ni « marge » : le terme du domaine est **Fayda**.

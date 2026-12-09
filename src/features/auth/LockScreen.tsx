@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { PinPad } from '@/components/controls'
 import { Wordmark } from '@/components/brand'
 import { Skeleton } from '@/components/ui/skeleton'
+import { hasPinVerifier } from '@/data/pin-verifier'
 import { useI18n } from '@/i18n'
 import { useAppStore } from '@/state/store'
 
@@ -21,6 +22,9 @@ export function LockScreen() {
   const [now, setNow] = useState(() => Date.now())
 
   const lockedFor = Math.max(0, Math.ceil((lock.until - now) / 1000))
+  // A device that never proved its code online has no offline verifier: the
+  // first unlock needs the cloud, and saying so beats a misleading "wrong code".
+  const firstOnline = adapterKind === 'supabase' && !hasPinVerifier()
 
   useEffect(() => {
     if (lockedFor <= 0) return
@@ -127,6 +131,11 @@ export function LockScreen() {
         <p className="text-[0.6875rem] font-medium uppercase tracking-[0.14em] text-faint-foreground">
           {t('auth.brand')}
         </p>
+        {firstOnline && (
+          <p className="max-w-64 text-[0.6875rem] font-medium leading-snug text-muted-foreground">
+            {t('auth.firstOnline')}
+          </p>
+        )}
         {adapterKind === 'local' && (
           <p className="rounded-full bg-secondary px-3 py-1 text-[0.6875rem] font-medium text-muted-foreground tabular-nums">
             {t('auth.localHint')}

@@ -53,6 +53,7 @@ Avant toute modification : lire `README.md`, `DESIGN_SYSTEM.md`, `GLOSSARY.md` e
   - `LocalDevAdapter` actif automatiquement sans `VITE_SUPABASE_URL` (PIN de test `123456`, données de démarrage réalistes).
   - `SupabaseAdapter` branché en production : Postgres + RLS, outbox, API `/api/verify-pin`, synchronisation automatique.
 - **Auth** : écran de verrouillage 6 chiffres, session persistante (une seule authentification), vérifiée **sur l'appareil** après le premier déverrouillage en ligne ; la session cloud se rafraîchit en arrière-plan.
+- **Deux applications, un dépôt** : `VITE_ROLE=owner` (défaut) et `VITE_ROLE=vendeur` (boutique liée, second magasin tenu par un employé). Le vendeur ne voit que le catalogue et la feuille de vente — jamais la Fayda, le prix d'achat, la Caisse, le Journal, les Bilans ni les Réglages. Le propriétaire lit ses tickets dans un onglet « Boutique 2 », en lecture seule. **Invariant : la boutique liée ne stocke aucun prix d'achat** (pas de lignes `variants`, `sale_lines.cost_da` nul, `linked_catalogue()` ne sélectionne pas la colonne) et le propriétaire n'y écrit que via le RPC `collect_linked_payment()`. Voir ADR 0010 et `docs/runbook.md`.
 - **Production** : migrations Supabase, seed, API PIN, `vercel.json` — déployés sur Vercel, dépôt GitHub privé connecté, Supabase actif.
 
 ## Documentation de domaine
