@@ -117,7 +117,7 @@ describe('ProductEditor categories', () => {
     const saved = await saveNewProduct(user, 'Matelas test')
 
     expect(saved?.family).toBe('autre')
-    expect(saved?.emblem).toBe('custom')
+    expect(saved?.emblem).toBe('surMesure')
   })
 
   it('keeps the chosen category when the store refreshes its variants', async () => {

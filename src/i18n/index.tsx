@@ -513,9 +513,12 @@ const fr = {
 
   'emblem.matelas': 'Matelas',
   'emblem.lit': 'Lit',
+  'emblem.litSuperpose': 'Lit superposé',
   'emblem.chevet': 'Table de chevet',
   'emblem.armoire': 'Armoire',
   'emblem.commode': 'Commode',
+  'emblem.oreiller': 'Oreillers',
+  'emblem.surMesure': 'Sur mesure',
   'emblem.teteDeLit': 'Tête de lit',
 } as const
 
@@ -1019,9 +1022,12 @@ const ar: Record<CopyKey, string> = {
 
   'emblem.matelas': 'مرتبة',
   'emblem.lit': 'سرير',
+  'emblem.litSuperpose': 'سرير بطابقين',
   'emblem.chevet': 'طاولة سرير',
   'emblem.armoire': 'خزانة',
   'emblem.commode': 'كومود',
+  'emblem.oreiller': 'وسائد',
+  'emblem.surMesure': 'حسب القياس',
   'emblem.teteDeLit': 'لوح السرير',
 }
 

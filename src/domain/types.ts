@@ -10,7 +10,21 @@ export type CategoryId = string
  */
 export type Family = CategoryId
 export type Availability = 'stock' | 'commande'
+/**
+ * Product mark. The first block is the current Hugeicons picker set; the
+ * second block is kept for products, sale lines and backups created by older
+ * versions. Legacy ids render through `resolveEmblem()` and are never offered
+ * in the picker.
+ */
 export type Emblem =
+  | 'matelas'
+  | 'lit'
+  | 'litSuperpose'
+  | 'chevet'
+  | 'armoire'
+  | 'commode'
+  | 'oreiller'
+  | 'surMesure'
   | 'ortho'
   | 'springs'
   | 'kids'
@@ -19,11 +33,6 @@ export type Emblem =
   | 'sommier'
   | 'pillow'
   | 'custom'
-  | 'matelas'
-  | 'lit'
-  | 'chevet'
-  | 'armoire'
-  | 'commode'
   | 'teteDeLit'
 
 export type OrderState = 'ordered' | 'workshop' | 'ready' | 'delivered'

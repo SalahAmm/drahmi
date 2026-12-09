@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "sizes": ["90×190", "120×190", "140×190", "160×190", "180×200"],
   "defaultSizeIndex": 3,
   "models": [
@@ -7,84 +7,84 @@
       "fr": "Vitality",
       "ar": "فيتاليتي",
       "family": "matelas",
-      "emblem": "springs",
+      "emblem": "matelas",
       "prices": [14800, 25500, 32000, 42000, 48000]
     },
     {
       "fr": "Lombostat",
       "ar": "لومبوستات",
       "family": "matelas",
-      "emblem": "ortho",
+      "emblem": "matelas",
       "prices": [39000, 48000, 59000, 66000, 72000]
     },
     {
       "fr": "Dynamic",
       "ar": "ديناميك",
       "family": "matelas",
-      "emblem": "springs",
+      "emblem": "matelas",
       "prices": [44000, 58000, 64000, 72000, 79000]
     },
     {
       "fr": "Ortho Best",
       "ar": "أورثو بست",
       "family": "matelas",
-      "emblem": "ortho",
+      "emblem": "matelas",
       "prices": [48000, 68000, 73000, 82000, 88000]
     },
     {
       "fr": "Magister",
       "ar": "ماجيستر",
       "family": "matelas",
-      "emblem": "springs",
+      "emblem": "matelas",
       "prices": [47000, 65000, 72000, 76000, 86000]
     },
     {
       "fr": "Lombago Stop",
       "ar": "لومباغو ستوب",
       "family": "matelas",
-      "emblem": "ortho",
+      "emblem": "matelas",
       "prices": [46000, 65000, 69000, 73000, 79000]
     },
     {
       "fr": "Soft Wave",
       "ar": "سوفت ويف",
       "family": "matelas",
-      "emblem": "springs",
+      "emblem": "matelas",
       "prices": [29000, 35000, 45000, 49000, 58000]
     },
     {
       "fr": "Visco Life",
       "ar": "فيسكو لايف",
       "family": "matelas",
-      "emblem": "custom",
+      "emblem": "matelas",
       "prices": [42000, 62000, 66000, 72000, 79000]
     },
     {
       "fr": "Magic Life",
       "ar": "ماجيك لايف",
       "family": "matelas",
-      "emblem": "custom",
+      "emblem": "matelas",
       "prices": [47000, 68000, 72000, 78000, 88000]
     },
     {
       "fr": "Otho Spine",
       "ar": "أوثو سباين",
       "family": "matelas",
-      "emblem": "ortho",
+      "emblem": "matelas",
       "prices": [52000, 76000, 79000, 88000, 98000]
     },
     {
       "fr": "El Fakhama",
       "ar": "الفخامة",
       "family": "matelas",
-      "emblem": "custom",
+      "emblem": "matelas",
       "prices": [68000, 108000, 115000, 118000, 128000]
     },
     {
       "fr": "El Assala",
       "ar": "الأصالة",
       "family": "matelas",
-      "emblem": "custom",
+      "emblem": "matelas",
       "prices": [88000, 118000, 142000, 148000, 158000]
     },
     {

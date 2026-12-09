@@ -11,7 +11,7 @@ describe('bundled catalogue', () => {
     expect(SEED_PRODUCTS.filter((product) => product.family === 'matelas')).toHaveLength(12)
     expect(SEED_PRODUCTS.filter((product) => product.family === 'lits')).toHaveLength(18)
     expect(SEED_PRODUCTS.flatMap((product) => product.variants)).toHaveLength(114)
-    expect(CATALOGUE_VERSION).toBe(4)
+    expect(CATALOGUE_VERSION).toBe(5)
   })
 
   it('keeps the exact mattress selling-price matrix', () => {
@@ -44,6 +44,15 @@ describe('bundled catalogue', () => {
       ['160×190', 118_000],
       ['180×200', 135_000],
     ])
+  })
+
+  it('uses the current mattress and bed marks from the icon library', () => {
+    for (const product of SEED_PRODUCTS.filter((item) => item.family === 'matelas')) {
+      expect(product.emblem).toBe('matelas')
+    }
+    for (const product of SEED_PRODUCTS.filter((item) => item.family === 'lits')) {
+      expect(product.emblem).toBe('lit')
+    }
   })
 
   it('never offers a bed in 140×190 and marks beds as made to order', () => {

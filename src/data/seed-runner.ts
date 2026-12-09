@@ -1,4 +1,4 @@
-import type { Product, Variant } from '@/domain/types'
+import type { Emblem, Product, Variant } from '@/domain/types'
 
 import { getDb, SETTINGS_KEY } from './db'
 import { outboxItem } from './outbox'
@@ -87,9 +87,9 @@ export async function seedCatalog(): Promise<void> {
  * its prices and its purchase costs. `family + nameFr` still prevents a
  * duplicate when the operator created the same model himself under another id.
  *
- * A version bump may also carry a one-time cosmetic upgrade: bundled beds that
- * still wear the legacy `sommier` mark receive the new `lit` mark. Any other
- * icon is preserved.
+ * A version bump may also carry a one-time cosmetic upgrade: bundled products
+ * that still wear a legacy mark (mattress `ortho`/`springs`/`custom`, bed
+ * `sommier`) receive the current Hugeicons mark. Any other icon is preserved.
  *
  * Known limit: a bundled model the operator deletes stays deleted only until
  * the next catalogue version bump.
@@ -111,10 +111,18 @@ export async function mergeCatalogue(): Promise<number> {
 
   const upgrades: Product[] = []
   for (const entry of SEED_ENTRIES) {
-    if (entry.product.family !== 'lits' || entry.product.emblem !== 'lit') continue
     const current = existingById.get(entry.productId)
-    if (!current || current.emblem !== 'sommier') continue
-    upgrades.push({ ...current, emblem: 'lit', updatedAt: now })
+    if (!current || current.emblem === entry.product.emblem) continue
+    // Only the exact legacy marks shipped by older catalogue versions are
+    // replaced. Any icon the operator picked himself is preserved.
+    const legacy: readonly Emblem[] =
+      entry.product.family === 'matelas'
+        ? ['ortho', 'springs', 'custom']
+        : entry.product.family === 'lits'
+          ? ['sommier']
+          : []
+    if (!legacy.includes(current.emblem)) continue
+    upgrades.push({ ...current, emblem: entry.product.emblem, updatedAt: now })
   }
 
   if (entries.length === 0 && upgrades.length === 0) {

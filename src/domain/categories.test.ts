@@ -166,19 +166,23 @@ describe('category helpers', () => {
 
   it('maps every emblem to a base category', () => {
     const expected: Record<Emblem, string> = {
-      ortho: 'matelas',
-      springs: 'matelas',
-      kids: 'matelas',
       matelas: 'matelas',
-      capitonne: 'lits',
-      coffre: 'lits',
-      sommier: 'lits',
       lit: 'lits',
-      teteDeLit: 'lits',
-      pillow: 'autre',
+      litSuperpose: 'lits',
       chevet: 'autre',
       armoire: 'autre',
       commode: 'autre',
+      oreiller: 'autre',
+      surMesure: 'autre',
+      // Legacy marks, resolved through their current equivalent.
+      ortho: 'matelas',
+      springs: 'matelas',
+      kids: 'lits',
+      capitonne: 'lits',
+      coffre: 'lits',
+      sommier: 'lits',
+      teteDeLit: 'lits',
+      pillow: 'autre',
       custom: 'autre',
     }
     for (const [emblem, category] of Object.entries(expected)) {

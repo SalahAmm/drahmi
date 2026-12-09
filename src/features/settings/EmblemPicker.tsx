@@ -1,5 +1,5 @@
 import { ProductEmblem } from '@/components/brand'
-import { EMBLEM_IDS } from '@/domain/emblems'
+import { EMBLEM_IDS, resolveEmblem } from '@/domain/emblems'
 import type { Emblem } from '@/domain/types'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
@@ -17,6 +17,7 @@ export function EmblemPicker({
   onChange: (emblem: Emblem) => void
 }) {
   const { t } = useI18n()
+  const selected = resolveEmblem(value)
 
   return (
     <div className="flex flex-col gap-2">
@@ -25,7 +26,7 @@ export function EmblemPicker({
       </p>
       <div className="grid grid-cols-3 gap-2">
         {EMBLEM_IDS.map((emblem) => {
-          const active = emblem === value
+          const active = emblem === selected
           return (
             <button
               key={emblem}

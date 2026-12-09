@@ -211,23 +211,28 @@ describe('catalogue merge', () => {
     expect((await counts()).beds).toBe(BED_COUNT)
   })
 
-  it('upgrades the bundled beds from sommier to lit once, preserving a custom icon', async () => {
+  it('upgrades the bundled marks to the current Hugeicons set once, preserving custom icons', async () => {
     await seedCatalog()
     const db = await getDb()
-    const beds = (await db.getAll('products')).filter((product) => product.family === 'lits')
-    const legacy = beds[0]
-    const custom = beds[1]
-    if (!legacy || !custom) throw new Error('beds missing from the seed')
-    await db.put('products', { ...legacy, emblem: 'sommier' })
-    await db.put('products', { ...custom, emblem: 'capitonne' })
+    const products = await db.getAll('products')
+    const mattress = products.find((product) => product.family === 'matelas')
+    const beds = products.filter((product) => product.family === 'lits')
+    const legacyBed = beds[0]
+    const customBed = beds[1]
+    if (!mattress || !legacyBed || !customBed) throw new Error('catalogue missing from the seed')
+
+    await db.put('products', { ...mattress, emblem: 'ortho' })
+    await db.put('products', { ...legacyBed, emblem: 'sommier' })
+    await db.put('products', { ...customBed, emblem: 'capitonne' })
     const settings = (await db.get('settings', SETTINGS_KEY)) ?? DEFAULT_SETTINGS
     await db.put('settings', { ...settings, catalogueVersion: CATALOGUE_VERSION - 1 }, SETTINGS_KEY)
     await db.clear('outbox')
 
-    expect(await mergeCatalogue()).toBe(1)
+    expect(await mergeCatalogue()).toBe(2)
 
-    expect((await db.get('products', legacy.id))?.emblem).toBe('lit')
-    expect((await db.get('products', custom.id))?.emblem).toBe('capitonne')
+    expect((await db.get('products', mattress.id))?.emblem).toBe('matelas')
+    expect((await db.get('products', legacyBed.id))?.emblem).toBe('lit')
+    expect((await db.get('products', customBed.id))?.emblem).toBe('capitonne')
     // The version gate makes the cosmetic upgrade one-shot.
     expect(await mergeCatalogue()).toBe(0)
   })

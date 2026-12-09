@@ -1,5 +1,5 @@
 -- Drahmi — starter catalogue: My Life Mattress 12 matelas + 18 lits
--- 30 modèles, 114 tailles (catalogue.json v4).
+-- 30 modèles, 114 tailles (catalogue.json v5).
 -- Requires the single shop user to exist (Supabase Auth → Users → Add user).
 -- Idempotent by id. An existing production catalogue is completed on the device
 -- by mergeCatalogue() and pushed through the outbox, not by this file.
@@ -34,18 +34,18 @@ select
   seed.sort_order
 from (
   values
-    ('00000000-0000-4000-8000-000000000101'::uuid, 'Vitality', 'فيتاليتي', 'matelas', 'springs', false, 0),
-    ('00000000-0000-4000-8000-000000000102'::uuid, 'Lombostat', 'لومبوستات', 'matelas', 'ortho', false, 1),
-    ('00000000-0000-4000-8000-000000000103'::uuid, 'Dynamic', 'ديناميك', 'matelas', 'springs', false, 2),
-    ('00000000-0000-4000-8000-000000000104'::uuid, 'Ortho Best', 'أورثو بست', 'matelas', 'ortho', false, 3),
-    ('00000000-0000-4000-8000-000000000105'::uuid, 'Magister', 'ماجيستر', 'matelas', 'springs', false, 4),
-    ('00000000-0000-4000-8000-000000000106'::uuid, 'Lombago Stop', 'لومباغو ستوب', 'matelas', 'ortho', false, 5),
-    ('00000000-0000-4000-8000-000000000107'::uuid, 'Soft Wave', 'سوفت ويف', 'matelas', 'springs', false, 6),
-    ('00000000-0000-4000-8000-000000000108'::uuid, 'Visco Life', 'فيسكو لايف', 'matelas', 'custom', false, 7),
-    ('00000000-0000-4000-8000-000000000109'::uuid, 'Magic Life', 'ماجيك لايف', 'matelas', 'custom', false, 8),
-    ('00000000-0000-4000-8000-000000000110'::uuid, 'Otho Spine', 'أوثو سباين', 'matelas', 'ortho', false, 9),
-    ('00000000-0000-4000-8000-000000000111'::uuid, 'El Fakhama', 'الفخامة', 'matelas', 'custom', false, 10),
-    ('00000000-0000-4000-8000-000000000112'::uuid, 'El Assala', 'الأصالة', 'matelas', 'custom', false, 11),
+    ('00000000-0000-4000-8000-000000000101'::uuid, 'Vitality', 'فيتاليتي', 'matelas', 'matelas', false, 0),
+    ('00000000-0000-4000-8000-000000000102'::uuid, 'Lombostat', 'لومبوستات', 'matelas', 'matelas', false, 1),
+    ('00000000-0000-4000-8000-000000000103'::uuid, 'Dynamic', 'ديناميك', 'matelas', 'matelas', false, 2),
+    ('00000000-0000-4000-8000-000000000104'::uuid, 'Ortho Best', 'أورثو بست', 'matelas', 'matelas', false, 3),
+    ('00000000-0000-4000-8000-000000000105'::uuid, 'Magister', 'ماجيستر', 'matelas', 'matelas', false, 4),
+    ('00000000-0000-4000-8000-000000000106'::uuid, 'Lombago Stop', 'لومباغو ستوب', 'matelas', 'matelas', false, 5),
+    ('00000000-0000-4000-8000-000000000107'::uuid, 'Soft Wave', 'سوفت ويف', 'matelas', 'matelas', false, 6),
+    ('00000000-0000-4000-8000-000000000108'::uuid, 'Visco Life', 'فيسكو لايف', 'matelas', 'matelas', false, 7),
+    ('00000000-0000-4000-8000-000000000109'::uuid, 'Magic Life', 'ماجيك لايف', 'matelas', 'matelas', false, 8),
+    ('00000000-0000-4000-8000-000000000110'::uuid, 'Otho Spine', 'أوثو سباين', 'matelas', 'matelas', false, 9),
+    ('00000000-0000-4000-8000-000000000111'::uuid, 'El Fakhama', 'الفخامة', 'matelas', 'matelas', false, 10),
+    ('00000000-0000-4000-8000-000000000112'::uuid, 'El Assala', 'الأصالة', 'matelas', 'matelas', false, 11),
     ('00000000-0000-4000-8000-000000000113'::uuid, 'Niva', 'نيفا', 'lits', 'lit', false, 12),
     ('00000000-0000-4000-8000-000000000114'::uuid, 'HK', 'إتش كي', 'lits', 'lit', false, 13),
     ('00000000-0000-4000-8000-000000000115'::uuid, 'PLAZMA', 'بلازما', 'lits', 'lit', false, 14),

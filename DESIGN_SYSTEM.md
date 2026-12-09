@@ -2,15 +2,15 @@
 
 ## 1. Project overview
 
-| Champ                 | Valeur                                                                     |
-| --------------------- | -------------------------------------------------------------------------- |
-| Surface profile       | **Mobile / Native** + **App / Product UI** (PWA iPhone, usage au comptoir) |
-| Produit               | Caisse, ventes, avances et bilans d'une boutique de literie algérienne     |
-| Audience              | Un seul opérateur, non technique, français de base, arabe courant          |
-| Stack                 | React 19 + Tailwind v4 + shadcn/Base UI + coss ui + Motion + Lucide        |
-| Viewport de référence | 390 × 844 (iPhone 15/16), testé aussi 375 × 812 et 430 × 932               |
-| Langues               | Français (défaut) et arabe RTL complet, bascule immédiate                  |
-| Mode                  | Light + Dark, thème « Système » par défaut                                 |
+| Champ                 | Valeur                                                                          |
+| --------------------- | ------------------------------------------------------------------------------- |
+| Surface profile       | **Mobile / Native** + **App / Product UI** (PWA iPhone, usage au comptoir)      |
+| Produit               | Caisse, ventes, avances et bilans d'une boutique de literie algérienne          |
+| Audience              | Un seul opérateur, non technique, français de base, arabe courant               |
+| Stack                 | React 19 + Tailwind v4 + shadcn/Base UI + coss ui + Motion + Lucide + Hugeicons |
+| Viewport de référence | 390 × 844 (iPhone 15/16), testé aussi 375 × 812 et 430 × 932                    |
+| Langues               | Français (défaut) et arabe RTL complet, bascule immédiate                       |
+| Mode                  | Light + Dark, thème « Système » par défaut                                      |
 
 **Concept de design :** _un carnet de comptoir rendu tactile._ Papier chaud, chiffres à l'encre, un seul signal émeraude pour la _Fayda_, ambre pour le _Prix d'achat_, cramoisi réservé à l'argent perdu. La précision d'une caisse enregistreuse, la douceur d'un carnet de boutique.
 
@@ -26,7 +26,7 @@
   - **Linear** → alignement au pixel, micro-typo, densité sans bruit.
   - **Apple Wallet / HIG** → feuilles qui glissent, zones sûres, cibles ≥ 44 pt, tab bar translucide.
   - **Stripe** → retenue de la couleur, un accent, zéro décoration gratuite.
-- **Signature de marque :** emblèmes vectoriels de produits dessinés sur mesure (matelas orthopédique, ressorts, capitonné, lit coffre, sommier, oreillers, lit, tête de lit, table de chevet, armoire, commode, sur mesure) + le logo « matelas » à barres émeraude/ambre.
+- **Signature de marque :** emblèmes de produits issus de la bibliothèque **Hugeicons** (matelas, lit, lit superposé, oreillers, table de chevet, armoire, commode, sur mesure) + le logo « matelas » à barres émeraude/ambre.
 
 ## 3. Color system
 
@@ -135,15 +135,19 @@ Base unique : **shadcn/ui sur Base UI**, composants **coss ui** copiés dans le 
 ## 8. Icon system
 
 - **Chrome UI : Lucide** (une seule famille), stroke 1,8–2,2, tailles 16/18/20/24.
-- **Produits : SVG bespoke** dessinés dans le dépôt (`ProductEmblem`), 2 tons émeraude/ambre, 48 px de viewBox, jamais d'emoji structurel.
+- **Produits : Hugeicons** (`@hugeicons/react` + `@hugeicons/core-free-icons`, licence MIT), style stroke-rounded sur une grille 24 px, trait 1,8, couleur émeraude (ou `muted-foreground` pour un état atténué), 48 px de viewBox. Les icônes sont rendues par `ProductEmblem` ; jamais d'emoji structurel.
+- **Jeu courant (8)** : `matelas`, `lit`, `litSuperpose`, `chevet`, `armoire`, `commode`, `oreiller`, `surMesure`.
+- **Marques nommées** : chaque marque a un libellé i18n `emblem.*` (FR + AR), donc une icône n'est jamais muette dans le sélecteur.
+- **Anciennes marques** (`ortho`, `springs`, `kids`, `capitonne`, `coffre`, `sommier`, `pillow`, `custom`, `teteDeLit`) : conservées dans les données, jamais proposées dans le sélecteur ; `resolveEmblem()` les rend avec la marque courante la plus proche. Une **marque inconnue** (ancienne ligne cloud, valeur future) retombe sur `surMesure` : jamais de SVG vide ni d'icône cassée.
+- Icônes porteuses d'action toujours avec libellé accessible.
 - **14 marques disponibles**, dans l'ordre du sélecteur : `ortho`, `springs`, `kids`, `matelas` · `capitonne`, `coffre`, `sommier`, `lit`, `teteDeLit` · `pillow`, `chevet`, `armoire`, `commode` · `custom` (générique).
-- **Marques nommées** : chaque marque a un libellé i18n `emblem.*` (FR + AR), donc une icône n'est jamais muette dans le sélecteur. Les six nouvelles — `matelas`, `lit`, `chevet`, `armoire`, `commode`, `teteDeLit` — arrivent avec leur libellé complet.
-- Une **marque inconnue** (ancienne ligne cloud, valeur future) retombe sur `custom` : jamais de SVG vide ni d'icône cassée.
+- **Marques nommées** : chaque marque a un libellé i18n `emblem.*` (FR + AR), donc une icône n'est jamais muette dans le sélecteur. Les huit marques courantes arrivent avec leur libellé complet.
+- Une **marque inconnue** (ancienne ligne cloud, valeur future) retombe sur `surMesure` : jamais de SVG vide ni d'icône cassée.
 - Icônes porteuses d'action toujours avec libellé accessible.
 
 ## 9. Image & asset rules
 
-- Aucune photo : la marchandise est représentée par les emblèmes vectoriels, cohérents et légers (offline-first).
+- Aucune photo : la marchandise est représentée par les emblèmes **Hugeicons**, cohérents et légers (offline-first).
 - Icônes PWA générées par `scripts/generate-icons.py` : 192, 512, maskable 512, apple-touch 180, favicon SVG.
 - `width`/`height` fixes partout pour éviter le CLS.
 
@@ -175,7 +179,7 @@ Base unique : **shadcn/ui sur Base UI**, composants **coss ui** copiés dans le 
 - _Reflex test_ : pas de violet, pas de dégradé, pas de glass décoratif, pas d'emoji, pas d'icônes mélangées. Émeraude/ambre/cramoisi sont imposés par le métier, pas par la catégorie. **Passe.**
 - _Reference test_ : cockpit Shopify (hiérarchie), Revolut (compteurs), Linear (alignement), HIG (feuilles/zones sûres) — chaque écran a une signature, pas un template. **Passe.**
 - _Faiblesse réelle corrigée_ : en arabe, les montants s'affichaient `DA 38 000` et les tailles `190×160`. Corrigé par isolation bidi des montants et des dimensions, vérifié par capture. **Passe après correction.**
-- _Gate countable_ : aucun dégradé de texte, aucun glass décoratif, une seule famille d'icônes, un seul style de CTA primaire, labels d'eyebrow réels, pas de marquee, pas de fausses stats, pas de section en zigzag.
+- _Gate countable_ : aucun dégradé de texte, aucun glass décoratif, **deux familles disciplinées** (Lucide pour le chrome, Hugeicons pour les produits), un seul style de CTA primaire, labels d'eyebrow réels, pas de marquee, pas de fausses stats, pas de section en zigzag.
 
 ## 13. Future page instructions
 

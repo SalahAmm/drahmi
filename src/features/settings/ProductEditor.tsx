@@ -12,7 +12,7 @@ import {
 } from '@/components/ui/drawer'
 import { toastManager } from '@/components/ui/toast'
 import { categoryLabel, resolveCategories, resolveProductCategory } from '@/domain/categories'
-import { defaultEmblemForCategory } from '@/domain/emblems'
+import { defaultEmblemForCategory, resolveEmblem } from '@/domain/emblems'
 import type { Availability, CategoryId, Emblem, Product, Variant } from '@/domain/types'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
@@ -69,7 +69,7 @@ export function ProductEditor({
       setNameFr(product.nameFr)
       setNameAr(product.nameAr)
       setCategoryId(nextCategory)
-      setEmblem(product.emblem)
+      setEmblem(resolveEmblem(product.emblem))
       setEmblemTouched(true)
       setDrafts(
         variants

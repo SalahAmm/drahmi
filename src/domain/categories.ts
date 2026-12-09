@@ -1,3 +1,4 @@
+import { resolveEmblem } from './emblems'
 import type { Category, CategoryId, Emblem, Language, Product, Settings } from './types'
 
 /** Stable ids of the three base categories: never deletable, renamable. */
@@ -197,18 +198,9 @@ export function resolveProductCategory(
 
 /** Fallback grouping for a sold line whose product no longer exists. */
 export function categoryOfEmblem(emblem: Emblem): CategoryId {
-  if (emblem === 'ortho' || emblem === 'springs' || emblem === 'kids' || emblem === 'matelas') {
-    return 'matelas'
-  }
-  if (
-    emblem === 'capitonne' ||
-    emblem === 'coffre' ||
-    emblem === 'sommier' ||
-    emblem === 'lit' ||
-    emblem === 'teteDeLit'
-  ) {
-    return 'lits'
-  }
+  const current = resolveEmblem(emblem)
+  if (current === 'matelas') return 'matelas'
+  if (current === 'lit' || current === 'litSuperpose') return 'lits'
   return 'autre'
 }
 

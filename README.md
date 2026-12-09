@@ -17,7 +17,7 @@
 
 ## Ce que fait l'application
 
-- **Vendre** — cockpit du jour (_Fayda nette_, _Caisse encaissée_, _Prix d'achat_), catalogue **My Life Mattress** (12 matelas × 5 tailles + 18 lits × 4 tailles) filtrable par **catégorie** (les trois catégories de base et celles créées en Réglages), feuille de vente avec tailles en un tap, steppers de négociation, marge en direct, garde-fou _Perte_, paiement comptant ou _Avance / Sur Commande_, annulation immédiate. Les modèles portent une **icône nommée** (matelas, lit, table de chevet, armoire, commode, tête de lit…) ; les lits du catalogue reçoivent l'icône « Lit » une seule fois au premier lancement de cette version, sans toucher à une icône choisie à la main. En **Vente libre**, le prix d'achat se saisit à la vente (montants proposés, **Autre montant** au pavé numérique) ou se définit plus tard.
+- **Vendre** — cockpit du jour (_Fayda nette_, _Caisse encaissée_, _Prix d'achat_), catalogue **My Life Mattress** (12 matelas × 5 tailles + 18 lits × 4 tailles) filtrable par **catégorie** (les trois catégories de base et celles créées en Réglages), feuille de vente avec tailles en un tap, steppers de négociation, marge en direct, garde-fou _Perte_, paiement comptant ou _Avance / Sur Commande_, annulation immédiate. Les modèles portent une **icône nommée Hugeicons** (matelas, lit, lit superposé, table de chevet, armoire, commode, oreillers, sur mesure) ; au premier lancement de cette version, le catalogue reçoit ces icônes une seule fois, sans toucher à une icône choisie à la main. En **Vente libre**, le prix d'achat se saisit à la vente (montants proposés, **Autre montant** au pavé numérique) ou se définit plus tard.
 - **Journal** — _Caisse Attendue_ du tiroir, _À encaisser_ (avances et restes), _Sorties Caisse_ en deux taps, clôture avec comptage et écart, détail de vente avec **Supprimer la vente** (erreur de saisie, rétablissement possible), coût à saisir, échange de taille, remboursement, livraison.
 - **Bilans** — phrase claire « Aujourd'hui, vous avez gagné … », pont Ventes / Encaissé / Prix d'achat / Sorties, graphique lisible Caisse vs Fayda _avec le montant qui s'affiche quand on touche une barre_, archive **Chaque article vendu** (toutes les lignes, même hors catalogue ou produit supprimé, chacune dans sa catégorie du moment), filtres par catégorie, classements, et **Bilan des ventes** mois par mois / année par année avec **export PDF hors ligne** (FR et AR).
 - **Réglages** — catalogue complet (catégories renommables et extensibles, tailles, prix, _Prix d'achat_), **changement du code d'accès**, langue 🇫🇷/🇸🇦, thème clair/sombre/système, devise principale DA/MLAYEN, fond de caisse, sauvegarde JSON, inspecteur de synchronisation. Le code est vérifié sur le téléphone : Réglages s'ouvre tout de suite ; à l'ouverture de l'application, la session cloud se rafraîchit en arrière-plan.
@@ -26,14 +26,14 @@
 
 ## Stack
 
-| Couche          | Choix                                                                                          |
-| --------------- | ---------------------------------------------------------------------------------------------- |
-| Application     | React 19 + TypeScript strict (`noUncheckedIndexedAccess`), Vite 8                              |
-| Design          | Tailwind CSS v4, shadcn/ui sur **Base UI**, composants **coss ui**, Motion, Lucide             |
-| Typographie     | Plus Jakarta Sans (latin) + Alexandria (arabe), `tabular-nums` partout                         |
-| Données locales | IndexedDB via `idb`, repository + adaptateur local, outbox UUIDv4                              |
-| Cloud (actif)   | Supabase Postgres + Auth + RLS (intégration Vercel), API `/api/verify-pin` + `/api/change-pin` |
-| Tests           | Vitest + Testing Library (suite complète), Playwright (QA visuelle iPhone clair/sombre/arabe)  |
+| Couche          | Choix                                                                                                              |
+| --------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Application     | React 19 + TypeScript strict (`noUncheckedIndexedAccess`), Vite 8                                                  |
+| Design          | Tailwind CSS v4, shadcn/ui sur **Base UI**, composants **coss ui**, Motion, Lucide (chrome) + Hugeicons (produits) |
+| Typographie     | Plus Jakarta Sans (latin) + Alexandria (arabe), `tabular-nums` partout                                             |
+| Données locales | IndexedDB via `idb`, repository + adaptateur local, outbox UUIDv4                                                  |
+| Cloud (actif)   | Supabase Postgres + Auth + RLS (intégration Vercel), API `/api/verify-pin` + `/api/change-pin`                     |
+| Tests           | Vitest + Testing Library (suite complète), Playwright (QA visuelle iPhone clair/sombre/arabe)                      |
 
 ## En ligne
 
