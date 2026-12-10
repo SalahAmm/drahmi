@@ -113,6 +113,15 @@ Le propriétaire ne change rien à son application : sans lien, elle reste à qu
 7. Faire une vente de lit, choisir le stock, noter le nom du client, vérifier que la commande apparaît « N en commande » avec son acheteur ; puis ouvrir la vente dans le **Journal** → **Marquer livrée** et vérifier qu'elle disparaît.
 8. Côté vendeur, la feuille de vente affiche le même sélecteur et les mêmes champs client (sans aucune quantité) : une vente de lit de la Boutique 2 apparaît dans le stock du propriétaire à la prochaine connexion.
 
+**Si un push n'apparaît pas dans Vercel** (webhook Git manqué, aucun nouveau déploiement dans `vercel ls` alors que la CI est verte), déployer à la main depuis le dépôt :
+
+```
+vercel deploy --prod --yes --project drahmi
+vercel deploy --prod --yes --project drahmi-vendeur
+```
+
+Vérifier ensuite les deux alias (`assets/index-*.js` doit changer), `/api/health`, puis le smoke. C'est le chemin utilisé pour la mise à jour « lits en commande » : la CI a déployé le build, pas le webhook.
+
 ## Dépannage
 
 | Symptôme                                                                   | Cause probable                                                | Correction                                                                                 |
