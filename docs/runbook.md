@@ -117,33 +117,35 @@ delete from public.stock_movements where shop_id = '<uid vendeur>';
 
 Contrôler ensuite : `sales`, `sale_lines`, `sale_payments` et `stock_movements` de cette boutique à 0, les ventes et le stock du propriétaire inchangés, la ligne `shop_links` toujours présente (l'onglet reste). Le téléphone de l'employé n'a jamais reçu ces tickets s'ils ont été créés côté cloud ; sinon, il faut aussi les retirer localement en réinitialisant son application — sans quoi il rejouera ses propres lignes de stock à la prochaine synchronisation. Le propriétaire peut **Synchroniser** depuis Réglages, ou rouvrir l'onglet Stock, pour que son miroir oublie les lignes supprimées.
 
-## Stock partagé (deux réserves)
+## Stock partagé (pièces et commandes en attente)
 
-Un seul stock, tenu dans l'application propriétaire, avec **deux réserves physiques** (`stock1` / `stock2`) que les deux boutiques partagent. Décision et raisons : [ADR 0011](./adr/0011-stock-deux-reserves.md).
+Un seul stock, tenu dans l'application propriétaire, avec **deux stocks** (`stock1` / `stock2`) que les deux boutiques partagent. Un matelas **En stock** y est une pièce physique ; un lit **Sur Commande** y est une **commande déjà vendue, pas encore livrée**. Décision et raisons : [ADR 0011](./adr/0011-stock-deux-reserves.md).
 
 **Invariants à ne jamais casser :**
 
 1. `public.stock_movements` ne contient **aucune colonne monétaire** : ni prix, ni coût. C'est ce qui permet au propriétaire de lire les mouvements de la boutique liée sans faire fuiter un coût (même rôle `authenticated` pour les deux comptes).
-2. Le stock est un **registre de deltas signés**, jamais un compteur absolu : deux appareils hors ligne doivent additionner leurs ventes. Une ligne de vente impacte le stock avec `id = saleLineId` ; `active` passe à faux quand la vente cesse de compter, `deactivated_by` dit pourquoi (`cancel` = rétablissable, `exchange` = jamais ressuscité).
+2. Le stock est un **registre de deltas signés**, jamais un compteur absolu : deux appareils hors ligne doivent additionner leurs ventes. Une ligne de vente impacte le stock avec `id = saleLineId` ; `active` passe à faux quand la vente cesse de compter, `deactivated_by` dit pourquoi (`cancel` = rétablissable, `delivered` = jamais ressuscité ; `exchange` n'est plus écrit et reste toléré pour l'ancienne version).
 3. Une quantité à zéro ou « Non compté » **ne bloque jamais une vente**. Le stock n'entre ni dans la Caisse, ni dans la Fayda, ni dans les Bilans.
 4. Le vendeur n'affiche **aucune quantité** et n'écrit jamais chez le propriétaire : il enregistre seulement l'impact de ses propres ventes sous sa boutique, que le propriétaire lit par la policy additive.
 5. Le miroir `linkedStock` de l'IndexedDB propriétaire est un **cache en lecture seule**, jamais poussé dans l'outbox.
-6. Le libellé du catalogue **« En stock » / « Sur Commande » est le mode de vente habituel, pas un portail du stock** : une taille Sur Commande peut être comptée, reçue et vendue depuis une réserve (choix explicite de la réserve à la vente). Une vente « Sur Commande » ne décrémente **jamais** le stock par défaut.
+6. Le libellé du catalogue dit la **nature** de l'article, pas une permission : `En stock` (matelas) = pièces physiques, vente négative ; `Sur Commande` (lit) = commande en attente, vente positive, sortie à la **livraison**. Le vendeur choisit **toujours** le stock à la vente ; le dernier choix de l'appareil n'est qu'une pré-sélection.
+7. La commande en attente **porte son acheteur** : nom, téléphone, date, état, livraison, note viennent de la vente, jamais du registre de stock. Aucun montant n'est affiché dans le stock.
+8. Les commandes vendues **avant l'application** sont un comptage initial **sans nom** ; la fiche affiche « N sans nom (comptage initial) » pour que le compte et la liste se réconcilient.
 
-### Compter ou vendre une taille « Sur Commande »
+### Compter et livrer un lit « Sur Commande »
 
-1. L'onglet Stock liste toutes les tailles. Une taille jamais touchée affiche **« Sur commande »** ; touchez-la pour **Compter** (ou **Ajouter** une livraison atelier). Elle affiche alors sa quantité comme les autres.
-2. À la vente d'un lit ou d'un article Sur Commande, le sélecteur « Prendre de » propose **« Sur commande »** (défaut) ou **Stock 1 / Stock 2**. Touchez la réserve **seulement** si la marchandise sort réellement de l'étagère. Le choix vaut pour cette vente, il n'est pas mémorisé.
-3. Un panier qui mélange un article « En stock » et un article « Sur Commande » ne décrémente que l'article « En stock ». Pour sortir le second d'une réserve, faites-le dans une vente séparée (pas de décrément silencieux).
-4. **Les ventes de lits antérieures à cette version ne sont pas recalculées** : aucun mouvement n'existe pour elles, et on ne peut pas savoir de quelle réserve elles sortaient. Le premier **comptage** des lits (quantité absolue lue sur l'étagère) remet la réalité d'aplomb ; les ventes suivantes décrémentent normalement.
-5. Un échange de taille vers une taille « Sur Commande » remet l'article sur l'étagère et libère l'impact (`exchange`) : rétablir ensuite l'ancienne vente ne le retire **pas** deux fois.
+1. L'onglet Stock liste toutes les tailles. Une taille Sur Commande jamais comptée affiche **« En commande »** ; touchez-la pour **Compter** le nombre de commandes déjà vendues, non livrées, puis saisissez un nombre dans chaque stock. Les actions Ajouter/Déplacer sont masquées pour un lit : ce n'est pas une pièce en réserve.
+2. Une vente de lit ajoute la commande au stock choisi (« Quel stock ? ») et chaque commande affiche son acheteur. Un panier mixte matelas + lit : le matelas sort du stock choisi, le lit y entre en commande.
+3. Dans le Journal, **« Marquer livrée »** retire le lit du stock (impact désactivé `delivered`) et sa ligne de la liste des acheteurs. C'est la seule action de sortie ; une livraison déjà faite ne se rejoue pas.
+4. **Les ventes de lits antérieures à cette version ne sont pas recalculées** : elles n'ont aucun mouvement. Le comptage initial (nombre de commandes en attente, sans nom) remet la réalité d'aplomb ; chaque nouvelle vente ajoute une commande nommée.
+5. Une vente de lit supprimée par erreur retire la commande et son acheteur ; le rétablissement la remet. Une vente livrée puis rétablie ne revient **pas** dans le stock.
 
 **Mise en place :**
 
-1. Sauvegarde nocturne verte, puis appliquer `supabase/migrations/007_stock.sql` (additive, rejouable). **La migration a été complétée après sa première application** (colonne `deactivated_by`) : la ré-exécuter est idempotent et ajoute la colonne sans toucher aux lignes.
+1. Sauvegarde nocturne verte, puis appliquer `supabase/migrations/007_stock.sql` (additive, rejouable). **La migration a été complétée deux fois** : colonne `deactivated_by`, puis types `commande` et raison `delivered`. La ré-exécuter élargit les contraintes sans toucher aux lignes.
 2. Déployer l'application : au premier lancement, la base locale passe en **version 2** (nouvelles tables de stock) sans toucher aux lignes existantes. Faire un export JSON avant/après par précaution.
-3. **Déployer `drahmi-vendeur` dans la même fenêtre.** Une ancienne version du vendeur ne connaît pas la réserve choisie : ses ventes n'écrivent aucun impact et la quantité du propriétaire reste trop haute jusqu'au prochain comptage. Vérifier ensuite qu'une vente de la Boutique 2 fait baisser la bonne réserve.
-4. Compter deux ou trois articles depuis l'onglet Stock, vérifier une vente « Prendre de : Stock 2 », puis une vente côté vendeur et son apparition dans le stock du propriétaire.
+3. **Déployer `drahmi-vendeur` dans la même fenêtre.** Une ancienne version du vendeur n'écrit pas la commande (+1) : le propriétaire ne verra pas les lits vendus par la Boutique 2 tant qu'elle n'est pas à jour. Vérifier ensuite qu'une vente de lit côté vendeur apparaît bien comme commande en attente.
+4. Compter deux ou trois matelas et un lit dans chaque stock, vérifier une vente matelas (« Quel stock ? Stock 2 »), une vente lit avec nom du client, puis « Marquer livrée » et la disparition du lit.
 
 > Sans `007`, l'application locale continue de fonctionner et le registre reste en file d'attente. En revanche `fetchAll` renvoie `null` (une table manquante fait échouer la lecture complète) : un appareil **neuf** ne peut donc pas importer son snapshot cloud, et « Restaurer depuis le cloud » est indisponible. Appliquer la migration avant tout changement d'appareil.
 
@@ -163,9 +165,11 @@ L'application réaffiche alors tout en « Non compté » puis se resynchronise a
 - Le miroir du stock de la boutique liée se rafraîchit à l'ouverture de l'onglet Stock, au retour du réseau et au retour au premier plan, avec un TTL de 2 minutes. Hors ligne, le propriétaire voit le dernier état connu (« Hors ligne — dernière mise à jour … »).
 - **Règle de comptage :** un inventaire enregistre la **quantité réellement comptée**, et l'application ignore tout mouvement antérieur à ce comptage. Une vente de la Boutique 2 faite avant le comptage mais synchronisée après ne décale donc plus le chiffre. La seule limite restante est l'ordre des horloges des deux téléphones : compter de préférence quand les deux appareils sont à jour (ou recompter après la synchro), et garder les deux iPhone à l'heure automatique.
 - Aucun décrément rétroactif : les ventes antérieures à la version Stock n'ont pas de mouvement. Un rétablissement de vente n'écrit rien s'il n'y a pas de mouvement d'origine.
-- Passer une taille de « En stock » à « Sur Commande » (ou supprimer le modèle) retire sa quantité des totaux de stock sans écrire de mouvement : la taille n'est plus suivie, mais ses mouvements restent en base et réapparaissent si elle repasse en « En stock ». À faire en connaissance de cause.
+- Passer une taille de « En stock » à « Sur Commande » (ou l'inverse) **change la nature de la cellule** : les mouvements passés restent, mais sont relus sous la nouvelle nature (pièces → commandes ou commandes → pièces) et la quantité affichée peut devenir incohérente. Compter la cellule dans chaque stock après le changement, en connaissance de cause.
 - Les mouvements sont immuables côté application : une erreur se corrige par un nouvel inventaire, jamais par une suppression.
 - Le miroir lit au plus 50 000 lignes du registre lié (des décennies de ventes). Au-delà, il faudra afficher une bannière « tronqué » plutôt que de couper en silence.
+- **Performance connue :** après chaque écriture de stock, l'application relit le snapshot complet de la base locale ; au-delà de quelques milliers de mouvements (plusieurs années d'activité), cette relance peut approcher la seconde sur un iPhone ancien. L'écriture elle-même reste locale et quasi instantanée, aucune vente n'attend le réseau ; si cela devient sensible, optimiser la relance par table (`loadStockSnapshot` ciblé) — mesuré dans `.scratch/stock/PERF.md`.
+- Le rendu de la fiche d'un lit dépend du snapshot « Boutique 2 » en lecture seule : chaque rafraîchissement du miroir peut re-rendre la fiche ouverte. Acceptable à l'échelle d'un carnet de commandes, à revoir si le miroir devient très volumineux.
 
 ## Synchronisation (les deux applications)
 
@@ -222,7 +226,7 @@ node scripts/hash-pin.mjs <6 chiffres>
 - Pas de PITR base (plan gratuit) : la sauvegarde JSON nocturne est la protection.
 - L'échange de taille trace l'événement par une note de vente, pas par une table
   d'audit complète ; l'impact de stock, lui, suit la ligne et change de variante.
-- **Stock :** le registre est hors argent ; une cellule comptée vaut « quantité comptée + mouvements plus récents que ce comptage » (aucun compteur stocké). Le miroir du stock de la boutique liée a un TTL de 2 min et reste périmé hors ligne ; l'inventaire reste juste parce qu'il est absolu, seul l'écart affiché avant validation peut être périmé.
+- **Stock :** le registre est hors argent ; une cellule comptée vaut « quantité comptée + mouvements plus récents que ce comptage » (aucun compteur stocké). Les lits **Sur Commande** y sont des commandes en attente : la vente les fait entrer, « Marquer livrée » les fait sortir. Le miroir du stock de la boutique liée a un TTL de 2 min et reste périmé hors ligne ; l'inventaire reste juste parce qu'il est absolu, seul l'écart affiché avant validation peut être périmé.
 - Le branch protection GitHub est indisponible sur un dépôt privé gratuit ; la CI
   et la revue de code sont les garde-fous.
 - **Boutique liée :** l'employé n'a **aucun total** (ni jour, ni mois), aucune Fayda, aucun Prix

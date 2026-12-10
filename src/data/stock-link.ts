@@ -41,7 +41,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isKind(value: unknown): value is StockMovementKind {
   return (
-    value === 'vente' || value === 'reception' || value === 'inventaire' || value === 'transfert'
+    value === 'vente' ||
+    value === 'commande' ||
+    value === 'reception' ||
+    value === 'inventaire' ||
+    value === 'transfert'
   )
 }
 

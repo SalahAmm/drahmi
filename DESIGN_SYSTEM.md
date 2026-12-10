@@ -2,15 +2,15 @@
 
 ## 1. Project overview
 
-| Champ                 | Valeur                                                                                        |
-| --------------------- | --------------------------------------------------------------------------------------------- |
-| Surface profile       | **Mobile / Native** + **App / Product UI** (PWA iPhone, usage au comptoir)                    |
-| Produit               | Caisse, ventes, avances, bilans et stock (deux réserves) d'une boutique de literie algérienne |
-| Audience              | Un seul opérateur, non technique, français de base, arabe courant                             |
-| Stack                 | React 19 + Tailwind v4 + shadcn/Base UI + coss ui + Motion + Lucide + Hugeicons               |
-| Viewport de référence | 390 × 844 (iPhone 15/16), testé aussi 375 × 812 et 430 × 932                                  |
-| Langues               | Français (défaut) et arabe RTL complet, bascule immédiate                                     |
-| Mode                  | Light + Dark, thème « Système » par défaut                                                    |
+| Champ                 | Valeur                                                                                                         |
+| --------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Surface profile       | **Mobile / Native** + **App / Product UI** (PWA iPhone, usage au comptoir)                                     |
+| Produit               | Caisse, ventes, avances, bilans et stock (pièces et commandes en attente) d'une boutique de literie algérienne |
+| Audience              | Un seul opérateur, non technique, français de base, arabe courant                                              |
+| Stack                 | React 19 + Tailwind v4 + shadcn/Base UI + coss ui + Motion + Lucide + Hugeicons                                |
+| Viewport de référence | 390 × 844 (iPhone 15/16), testé aussi 375 × 812 et 430 × 932                                                   |
+| Langues               | Français (défaut) et arabe RTL complet, bascule immédiate                                                      |
+| Mode                  | Light + Dark, thème « Système » par défaut                                                                     |
 
 **Concept de design :** _un carnet de comptoir rendu tactile._ Papier chaud, chiffres à l'encre, un seul signal émeraude pour la _Fayda_, ambre pour le _Prix d'achat_, cramoisi réservé à l'argent perdu. La précision d'une caisse enregistreuse, la douceur d'un carnet de boutique.
 

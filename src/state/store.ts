@@ -282,6 +282,11 @@ export interface AppState {
   voidMistakenSale: (saleId: string) => Promise<void>
   /** Puts a sale deleted by mistake back into the totals and the drawer. */
   restoreVoidedSale: (saleId: string) => Promise<void>
+  /**
+   * Marks an order delivered and releases its pending bed from the stock in one
+   * local transaction. Idempotent: an already delivered sale writes nothing.
+   */
+  markSaleDelivered: (saleId: string) => Promise<void>
   updateSale: (saleId: string, patch: Partial<Sale>) => Promise<void>
   setLineCost: (lineId: string, costDa: number | null) => Promise<void>
   updateLine: (
@@ -827,6 +832,11 @@ export const useAppStore = create<AppState>()((set, get) => {
 
     restoreVoidedSale: async (saleId) => {
       await repo.restoreVoidedSale(saleId)
+      await get().refresh()
+    },
+
+    markSaleDelivered: async (saleId) => {
+      await repo.deliverSale(saleId, { dayStartHour: get().settings.dayStartHour })
       await get().refresh()
     },
 

@@ -14,16 +14,22 @@ import {
   DrawerTitle,
 } from '@/components/ui/drawer'
 import { toastManager } from '@/components/ui/toast'
-import { formatDateShort } from '@/domain/dates'
+import { businessDateOf, formatDateShort } from '@/domain/dates'
 import { formatNumber, sizeText } from '@/domain/money'
-import { OTHER_STOCK, cellOf, contributionTo, type StockIndex } from '@/domain/stock'
+import { OTHER_STOCK, cellOf, contributionTo, pendingQtyOf, type StockIndex } from '@/domain/stock'
 import type { StockId } from '@/domain/types'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
-import { useStockIndex } from '@/state/hooks'
+import { useBedOrders, useStockIndex } from '@/state/hooks'
 import { useAppStore } from '@/state/store'
 
-import { MOVEMENT_KIND_KEY, quantityText, signedQuantityText, stockLabelKey } from './stock-ui'
+import {
+  MOVEMENT_KIND_KEY,
+  ORDER_STATE_KEY,
+  quantityText,
+  signedQuantityText,
+  stockLabelKey,
+} from './stock-ui'
 
 type Panel = 'count' | 'receive' | 'move'
 
@@ -43,13 +49,15 @@ function appendDigit(digits: string, digit: string): string {
 }
 
 /**
- * One article of one reserve: its quantity, its three ledger operations and
- * its recent history. Identical chrome to the sale sheet (handle, header,
- * scrolling panel, sticky action).
+ * One article of one reserve: its quantity, its ledger operations and its
+ * recent history. Identical chrome to the sale sheet (handle, header, scrolling
+ * panel, sticky action).
  *
- * The sheet counts, receives and moves pieces. It never shows an amount and
- * never lets a short or uncounted shelf block anything: an operation is only
- * disabled while its own quantity field is unusable.
+ * A mattress sheet counts, receives and moves pieces. A bed sheet counts sold
+ * orders that are not delivered yet: it only offers « Compter » and lists the
+ * buyers behind the count, read-only — never a price, never a physical shelf.
+ * Nothing here is money and nothing lets a short or uncounted cell block a
+ * sale: an operation is only disabled while its own quantity field is unusable.
  */
 export function StockItemSheet({
   open,
@@ -65,10 +73,24 @@ export function StockItemSheet({
   const { t, lang } = useI18n()
   const variants = useAppStore((state) => state.variants)
   const products = useAppStore((state) => state.products)
+  const settings = useAppStore((state) => state.settings)
   const countStock = useAppStore((state) => state.countStock)
   const receiveStock = useAppStore((state) => state.receiveStock)
   const moveStock = useAppStore((state) => state.moveStock)
   const stockIndex: StockIndex = useStockIndex()
+  // Pending bed orders of this cell, joined to their buyer. Pure projection:
+  // the stock ledger keeps quantities, the sale keeps the customer. Read-only.
+  // `pendingQty` is the bed's work queue (starting count + every active order);
+  // `counted` says whether the operator already verified that queue.
+  const {
+    orders,
+    namedQty,
+    unnamedQty,
+    pendingQty: bedPendingQty,
+    counted: bedCounted,
+    // The join runs only while the sheet is visibly open: a closed sheet must not
+    // keep a ledger projection alive for every write.
+  } = useBedOrders(open ? variantId : null, stockId)
 
   const [panel, setPanel] = useState<Panel | null>(null)
   const [digits, setDigits] = useState('')
@@ -118,8 +140,22 @@ export function StockItemSheet({
   const cell = cellOf(stockIndex, variant.id, stockId)
   const otherCell = cellOf(stockIndex, variant.id, otherStockId)
   const otherLabel = t(stockLabelKey(otherStockId))
+  // A bed is counted in pending orders, never in pieces on a shelf: its sheet
+  // says so, only offers « Compter », and lists the buyers it represents.
+  const madeToOrder = variant.availability === 'commande'
+  // A bed's big number is its work queue: the unnamed starting count plus every
+  // active pending order, even one sold before the operator counted the cell.
+  // A mattress keeps the shelf rule (`cellOf`): a count reads physical pieces.
+  const counted = madeToOrder ? bedCounted : cell.counted
+  const displayedQty = madeToOrder ? bedPendingQty : cell.qty
+  // The other reserve must speak the same language as this sheet: for a bed it
+  // is a pending-order queue too, never `cellOf`'s frozen absolute-baseline
+  // quantity that would disagree with the orders the operator sees.
+  const otherPending = madeToOrder ? pendingQtyOf(stockIndex, variant.id, otherStockId) : null
+  const otherDisplayed = otherPending ? Math.max(0, otherPending.qty) : otherCell.qty
+  const otherCounted = otherPending ? otherPending.counted : otherCell.counted
   const moveReady = cell.counted && otherCell.counted
-  const difference = qty === null ? null : qty - cell.qty
+  const difference = qty === null ? null : qty - displayedQty
 
   const canSubmit =
     panel !== null &&
@@ -136,7 +172,9 @@ export function StockItemSheet({
 
   const panelHint =
     panel === 'count'
-      ? t('stock.countHint')
+      ? madeToOrder
+        ? t('stock.orderSheetHint')
+        : t('stock.countHint')
       : panel === 'receive'
         ? t('stock.receptionHint')
         : t('stock.moveHint')
@@ -236,21 +274,21 @@ export function StockItemSheet({
           <div className="rounded-2xl bg-secondary/60 px-4 py-3.5">
             <div className="flex items-center justify-between gap-3">
               <p className="text-[0.6875rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                {reserveLabel}
+                {madeToOrder ? t('stock.onOrderShort') : reserveLabel}
               </p>
-              {cell.counted && (
+              {counted && (
                 <span className="rounded-full bg-card px-2 py-0.5 text-[0.5625rem] font-bold uppercase tracking-[0.06em] text-muted-foreground">
                   {t('stock.countedAt')}
                 </span>
               )}
             </div>
             <div className="mt-1.5 flex items-baseline gap-2">
-              {cell.counted ? (
+              {counted ? (
                 <span
                   dir="ltr"
                   className="text-[2.375rem] font-bold leading-none tracking-[-0.04em] tabular-nums"
                 >
-                  {formatNumber(cell.qty)}
+                  {formatNumber(displayedQty)}
                 </span>
               ) : (
                 <span className="text-h2 font-semibold leading-none text-muted-foreground">
@@ -258,20 +296,122 @@ export function StockItemSheet({
                 </span>
               )}
             </div>
+            {madeToOrder && (
+              <p className="mt-1.5 text-caption font-medium leading-snug text-muted-foreground">
+                {t('stock.orderSheetHint')}
+              </p>
+            )}
+            {madeToOrder && namedQty > bedPendingQty && (
+              // The operator counted fewer orders than the ledger already
+              // names: the count is honest about the queue, the sales are still
+              // open. Explain instead of silently showing a total the list
+              // contradicts.
+              <p className="mt-1.5 text-caption font-medium leading-snug text-capital">
+                {t('stock.orderGap', { n: quantityText(namedQty - bedPendingQty) })}
+              </p>
+            )}
             <p className="mt-1.5 text-caption font-medium tabular-nums text-muted-foreground">
-              {otherCell.counted
+              {otherCounted
                 ? t('stock.inOther', {
                     stock: otherLabel,
-                    n: quantityText(otherCell.qty),
+                    n: quantityText(otherDisplayed),
                   })
                 : t('stock.notCountedShort')}
             </p>
           </div>
 
-          {!cell.counted && panel === null && (
+          {!cell.counted && panel === null && !madeToOrder && (
             <p className="text-caption leading-snug text-muted-foreground">
               {t('stock.uncountedHint')}
             </p>
+          )}
+
+          {/* Pending beds: the buyer list is read-only and never shows money.
+              It reconciles the counted cell with the orders sold through the
+              app; the leftover is the operator's initial count, shown plainly
+              instead of silently disagreeing with the total. */}
+          {madeToOrder && panel === null && (
+            <div className="flex flex-col gap-2">
+              <SectionLabel
+                trailing={
+                  namedQty > 0 ? (
+                    <span className="text-[0.625rem] tabular-nums text-faint-foreground">
+                      {namedQty}
+                    </span>
+                  ) : undefined
+                }
+              >
+                {t('stock.ordersTitle')}
+              </SectionLabel>
+              {orders.length === 0 && unnamedQty === 0 ? (
+                <p className="rounded-xl bg-secondary/40 px-3 py-2.5 text-caption text-muted-foreground">
+                  {t('common.none')}
+                </p>
+              ) : (
+                <ul className="flex flex-col gap-1.5">
+                  {orders.map((order) => (
+                    <li key={order.saleLineId} className="rounded-xl bg-secondary/50 px-3 py-2">
+                      <div className="flex items-start justify-between gap-3">
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-caption font-semibold">
+                            {order.clientName ??
+                              (order.shop === 'linked'
+                                ? t('stock.orderLinkedShop')
+                                : t('stock.orderNoName'))}
+                          </span>
+                          <span className="block truncate text-[0.625rem] tabular-nums text-faint-foreground">
+                            {/* One row may hold several beds: show the count so
+                                the list reconciles with « N en commande ». */}
+                            {order.qty > 1 && (
+                              <>
+                                <span dir="ltr">× {formatNumber(order.qty)}</span>
+                                {' · '}
+                              </>
+                            )}
+                            <span dir="ltr">{order.clientPhone ?? '—'}</span>
+                            {' · '}
+                            {formatDateShort(
+                              businessDateOf(new Date(order.createdAt), settings.dayStartHour),
+                              lang,
+                            )}
+                          </span>
+                        </span>
+                        {order.orderState && (
+                          <span className="shrink-0 rounded-full bg-card px-2 py-0.5 text-[0.5625rem] font-bold uppercase tracking-[0.06em] text-muted-foreground">
+                            {t(ORDER_STATE_KEY[order.orderState])}
+                          </span>
+                        )}
+                      </div>
+                      {order.deliveryDate && (
+                        <p className="mt-1 text-[0.625rem] text-muted-foreground">
+                          {t('journal.livraison')} ·{' '}
+                          <span dir="ltr" className="tabular-nums">
+                            {formatDateShort(order.deliveryDate, lang)}
+                          </span>
+                        </p>
+                      )}
+                      {order.note && (
+                        <p className="mt-1 line-clamp-2 text-[0.625rem] leading-snug text-muted-foreground">
+                          {order.note}
+                        </p>
+                      )}
+                    </li>
+                  ))}
+                  {unnamedQty > 0 && (
+                    <li className="rounded-xl bg-secondary/40 px-3 py-2 text-caption text-muted-foreground">
+                      {t('stock.orderBaseline', { n: quantityText(unnamedQty) })}
+                    </li>
+                  )}
+                </ul>
+              )}
+              {/* The linked shop's tickets stay in its own app: the owner reads
+                  them here but can never deliver them from this device. */}
+              {orders.some((order) => order.shop === 'linked') && (
+                <p className="text-[0.6875rem] leading-snug text-muted-foreground">
+                  {t('stock.orderLinkedHint')}
+                </p>
+              )}
+            </div>
           )}
 
           <AnimatePresence initial={false} mode="wait">
@@ -290,10 +430,10 @@ export function StockItemSheet({
 
                   {panel === 'count' && (
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption tabular-nums">
-                      {cell.counted ? (
+                      {counted ? (
                         <>
                           <span className="text-muted-foreground">
-                            {t('stock.expected', { n: quantityText(cell.qty) })}
+                            {t('stock.expected', { n: quantityText(displayedQty) })}
                           </span>
                           {difference !== null && (
                             <span
@@ -363,54 +503,81 @@ export function StockItemSheet({
                 </p>
               ) : (
                 <ul className="flex flex-col gap-1.5">
-                  {history.map(({ movement, qty: movedQty }) => (
-                    <li
-                      key={movement.id}
-                      className="flex items-center justify-between gap-3 rounded-xl bg-secondary/50 px-3 py-2"
-                    >
-                      <span className="min-w-0">
-                        <span className="block truncate text-caption font-semibold">
-                          {t(MOVEMENT_KIND_KEY[movement.kind])}
-                          {!movement.active && (
-                            <span className="ms-1.5 text-[0.625rem] font-medium text-muted-foreground">
-                              {t('stock.canceledSale')}
-                            </span>
-                          )}
-                        </span>
-                        <span className="block truncate text-[0.625rem] tabular-nums text-faint-foreground">
-                          {formatDateShort(movement.businessDate, lang)}
-                          {movement.toStockId && (
-                            <>
-                              {' · '}
-                              {movement.toStockId === stockId
-                                ? t('stock.moveFrom', {
-                                    stock: t(stockLabelKey(movement.stockId)),
-                                  })
-                                : t('stock.moveTitle', {
-                                    stock: t(stockLabelKey(movement.toStockId)),
-                                  })}
-                            </>
-                          )}
-                        </span>
-                      </span>
-                      <span
-                        dir="ltr"
-                        className={cn(
-                          'shrink-0 text-caption font-semibold tabular-nums',
-                          movement.active
-                            ? movedQty > 0
-                              ? 'text-foreground'
-                              : 'text-muted-foreground'
-                            : 'text-faint-foreground line-through',
-                        )}
+                  {history.map(({ movement, qty: movedQty }) => {
+                    // A delivered order is a normal end, not a correction: its
+                    // row is muted, never struck through like a cancellation.
+                    const releasedByDelivery =
+                      !movement.active && movement.deactivatedBy === 'delivered'
+                    // On a bed cell an inventory row is not the typed count: it
+                    // stores the **unnamed share** of that count (typed minus the
+                    // named orders known at the time), so the number can be
+                    // negative and must never be read as « Inventaire −1 ». The
+                    // sub-line says what the row really holds, in the same words
+                    // as the buyer list, so the two surfaces reconcile.
+                    const bedBaselineRow = madeToOrder && movement.kind === 'inventaire'
+                    return (
+                      <li
+                        key={movement.id}
+                        className="flex items-center justify-between gap-3 rounded-xl bg-secondary/50 px-3 py-2"
                       >
-                        {/* A count is an absolute quantity, not a delta. */}
-                        {movement.kind === 'inventaire'
-                          ? quantityText(movement.deltaQty)
-                          : signedQuantityText(movement.active ? movedQty : movement.deltaQty)}
-                      </span>
-                    </li>
-                  ))}
+                        <span className="min-w-0">
+                          <span className="block truncate text-caption font-semibold">
+                            {t(MOVEMENT_KIND_KEY[movement.kind])}
+                            {!movement.active && (
+                              <span className="ms-1.5 text-[0.625rem] font-medium text-muted-foreground">
+                                {movement.deactivatedBy === 'delivered'
+                                  ? t('stock.deliveredTag')
+                                  : t('stock.canceledSale')}
+                              </span>
+                            )}
+                          </span>
+                          <span className="block truncate text-[0.625rem] tabular-nums text-faint-foreground">
+                            {formatDateShort(movement.businessDate, lang)}
+                            {bedBaselineRow && (
+                              <>
+                                {' · '}
+                                {t('stock.orderBaseline', {
+                                  n: quantityText(Math.max(0, movement.deltaQty)),
+                                })}
+                              </>
+                            )}
+                            {movement.toStockId && (
+                              <>
+                                {' · '}
+                                {movement.toStockId === stockId
+                                  ? t('stock.moveFrom', {
+                                      stock: t(stockLabelKey(movement.stockId)),
+                                    })
+                                  : t('stock.moveTitle', {
+                                      stock: t(stockLabelKey(movement.toStockId)),
+                                    })}
+                              </>
+                            )}
+                          </span>
+                        </span>
+                        <span
+                          dir="ltr"
+                          className={cn(
+                            'shrink-0 text-caption font-semibold tabular-nums',
+                            movement.active
+                              ? movedQty > 0
+                                ? 'text-foreground'
+                                : 'text-muted-foreground'
+                              : releasedByDelivery
+                                ? 'text-muted-foreground'
+                                : 'text-faint-foreground line-through',
+                          )}
+                        >
+                          {/* A count is an absolute quantity, not a delta. */}
+                          {bedBaselineRow
+                            ? '—'
+                            : movement.kind === 'inventaire'
+                              ? quantityText(movement.deltaQty)
+                              : signedQuantityText(movement.active ? movedQty : movement.deltaQty)}
+                        </span>
+                      </li>
+                    )
+                  })}
                 </ul>
               )}
             </div>
@@ -422,29 +589,41 @@ export function StockItemSheet({
           className="flex flex-col border-t border-hairline bg-card px-5 pb-[calc(env(safe-area-inset-bottom)+1rem)] pt-3"
         >
           {panel === null ? (
-            <div className="grid grid-cols-3 gap-2">
+            madeToOrder ? (
+              // A bed is counted, never received on a shelf or moved between
+              // reserves: a single, obvious action.
               <button
                 type="button"
                 onClick={() => openPanel('count')}
-                className="flex min-h-12 items-center justify-center rounded-xl bg-primary text-caption font-semibold text-primary-foreground transition-transform active:scale-[0.99]"
+                className="flex min-h-12 w-full items-center justify-center rounded-xl bg-primary text-caption font-semibold text-primary-foreground transition-transform active:scale-[0.99]"
               >
                 {t('stock.count')}
               </button>
-              <button
-                type="button"
-                onClick={() => openPanel('receive')}
-                className="flex min-h-12 items-center justify-center rounded-xl bg-secondary text-caption font-semibold text-foreground transition-transform active:scale-[0.99]"
-              >
-                {t('common.add')}
-              </button>
-              <button
-                type="button"
-                onClick={() => openPanel('move')}
-                className="flex min-h-12 items-center justify-center rounded-xl bg-secondary text-caption font-semibold text-foreground transition-transform active:scale-[0.99]"
-              >
-                {t('stock.move')}
-              </button>
-            </div>
+            ) : (
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => openPanel('count')}
+                  className="flex min-h-12 items-center justify-center rounded-xl bg-primary text-caption font-semibold text-primary-foreground transition-transform active:scale-[0.99]"
+                >
+                  {t('stock.count')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openPanel('receive')}
+                  className="flex min-h-12 items-center justify-center rounded-xl bg-secondary text-caption font-semibold text-foreground transition-transform active:scale-[0.99]"
+                >
+                  {t('common.add')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openPanel('move')}
+                  className="flex min-h-12 items-center justify-center rounded-xl bg-secondary text-caption font-semibold text-foreground transition-transform active:scale-[0.99]"
+                >
+                  {t('stock.move')}
+                </button>
+              </div>
+            )
           ) : (
             <>
               <button

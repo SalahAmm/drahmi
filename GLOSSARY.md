@@ -20,7 +20,13 @@ Une variante vendable d'un **Modèle** (`90×190`, `160×190`…), avec son prop
 Une vente d'un article absent du **Catalogue**, saisie à la main : dimension inhabituelle, lot, article divers. Son **Prix d'achat** peut être saisi au moment de la vente (montant proposé ou montant libre) ou défini plus tard.
 
 **Sur Commande** :
-Une vente d'un article fabriqué par l'atelier après la commande du client. Son **Prix d'achat** peut n'être connu qu'à la livraison de l'atelier. Une taille **Sur Commande** est le mode de vente habituel d'un article qui n'est pas en rayon : elle ne sort pas du stock par défaut. Mais si la marchandise est physiquement en réserve (livraison anticipée, modèle d'exposition), le vendeur peut la **compter**, la **recevoir** et la **vendre depuis Stock 1 / Stock 2** en choisissant explicitement la réserve au moment de la vente.
+Une vente d'un article fabriqué par l'atelier après la commande du client. Son **Prix d'achat** peut n'être connu qu'à la livraison de l'atelier. Une taille **Sur Commande** est une **Commande en attente** : elle **entre** dans le stock choisi à la vente, y reste tant que la commande n'est pas livrée, et en **sort** quand la vente est marquée **Livrée**. Ce n'est jamais une pièce physique en rayon : le comptage initial d'une taille Sur Commande compte les commandes déjà vendues, pas des lits sur une étagère.
+
+**Commande en attente** :
+Un lit **Sur Commande** vendu et pas encore livré. Il est visible dans le **Stock** sous sa taille (« N en commande »), avec l'acheteur (nom, téléphone, date, état, livraison, note — jamais de montant). Sa quantité entre à la vente (`commande`, positive) et sort à la livraison (impact désactivé `delivered`). Les commandes vendues avant l'application sont un nombre sans nom, affiché « sans nom (comptage initial) ».
+
+**Livrée** :
+L'état d'une **Commande en attente** remise au client. « Marquer livrée » (Journal) est la seule action qui retire le lit du stock. Une commande livrée ne revient pas si la vente est ensuite rétablie.
 
 ## L'argent
 
@@ -75,28 +81,28 @@ L'employé qui tient une **Boutique liée**. Il vend, reçoit des **Avances** et
 ## Le stock
 
 **Stock** :
-La marchandise finie disponible à la vente, suivie par **réserve** et par **Taille (variant)**, en pièces entières. Il vit dans l'application propriétaire et couvre les deux boutiques : les deux magasins puisent dans les deux réserves. Le stock ne contient jamais de montant.
+Deux choses suivies par **stock** et par **Taille (variant)**, en quantités entières. Un matelas **En stock** y est une **pièce physique** (la vente la fait sortir). Un lit **Sur Commande** y est une **Commande en attente** (la vente le fait entrer, la livraison le fait sortir). Le stock vit dans l'application propriétaire et couvre les deux boutiques : les deux magasins puisent dans les deux stocks. Le stock ne contient jamais de montant.
 
 **Stock 1 / Stock 2** :
-Les deux réserves physiques de la boutique. Elles sont fixes : « Stock 1 » et « Stock 2 ». Une vente précise toujours de quelle réserve sort l'article.
+Les deux stocks de la boutique. Pour un matelas, c'est la réserve physique d'où sortent les pièces ; pour un lit Sur Commande, c'est le stock auquel la commande est rattachée. Le choix est **toujours** fait par celui qui vend.
 
-**Prendre de** :
-Le choix, au moment de la vente, de la réserve d'où sort la marchandise. Défaut : Stock 1 pour le propriétaire, Stock 2 pour le vendeur ; le dernier choix reste mémorisé sur l'appareil.
+**Quel stock ?** :
+Le choix, au moment de la vente, du stock concerné (Stock 1 ou Stock 2). L'application pré-sélectionne simplement le dernier stock utilisé sur l'appareil (Stock 1 au premier lancement) ; elle ne l'impose jamais par rôle.
 
 **Mouvement de stock** :
-Une écriture signée du registre de stock. Quatre natures : **Vente** (négative), **Réception** (positive), **Inventaire** (quantité absolue comptée) et **Transfert** (négatif sur la réserve d'origine, positif sur la destination). Un mouvement ne se supprime jamais ; une erreur se corrige par un nouvel inventaire.
+Une écriture signée du registre de stock. Cinq natures : **Vente** (négative, matelas), **Commande** (positive, lit en attente), **Réception** (positive), **Inventaire** (quantité absolue comptée) et **Transfert** (négatif sur le stock d'origine, positif sur la destination). Un mouvement ne se supprime jamais ; une erreur se corrige par un nouvel inventaire.
 
 **Réception** :
 Une entrée de marchandise dans une réserve : livraison du fournisseur, retour d'un client, réassort.
 
 **Inventaire** :
-Le comptage réel d'un article dans une réserve. L'inventaire enregistre **la quantité comptée elle-même**, pas un écart : tout ce qui a bougé avant lui est déjà dans ce nombre, donc seuls les mouvements **plus récents** s'y ajoutent. Cela marque la cellule comme **Comptée**. Tant qu'un article n'a pas été compté, il est affiché **« Non compté »**.
+Le comptage réel d'un article dans un stock. L'inventaire enregistre **la quantité comptée elle-même**, pas un écart : tout ce qui a bougé avant lui est déjà dans ce nombre, donc seuls les mouvements **plus récents** s'y ajoutent. Cela marque la cellule comme **Comptée**. Tant qu'un article n'a pas été compté, il est affiché **« Non compté »**. Pour une taille **Sur Commande**, l'inventaire compte les **commandes déjà vendues non livrées** — l'acheteur n'est pas connu pour ces commandes-là, elles restent « sans nom (comptage initial) ».
 
 **Rupture** :
-Une quantité de stock à zéro ou en dessous après comptage. Elle s'affiche sans bloquer la vente. Le cramoisi n'est pas employé pour le stock : c'est une quantité, pas de l'argent perdu.
+Une quantité de pièces **En stock** à zéro ou en dessous après comptage. Elle s'affiche sans bloquer la vente. Une **Commande en attente** n'est jamais une rupture. Le cramoisi n'est pas employé pour le stock : c'est une quantité, pas de l'argent perdu.
 
 **Transfert** :
-Le déplacement de pièces d'une réserve vers l'autre, sans vente ni dépense. Il exige que les deux réserves de l'article soient comptées.
+Le déplacement de pièces d'un stock vers l'autre, sans vente ni dépense. Il exige que les deux stocks de l'article soient comptés.
 
 ## Termes évités
 
@@ -106,4 +112,4 @@ Le déplacement de pièces d'une réserve vers l'autre, sans vente ni dépense. 
 - Ne pas appeler « famille » une **Catégorie** : le champ `Product.family` porte bien l'identifiant de la **Catégorie**, mais le terme affiché et documenté est **Catégorie**.
 - Ne pas dire « acompte » : le terme du domaine est **Avance**.
 - Ne pas dire « commande » pour une **Vente** : une **Vente** est conclue, une commande peut encore être **Sur Commande**.
-- Ne pas confondre **Stock** et **Catalogue** : le Catalogue porte les modèles, les tailles et les prix ; le Stock porte les pièces disponibles par réserve. Ne pas dire « stock » pour parler d'une rupture de prix ou d'un modèle absent du catalogue.
+- Ne pas confondre **Stock** et **Catalogue** : le Catalogue porte les modèles, les tailles et les prix ; le Stock porte les pièces physiques et les commandes en attente. Ne pas dire « stock » pour parler d'une rupture de prix ou d'un modèle absent du catalogue.

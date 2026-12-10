@@ -125,8 +125,26 @@ beforeEach(async () => {
   localStorage.clear()
   toastAdd.mockClear()
   await clearDatabase()
+  await seedCatalogueDb()
   resetStore()
 })
+
+/**
+ * The sheet reads the catalogue from the store, but the repository resolves a
+ * line's nature (`stock` / `commande`) from IndexedDB: a submitting test needs
+ * the real rows in the database too.
+ */
+async function seedCatalogueDb(): Promise<void> {
+  const db = await getDb()
+  const tx = db.transaction(['products', 'variants'], 'readwrite')
+  for (const product of [STOCK_PRODUCT, ORDER_PRODUCT, STOCK_PRODUCT_2]) {
+    tx.objectStore('products').put(product)
+  }
+  for (const variant of [STOCK_VARIANT, ORDER_VARIANT, STOCK_VARIANT_2]) {
+    tx.objectStore('variants').put(variant)
+  }
+  await tx.done
+}
 
 afterEach(() => {
   cleanup()
@@ -486,56 +504,54 @@ describe('SaleSheet reserve selector', () => {
     expect(snapshot.stockMovements[0]).toMatchObject({ deltaQty: -1, active: true })
   })
 
-  it('offers « Sur commande » plus both reserves on a made-to-order cart, and consumes none', async () => {
+  it('always offers exactly the two reserves, with no « Sur commande » option', () => {
     useAppStore.setState({
       products: [ORDER_PRODUCT],
       variants: [ORDER_VARIANT],
       stockMovements: [],
+      linkedStock: [],
     })
-    const user = userEvent.setup()
     render(
       <SaleSheet open productId={ORDER_PRODUCT.id} custom={false} onClose={vi.fn()} lang="fr" />,
     )
 
-    // A made-to-order size still asks where the goods come from: the default is
-    // « Sur commande » and a reserve is a deliberate per-sale choice.
     expect(screen.getByText(fr('stock.source'))).toBeInTheDocument()
-    expect(screen.getByText(fr('stock.sourceNoneHint'))).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: fr('stock.sourceNone') })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    )
+    // A bed is not a provenance flag: it enters one of the two shared reserves,
+    // and a fresh device always starts on Stock 1.
     expect(screen.getByRole('button', { name: fr('stock.tab1') })).toHaveAttribute(
       'aria-pressed',
-      'false',
+      'true',
     )
     expect(screen.getByRole('button', { name: fr('stock.tab2') })).toHaveAttribute(
       'aria-pressed',
       'false',
     )
-
-    await user.click(screen.getByRole('button', { name: /VENDU/ }))
-    await waitFor(() => expect(useAppStore.getState().sales).toHaveLength(1))
-
-    // No reserve chosen: the made-to-order line consumes no stock at all.
-    expect((await loadSnapshot()).stockMovements).toHaveLength(0)
-    expect(localStorage.getItem(STOCK_SOURCE_KEY)).toBeNull()
+    // The old « Sur commande » source is gone: no third option exists.
+    expect(screen.queryByRole('button', { name: /Sur commande/ })).not.toBeInTheDocument()
+    expect(screen.queryByText(/Pas encore dans le stock/)).not.toBeInTheDocument()
+    // A cart made only of beds is a set of pending orders: the hint says so.
+    expect(screen.getByText(fr('stock.sourceOrderHint'))).toBeInTheDocument()
   })
 
-  it('uses a reserve for a made-to-order cart only when one is explicitly picked', async () => {
+  it('sells a bed from the chosen reserve as a pending order, and remembers the pick', async () => {
     useAppStore.setState({
       products: [ORDER_PRODUCT],
       variants: [ORDER_VARIANT],
       stockMovements: [],
+      linkedStock: [],
     })
     const user = userEvent.setup()
     render(
       <SaleSheet open productId={ORDER_PRODUCT.id} custom={false} onClose={vi.fn()} lang="fr" />,
     )
 
-    await user.click(screen.getByRole('button', { name: fr('stock.tab1') }))
-    // Never memorised: a made-to-order cart must not change the next sale default.
-    expect(localStorage.getItem(STOCK_SOURCE_KEY)).toBeNull()
+    expect(screen.getByRole('button', { name: fr('stock.tab1') })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    await user.click(screen.getByRole('button', { name: /Stock 2/ }))
+    // The picker is a per-device habit now, whatever the article's nature.
+    expect(localStorage.getItem(STOCK_SOURCE_KEY)).toBe('stock2')
 
     await user.click(screen.getByRole('button', { name: /VENDU/ }))
     await waitFor(() => expect(useAppStore.getState().sales).toHaveLength(1))
@@ -544,44 +560,54 @@ describe('SaleSheet reserve selector', () => {
     expect(snapshot.stockMovements).toHaveLength(1)
     expect(snapshot.stockMovements[0]).toMatchObject({
       variantId: ORDER_VARIANT.id,
-      stockId: 'stock1',
-      deltaQty: -1,
-      kind: 'vente',
+      stockId: 'stock2',
+      deltaQty: 1,
+      kind: 'commande',
       active: true,
     })
   })
 
-  it('gives a reserve only to the stock line of a mixed cart', async () => {
+  it('gives every catalogue line the reserve, and hides option counts with a bed in the cart', async () => {
     const user = userEvent.setup()
-    useAppStore.setState({
-      products: [STOCK_PRODUCT, ORDER_PRODUCT],
-      variants: [STOCK_VARIANT, ORDER_VARIANT],
-      stockMovements: [countedStock()],
-      linkedStock: [],
-    })
+    useStockCatalogue()
     renderStockProduct()
 
-    // Adding a made-to-order model keeps the cart on the two-reserve mode.
+    // Adding a made-to-order model keeps the same two-reserve picker.
     await user.click(screen.getByRole('button', { name: fr('sheet.addItem') }))
     await user.click(screen.getByRole('button', { name: /Lit Niva/ }))
-    expect(screen.queryByRole('button', { name: fr('stock.sourceNone') })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Sur commande/ })).not.toBeInTheDocument()
+
+    // The mattress count is known, but a bed makes a reserve total meaningless:
+    // « Stock 1 : 12 » would mix pieces and pending orders. No count at all.
+    expect(plain(screen.getByRole('button', { name: /Stock 1/ }).textContent ?? '').trim()).toBe(
+      fr('stock.tab1'),
+    )
+    expect(plain(screen.getByRole('button', { name: /Stock 2/ }).textContent ?? '').trim()).toBe(
+      fr('stock.tab2'),
+    )
 
     await user.click(screen.getByRole('button', { name: /Stock 2/ }))
     await user.click(screen.getByRole('button', { name: /VENDU/ }))
     await waitFor(() => expect(useAppStore.getState().sales).toHaveLength(1))
 
     const snapshot = await loadSnapshot()
-    // Only the stock line leaves a reserve; the made-to-order line consumes
-    // nothing, so a mixed cart can never decrement stock twice by accident.
-    expect(snapshot.stockMovements).toHaveLength(1)
-    expect(snapshot.stockMovements[0]).toMatchObject({
-      variantId: STOCK_VARIANT.id,
+    // Each catalogue line carries the reserve: the mattress leaves pieces, the
+    // bed enters the pending orders. Never both on one line.
+    expect(snapshot.stockMovements).toHaveLength(2)
+    const mattress = snapshot.stockMovements.find((row) => row.variantId === STOCK_VARIANT.id)
+    const bed = snapshot.stockMovements.find((row) => row.variantId === ORDER_VARIANT.id)
+    expect(mattress).toMatchObject({
       stockId: 'stock2',
       deltaQty: -1,
       kind: 'vente',
       active: true,
     })
-    expect(snapshot.stockMovements.some((row) => row.variantId === ORDER_VARIANT.id)).toBe(false)
+    expect(bed).toMatchObject({
+      stockId: 'stock2',
+      deltaQty: 1,
+      kind: 'commande',
+      active: true,
+    })
   })
 
   it('consumes no stock for a free sale', async () => {
@@ -595,3 +621,87 @@ describe('SaleSheet reserve selector', () => {
     expect((await loadSnapshot()).stockMovements).toHaveLength(0)
   })
 })
+
+describe('SaleSheet buyer fields for a pending bed', () => {
+  function useBedCatalogue(): void {
+    useAppStore.setState({
+      products: [ORDER_PRODUCT],
+      variants: [ORDER_VARIANT],
+      stockMovements: [],
+      linkedStock: [],
+    })
+  }
+
+  function renderBed() {
+    return render(
+      <SaleSheet open productId={ORDER_PRODUCT.id} custom={false} onClose={vi.fn()} lang="fr" />,
+    )
+  }
+
+  it('shows the optional buyer fields only when the cart holds a bed', () => {
+    useStockCatalogueForTest()
+    renderStockProduct()
+    // A mattress sale asks for nothing: the two fields belong to a bed.
+    expect(screen.queryByText(fr('sheet.clientName'), { exact: false })).not.toBeInTheDocument()
+    expect(screen.queryAllByRole('textbox')).toHaveLength(0)
+
+    cleanup()
+    useBedCatalogue()
+    renderBed()
+
+    expect(screen.getAllByRole('textbox')).toHaveLength(2)
+    const name = screen.getByText(fr('sheet.clientName'), { exact: false })
+    const phone = screen.getByText(fr('sheet.clientPhone'), { exact: false })
+    // Both are explicitly optional: the operator may sell now and ask later.
+    expect(name.textContent).toContain(fr('common.optional'))
+    expect(phone.textContent).toContain(fr('common.optional'))
+  })
+
+  it('never blocks a bed sale on empty buyer fields', async () => {
+    const user = userEvent.setup()
+    useBedCatalogue()
+    renderBed()
+
+    await user.click(screen.getByRole('button', { name: /VENDU/ }))
+    await waitFor(() => expect(useAppStore.getState().sales).toHaveLength(1))
+
+    const sale = (await loadSnapshot()).sales[0]
+    expect(sale).toMatchObject({ clientName: null, clientPhone: null })
+    expect((await loadSnapshot()).stockMovements[0]).toMatchObject({
+      variantId: ORDER_VARIANT.id,
+      kind: 'commande',
+      deltaQty: 1,
+    })
+  })
+
+  it('saves the typed buyer on a cash bed sale', async () => {
+    const user = userEvent.setup()
+    useBedCatalogue()
+    renderBed()
+
+    const [name, phone] = screen.getAllByRole('textbox')
+    if (!name || !phone) throw new Error('Buyer inputs missing')
+    await user.type(name, '  Ali  ')
+    await user.type(phone, '0550 11 22 33')
+
+    await user.click(screen.getByRole('button', { name: /VENDU/ }))
+    await waitFor(() => expect(useAppStore.getState().sales).toHaveLength(1))
+
+    // The name is trimmed before it reaches the sale; the phone is kept as typed.
+    const sale = (await loadSnapshot()).sales[0]
+    expect(sale).toMatchObject({ clientName: 'Ali', clientPhone: '0550 11 22 33' })
+    // Any cart holding a bed is an order from the start, cash-paid or not: one
+    // truth drives the Journal chip and the delivery action.
+    expect(sale?.orderState).toBe('ordered')
+  })
+})
+
+/** The catalogue used by the selector tests, without touching the database. */
+function useStockCatalogueForTest(): void {
+  useAppStore.setState({
+    products: [STOCK_PRODUCT, ORDER_PRODUCT],
+    variants: [STOCK_VARIANT, ORDER_VARIANT],
+    stockMovements: [countedStock()],
+    linkedStock: [],
+  })
+}

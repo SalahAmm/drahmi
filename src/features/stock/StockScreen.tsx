@@ -9,6 +9,7 @@ import { formatNumber, sizeText } from '@/domain/money'
 import {
   STOCK_IDS,
   cellOf,
+  pendingQtyOf,
   piecesOf,
   ruptureCount,
   uncountedCount,
@@ -28,12 +29,15 @@ import { quantityText, stockLabelKey } from './stock-ui'
 type CategoryFilter = 'all' | CategoryId
 
 interface ReserveSummary {
+  /** Physical pieces only: counted cells of the `En stock` assortment. */
   pieces: number
   ruptures: number
   uncounted: number
   counted: number
-  /** Counted cells of every kind (made-to-order included): 0 = unknown shelf. */
+  /** Counted `En stock` cells: 0 means the physical quantity is unknown. */
   known: number
+  /** Pending bed orders counted in this reserve (counted `commande` cells). */
+  onOrder: number
 }
 
 /** Products without a resolved variant list render no sizes, not a crash. */
@@ -44,11 +48,13 @@ const NO_VARIANTS: readonly Variant[] = []
  *
  * One reserve is shown at a time: its counted pieces, what is out of stock and
  * what has never been counted. **Every catalogue size is listed**, beds
- * included: a made-to-order size can still be physically on a shelf. An
- * uncounted size reads « Non compté » when it is normally stocked and
- * « Sur commande » when it is normally made to order; counting it puts it in
- * the ledger like any other. The « à compter » obligation stays limited to
- * `En stock` sizes. Nothing here is money and nothing here can block a sale:
+ * included. Mattresses are pieces: a counted cell is a real quantity, « Rupture »
+ * when it reaches zero, « Non compté » while it was never counted. Beds are
+ * counted in **pending orders**: a cell reads « N en commande » as soon as an
+ * order is known, « En commande » only while it was never counted and holds no
+ * known order — never a rupture, never an invented zero, and never in the
+ * physical-pieces hero. The « à compter » obligation stays limited
+ * to `En stock` sizes. Nothing here is money and nothing here can block a sale:
  * the screen only reads the ledger.
  */
 export function StockScreen() {
@@ -95,30 +101,45 @@ export function StockScreen() {
     () => variants.filter((variant) => variant.availability === 'stock'),
     [variants],
   )
+  /**
+   * Beds are not pieces on a shelf: a `commande` cell counts sold orders that
+   * have not been delivered yet. The two natures share the ledger but never the
+   * summary: pieces and ruptures describe the shelves, the order pill describes
+   * the beds.
+   */
+  const orderVariants = useMemo(
+    () => variants.filter((variant) => variant.availability === 'commande'),
+    [variants],
+  )
 
   const summary = useMemo(() => {
     const perStock: Record<StockId, ReserveSummary> = {
-      stock1: { pieces: 0, ruptures: 0, uncounted: 0, counted: 0, known: 0 },
-      stock2: { pieces: 0, ruptures: 0, uncounted: 0, counted: 0, known: 0 },
+      stock1: { pieces: 0, ruptures: 0, uncounted: 0, counted: 0, known: 0, onOrder: 0 },
+      stock2: { pieces: 0, ruptures: 0, uncounted: 0, counted: 0, known: 0, onOrder: 0 },
     }
     for (const id of STOCK_IDS) {
       const missing = uncountedCount(stockIndex, inventoryVariants, id)
       let known = 0
-      for (const variant of variants) {
+      for (const variant of inventoryVariants) {
         if (cellOf(stockIndex, variant.id, id).counted) known += 1
       }
+      let onOrder = 0
+      for (const variant of orderVariants) {
+        // A work queue, not a shelf: every active pending order counts, even
+        // one sold before the operator's starting count.
+        onOrder += Math.max(0, pendingQtyOf(stockIndex, variant.id, id).qty)
+      }
       perStock[id] = {
-        // The hero and the ruptures cover every counted cell, made-to-order
-        // included: if it was counted, it is really on the shelf.
-        pieces: piecesOf(stockIndex, variants, id),
-        ruptures: ruptureCount(stockIndex, variants, id),
+        pieces: piecesOf(stockIndex, inventoryVariants, id),
+        ruptures: ruptureCount(stockIndex, inventoryVariants, id),
         uncounted: missing,
         counted: inventoryVariants.length - missing,
         known,
+        onOrder,
       }
     }
     return perStock
-  }, [stockIndex, variants, inventoryVariants])
+  }, [stockIndex, inventoryVariants, orderVariants])
 
   const stockProducts = useMemo(() => {
     const scoped =
@@ -235,12 +256,16 @@ export function StockScreen() {
         uncounted={current.uncounted}
         counted={current.counted}
         known={current.known}
+        onOrder={current.onOrder}
         total={totalStockVariants}
       />
 
       {!anyCounted && (
         <div data-stock-empty="" className="rounded-[1.5rem] bg-card shadow-card">
-          <EmptyState title={t('stock.emptyTitle')} body={t('stock.emptyBody')} className="py-8" />
+          <EmptyState title={t('stock.emptyTitle')} body={t('stock.emptyBody')} className="pb-3" />
+          <p className="px-6 pb-8 text-center text-caption leading-snug text-muted-foreground">
+            {t('stock.bedsHint')}
+          </p>
         </div>
       )}
 
@@ -287,14 +312,15 @@ export function StockScreen() {
 }
 
 /**
- * The reserve at a glance: its hero number of pieces (every counted cell,
- * made-to-order included), the two states that need the operator's eyes
+ * The reserve at a glance: its hero number of **physical pieces** (counted
+ * `En stock` cells only), the two states that need the operator's eyes
  * (« Rupture », « à compter ») and how much of the normal assortment has
- * actually been counted. The progress bar only measures `En stock` sizes — a
- * counted bed adds pieces but never moves the inventory obligation.
+ * actually been counted.
  *
- * Ink for the number, amber only when a rupture deserves attention — never
- * crimson: a quantity is not money lost.
+ * Beds are counted in pending orders, not in pieces: their pending total is a
+ * neutral pill (« N en commande ») and never enters the pieces hero, the
+ * ruptures or the inventory progress. Ink for the number, amber only when a
+ * shortfall deserves attention — never crimson: a quantity is not money lost.
  */
 function StockSummaryCard({
   label,
@@ -303,6 +329,7 @@ function StockSummaryCard({
   uncounted,
   counted,
   known,
+  onOrder,
   total,
 }: {
   label: string
@@ -311,13 +338,14 @@ function StockSummaryCard({
   uncounted: number
   counted: number
   known: number
+  onOrder: number
   total: number
 }) {
   const { t } = useI18n()
   const ratio = total > 0 ? counted / total : 0
   // An uncounted reserve has no known quantity: showing "0 pièces" would be a
-  // lie the operator could act on. "Known" counts every counted cell, including
-  // a made-to-order size put on a shelf.
+  // lie the operator could act on. Only a counted `En stock` cell proves the
+  // physical quantity is known.
   const unknown = known === 0
 
   return (
@@ -349,6 +377,13 @@ function StockSummaryCard({
       )}
 
       <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-hairline pt-3">
+        {/* A bed's pending total never reads as a rupture: it is a work queue,
+            not a shelf. */}
+        {onOrder > 0 && (
+          <span className="inline-flex items-center rounded-full bg-secondary px-3 py-1.5 text-[0.6875rem] font-semibold text-foreground">
+            {t('stock.onOrderTotal', { n: quantityText(onOrder) })}
+          </span>
+        )}
         {!unknown && (
           <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary px-3 py-1.5 text-[0.6875rem] font-semibold text-muted-foreground">
             {t('stock.rupture')}
@@ -380,10 +415,11 @@ function StockSummaryCard({
 }
 
 /**
- * One model and its tracked sizes. Each size is a readable chip — a quantity,
- * « Rupture » or « Non compté » — and tapping it opens that size's sheet. A
- * size that has never been counted keeps its own dashed, fully written state:
- * it is a fact the operator must see, not a disabled row.
+ * One model and its tracked sizes. Each size is a readable chip — a physical
+ * quantity, « Rupture », « Non compté » for a mattress, « N en commande » or
+ * « En commande » for a bed — and tapping it opens that size's sheet. A size
+ * that was never counted keeps its own fully written state: it is a fact the
+ * operator must see, not a disabled row.
  */
 const ModelCard = memo(function ModelCard({
   product,
@@ -423,24 +459,37 @@ const ModelCard = memo(function ModelCard({
         {variants.map((variant) => {
           const cell = cellOf(stockIndex, variant.id, stockId)
           const madeToOrder = variant.availability === 'commande'
-          // A counted cell always wins: it is merchandise really on a shelf. An
-          // uncounted size is either an inventory gap (« Non compté ») or a
-          // made-to-order size that simply is not stocked (« Sur commande »).
-          const state = cell.counted
-            ? cell.qty > 0
-              ? 'available'
-              : cell.qty < 0
-                ? 'deficit'
-                : 'rupture'
-            : madeToOrder
-              ? 'order'
+          // Bed cells are a work queue, not a shelf: their truth is the unnamed
+          // starting count plus every active pending order, whatever its date.
+          const pending = madeToOrder ? pendingQtyOf(stockIndex, variant.id, stockId) : null
+          const pendingQty = pending ? Math.max(0, pending.qty) : 0
+          // A bed is never a piece on a shelf: it never reads « Rupture » and
+          // never shows an invented 0. Both bed states stay in one muted,
+          // neutral visual family.
+          const state = madeToOrder
+            ? 'order'
+            : cell.counted
+              ? cell.qty > 0
+                ? 'available'
+                : cell.qty < 0
+                  ? 'deficit'
+                  : 'rupture'
               : 'uncounted'
+          // Only a counted bed cell shows its quantity: an uncounted one says
+          // « En commande » instead of inventing a verified number.
+          const showsPendingQty = madeToOrder && pending?.counted === true
           return (
             <button
               key={variant.id}
               type="button"
               data-stock-quantity={
-                cell.counted ? String(cell.qty) : madeToOrder ? 'order' : 'uncounted'
+                madeToOrder
+                  ? showsPendingQty
+                    ? String(pendingQty)
+                    : 'commande'
+                  : cell.counted
+                    ? String(cell.qty)
+                    : 'uncounted'
               }
               onClick={() => onOpen(variant.id, stockId)}
               className={cn(
@@ -449,7 +498,7 @@ const ModelCard = memo(function ModelCard({
                 state === 'deficit' && 'bg-capital-soft',
                 state === 'uncounted' &&
                   'border border-dashed border-muted-foreground/30 bg-transparent',
-                state === 'order' && 'bg-secondary/40',
+                state === 'order' && 'bg-secondary/50',
               )}
             >
               <span
@@ -460,18 +509,24 @@ const ModelCard = memo(function ModelCard({
               </span>
               <span
                 className={cn(
-                  'max-w-full text-[0.75rem] leading-tight tabular-nums',
+                  'max-w-full leading-tight tabular-nums',
+                  state === 'order' ? 'text-[0.6875rem]' : 'text-[0.75rem]',
                   state === 'available' && 'font-bold text-foreground',
                   (state === 'rupture' || state === 'uncounted') &&
                     'font-semibold text-muted-foreground',
                   state === 'deficit' && 'font-bold text-capital',
-                  state === 'order' && 'font-medium text-muted-foreground',
+                  state === 'order' &&
+                    (showsPendingQty
+                      ? 'font-semibold text-foreground'
+                      : 'font-medium text-muted-foreground'),
                 )}
               >
                 {state === 'uncounted'
                   ? t('stock.notCounted')
                   : state === 'order'
-                    ? t('sell.surCommande')
+                    ? showsPendingQty
+                      ? t('stock.onOrder', { n: quantityText(pendingQty) })
+                      : t('stock.onOrderShort')
                     : state === 'available'
                       ? formatNumber(cell.qty)
                       : t('stock.rupture')}

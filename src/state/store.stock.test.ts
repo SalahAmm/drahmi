@@ -47,9 +47,11 @@ vi.mock('@/data/adapter', async (importOriginal) => {
 })
 
 import { adapter, type RemoteSnapshot } from '@/data/adapter'
+import { resetMonotonicClock } from '@/data/clock'
 import { getDb, SETTINGS_KEY } from '@/data/db'
 import { createSale } from '@/data/repo'
 import { CATALOGUE_VERSION, DEFAULT_SETTINGS } from '@/data/seed'
+import { businessDateOf } from '@/domain/dates'
 import { stockQtyOf } from '@/domain/stock'
 import type {
   NewSaleInput,
@@ -77,14 +79,18 @@ const PRODUCT: Product = {
   updatedAt: '2026-01-01T00:00:00.000Z',
 }
 
-function variant(id: string, sortOrder: number): Variant {
+function variant(
+  id: string,
+  sortOrder: number,
+  availability: Variant['availability'] = 'stock',
+): Variant {
   return {
     id,
     productId: PRODUCT.id,
     sizeLabel: sortOrder === 0 ? '160×190' : '180×200',
     sellPriceDa: 38_000,
     costPriceDa: 28_000,
-    availability: 'stock',
+    availability,
     isDefault: sortOrder === 0,
     sortOrder,
     updatedAt: '2026-01-01T00:00:00.000Z',
@@ -93,6 +99,8 @@ function variant(id: string, sortOrder: number): Variant {
 
 const VARIANT_A = variant('variant-a', 0)
 const VARIANT_B = variant('variant-b', 1)
+/** A bed: a sale enters a pending order instead of taking pieces out. */
+const BED_VARIANT = variant('variant-bed', 2, 'commande')
 
 function mirrorMovement(patch: Partial<StockMovement> = {}): StockMovement {
   return {
@@ -167,6 +175,21 @@ function saleInput(): NewSaleInput {
   }
 }
 
+/** A bed sale: one pending order in Stock 2. */
+function bedSaleInput(): NewSaleInput {
+  const input = saleInput()
+  input.lines = [
+    {
+      ...input.lines[0]!,
+      variantId: BED_VARIANT.id,
+      sizeLabel: BED_VARIANT.sizeLabel,
+      stockId: 'stock2',
+    },
+  ]
+  input.orderState = 'ordered'
+  return input
+}
+
 async function clearDatabase(): Promise<void> {
   const db = await getDb()
   const tx = db.transaction(
@@ -207,6 +230,7 @@ async function seedCatalogue(): Promise<void> {
   tx.objectStore('products').put(PRODUCT)
   tx.objectStore('variants').put(VARIANT_A)
   tx.objectStore('variants').put(VARIANT_B)
+  tx.objectStore('variants').put(BED_VARIANT)
   tx.objectStore('settings').put(settings, SETTINGS_KEY)
   await tx.done
 }
@@ -510,6 +534,62 @@ describe('the linked shop device cannot write the stock', () => {
     ).rejects.toThrow(/boutique propriétaire/)
 
     expect(await (await getDb()).count('stockMovements')).toBe(0)
+  })
+})
+
+describe('markSaleDelivered', () => {
+  async function createBedSale(): Promise<string> {
+    const saleId = await createSale(bedSaleInput(), settings)
+    await useAppStore.getState().refresh()
+    return saleId
+  }
+
+  it('marks the sale delivered and releases the pending order, exactly once', async () => {
+    const saleId = await createBedSale()
+    expect(
+      useAppStore.getState().stockMovements.find((row) => row.saleId === saleId),
+    ).toMatchObject({ kind: 'commande', active: true })
+
+    await useAppStore.getState().markSaleDelivered(saleId)
+
+    const state = useAppStore.getState()
+    const sale = state.sales.find((item) => item.id === saleId)
+    expect(sale?.orderState).toBe('delivered')
+    expect(sale?.deliveryDate).toBe(businessDateOf(new Date(), settings.dayStartHour))
+    expect(state.stockMovements.filter((row) => row.saleId === saleId)).toEqual([
+      expect.objectContaining({
+        kind: 'commande',
+        active: false,
+        deactivatedBy: 'delivered',
+      }),
+    ])
+
+    // A second tap on « Marquer livré » writes nothing and re-dates nothing.
+    const updatedAt = sale?.updatedAt
+    await useAppStore.getState().markSaleDelivered(saleId)
+    const again = useAppStore.getState()
+    expect(again.sales.find((item) => item.id === saleId)?.updatedAt).toBe(updatedAt)
+    expect(again.stockMovements.filter((row) => row.saleId === saleId)).toHaveLength(1)
+    expect(await (await getDb()).count('stockMovements')).toBe(1)
+  })
+
+  it('dates the delivery on the shop day boundary carried by the settings', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      // 01:30 with a 03:00 shop day start: the delivery belongs to yesterday.
+      vi.setSystemTime(new Date(2026, 2, 10, 1, 30, 0))
+      resetMonotonicClock()
+      const saleId = await createBedSale()
+      // Set after the refresh: `reload` reads the day start from the settings row.
+      useAppStore.setState({ settings: { ...settings, dayStartHour: 3 } })
+
+      await useAppStore.getState().markSaleDelivered(saleId)
+
+      const sale = useAppStore.getState().sales.find((item) => item.id === saleId)
+      expect(sale?.deliveryDate).toBe('2026-03-09')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

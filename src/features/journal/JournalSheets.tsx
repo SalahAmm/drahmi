@@ -14,7 +14,7 @@ import {
   DrawerTitle,
 } from '@/components/ui/drawer'
 import { toastManager } from '@/components/ui/toast'
-import { formatTime, todayKey } from '@/domain/dates'
+import { formatTime } from '@/domain/dates'
 import { buildSaleViews, voidSaleBlock } from '@/domain/metrics'
 import { digitsToAmount, formatDa, formatPct, sizeText } from '@/domain/money'
 import type { MovementCategory, SaleView, StockId } from '@/domain/types'
@@ -330,9 +330,9 @@ export function SaleDetailSheet({
   const setLineCost = useAppStore((state) => state.setLineCost)
   const updateLine = useAppStore((state) => state.updateLine)
   const updateSale = useAppStore((state) => state.updateSale)
+  const markSaleDelivered = useAppStore((state) => state.markSaleDelivered)
   const cancelSale = useAppStore((state) => state.cancelSale)
   const restoreVoidedSale = useAppStore((state) => state.restoreVoidedSale)
-  const settings = useAppStore((state) => state.settings)
   const { voidSale, busy: voidBusy } = useVoidSale()
 
   const view = useMemo<SaleView | undefined>(() => {
@@ -364,6 +364,19 @@ export function SaleDetailSheet({
     ],
     [t],
   )
+  /**
+   * A bed sale holds a live `commande` impact until it is delivered: even a
+   * cash-paid bed still has to leave the pending orders, so the delivery action
+   * must not depend on `orderState` alone (a cash bed carries none).
+   */
+  const hasPendingBedOrder = useMemo(() => {
+    if (!view) return false
+    return view.lines.some((line) =>
+      stockMovements.some(
+        (movement) => movement.id === line.id && movement.kind === 'commande' && movement.active,
+      ),
+    )
+  }, [view, stockMovements])
 
   useEffect(() => {
     if (open) {
@@ -407,22 +420,21 @@ export function SaleDetailSheet({
     ? stockMovements.find((movement) => movement.id === firstLine.id)
     : undefined
   // A discreet caption only, no quantity: the owner and the vendeur both read
-  // which reserve the goods came out of.
+  // where the goods stand. A bed was never taken from a shelf: it entered the
+  // reserve as a pending order.
   const saleFrom = firstLineMovement
-    ? t('stock.saleFrom', {
+    ? t(firstLineMovement.kind === 'commande' ? 'stock.saleOrderFrom' : 'stock.saleFrom', {
         stock: t(firstLineMovement.stockId === 'stock1' ? 'stock.tab1' : 'stock.tab2'),
       })
     : null
   /**
-   * A line sold `Sur Commande` never had a stock impact: exchanging it for a
-   * `stock` size creates one, so the reserve has to be chosen. A line that
-   * already moves stock keeps its original reserve.
+   * A line that never had a stock impact (sold before the ledger, or a free
+   * line) must pick its reserve when it is exchanged: the new impact can be a
+   * mattress (`vente`) or a bed (`commande`), so the choice is needed for both
+   * natures. A line that already moves stock keeps its original reserve.
    */
   const exchangeTakesStock =
-    firstLine !== undefined &&
-    exchangeVariant !== undefined &&
-    firstLineMovement === undefined &&
-    exchangeVariant.availability === 'stock'
+    firstLine !== undefined && exchangeVariant !== undefined && firstLineMovement === undefined
   // A live sale may still be undeletable: a loss or a line sold under its cost
   // keeps the refund flow, so profit is never quietly hidden.
   const deleteBlocked = voidSaleBlock(view)
@@ -487,8 +499,15 @@ export function SaleDetailSheet({
       })
     }
     const trace = `Échange ${firstLine.sizeLabel} → ${exchangeVariant.sizeLabel}`
+    const nextOrderState =
+      exchangeVariant.availability === 'commande' && view.sale.orderState == null
+        ? 'ordered'
+        : undefined
     await updateSale(view.sale.id, {
       note: [view.sale.note, trace].filter(Boolean).join(' · '),
+      // Exchanging a legacy line into a bed creates a pending order: the sale
+      // must read as a commande in the Journal, like any other bed sale.
+      ...(nextOrderState ? { orderState: nextOrderState } : {}),
     })
     toastManager.add({ title: t('journal.exchangeDone'), type: 'success' })
     setBusy(false)
@@ -728,22 +747,24 @@ export function SaleDetailSheet({
                 )}
               </AnimatePresence>
 
-              {view.sale.orderState && view.sale.orderState !== 'delivered' && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    void updateSale(view.sale.id, {
-                      orderState: 'delivered',
-                      deliveryDate: todayKey(settings.dayStartHour),
-                    })
-                  }
-                  className="h-12 w-full rounded-xl bg-secondary text-caption font-semibold text-foreground"
-                >
-                  {t('journal.markDelivered')}
-                </button>
-              )}
+              {view.sale.orderState !== 'delivered' &&
+                (view.sale.orderState != null || hasPendingBedOrder) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void markSaleDelivered(view.sale.id).catch(() => {
+                        toastManager.add({ title: t('toast.error'), type: 'error' })
+                      })
+                    }
+                    className="h-12 w-full rounded-xl bg-secondary text-caption font-semibold text-foreground"
+                  >
+                    {t('journal.markDelivered')}
+                  </button>
+                )}
 
-              {productVariants.length > 1 && (
+              {/* A delivered ticket is closed: an exchange after delivery would
+                  create an order nobody can mark delivered again. */}
+              {productVariants.length > 1 && view.sale.orderState !== 'delivered' && (
                 <button
                   type="button"
                   onClick={() => setPanel(panel === 'exchange' ? null : 'exchange')}
@@ -754,7 +775,7 @@ export function SaleDetailSheet({
               )}
 
               <AnimatePresence initial={false}>
-                {panel === 'exchange' && (
+                {panel === 'exchange' && view.sale.orderState !== 'delivered' && (
                   <AnimatePresencePanel>
                     <p className="text-caption font-semibold">{t('sheet.newSize')}</p>
                     <div className="flex flex-wrap gap-2">

@@ -2,9 +2,17 @@ import { useMemo } from 'react'
 
 import { buildSaleViews, computeMetrics, computeTop, type PeriodMetrics } from '@/domain/metrics'
 import { addDays, previousRange, rangeFor } from '@/domain/dates'
-import { buildStockIndex, type StockIndex } from '@/domain/stock'
-import type { Period } from '@/domain/types'
+import {
+  buildStockIndex,
+  namedPendingQty,
+  pendingOrders,
+  pendingQtyOf,
+  type BedOrder,
+  type StockIndex,
+} from '@/domain/stock'
+import type { Period, StockId } from '@/domain/types'
 import { useAppStore } from '@/state/store'
+import { useLinkedShopStore } from '@/state/linked-shop'
 
 export function useSaleViews() {
   const sales = useAppStore((state) => state.sales)
@@ -62,4 +70,56 @@ export function useStockIndex(): StockIndex {
   const linkedStock = useAppStore((state) => state.linkedStock)
 
   return useMemo(() => buildStockIndex(stockMovements, linkedStock), [stockMovements, linkedStock])
+}
+
+/**
+ * Pending bed orders of one cell, joined to their buyer.
+ *
+ * Pure projection: no IndexedDB read, no query. The linked shop's orders are
+ * included (their buyer is read from the read-only linked snapshot when the
+ * window covers it) so the owner sees the whole shared stock. `pendingQty` is
+ * the displayed quantity (nameless baseline + active orders, clamped at zero);
+ * `unnamedQty` is the part the operator entered as a starting count.
+ */
+export function useBedOrders(
+  variantId: string | null,
+  stockId: StockId,
+): {
+  orders: BedOrder[]
+  namedQty: number
+  unnamedQty: number
+  pendingQty: number
+  counted: boolean
+} {
+  const index = useStockIndex()
+  const ownMovements = useAppStore((state) => state.stockMovements)
+  const linkedMovements = useAppStore((state) => state.linkedStock)
+  const lines = useAppStore((state) => state.lines)
+  const sales = useAppStore((state) => state.sales)
+  const linkedSnapshot = useLinkedShopStore((state) => state.snapshot)
+
+  return useMemo(() => {
+    if (!variantId) {
+      return { orders: [], namedQty: 0, unnamedQty: 0, pendingQty: 0, counted: false }
+    }
+    const own = pendingOrders(ownMovements, variantId, stockId, lines, sales, 'own')
+    const linked = pendingOrders(
+      linkedMovements,
+      variantId,
+      stockId,
+      linkedSnapshot?.lines ?? [],
+      linkedSnapshot?.sales ?? [],
+      'linked',
+    )
+    const orders = [...own, ...linked].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    const namedQty = namedPendingQty(orders)
+    const pending = pendingQtyOf(index, variantId, stockId)
+    return {
+      orders,
+      namedQty,
+      unnamedQty: Math.max(0, pending.qty - namedQty),
+      pendingQty: Math.max(0, pending.qty),
+      counted: pending.counted,
+    }
+  }, [index, ownMovements, linkedMovements, lines, sales, linkedSnapshot, variantId, stockId])
 }

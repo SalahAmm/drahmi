@@ -66,18 +66,57 @@ describe('i18n', () => {
     expect(translate('fr', 'stock.notCounted')).toBe('Non compté')
 
     // Both counters share the same reserve vocabulary and the same sentences.
-    expect(translate('fr', 'stock.source')).toBe('Prendre de')
-    expect(translate('ar', 'stock.source')).toBe('من')
+    expect(translate('fr', 'stock.source')).toBe('Quel stock ?')
+    expect(translate('ar', 'stock.source')).toBe('أي مخزن؟')
+    expect(translate('fr', 'stock.sourceHint')).toBe('D’où sort la marchandise ?')
+    expect(translate('fr', 'stock.sourceOrderHint')).toBe('Sera ajouté en commande à ce stock')
+    expect(translate('ar', 'stock.sourceOrderHint')).toBe('ستُضاف إلى هذا المخزن كطلب')
     expect(translate('fr', 'stock.saleFrom', { stock: 'Stock 2' })).toBe('Pris de Stock 2')
     expect(translate('ar', 'stock.saleFrom', { stock: 'المخزن 2' })).toBe('من المخزن 2')
     // A transfer read from its destination names the reserve it came from.
     expect(translate('fr', 'stock.moveFrom', { stock: 'Stock 2' })).toBe('Depuis Stock 2')
     expect(translate('ar', 'stock.moveFrom', { stock: 'المخزن 2' })).toBe('من المخزن 2')
-    // The made-to-order source is a first-class option, never a missing label.
-    expect(translate('fr', 'stock.sourceNone')).toBe('Sur commande')
-    expect(translate('ar', 'stock.sourceNone')).toBe('حسب الطلب')
-    expect(translate('fr', 'stock.sourceNoneHint')).toBe('Pas encore dans le stock')
-    expect(translate('ar', 'stock.sourceNoneHint')).toBe('ليس في المخزون بعد')
+    // The made-to-order source is no longer an option: a bed enters a reserve.
+    {
+      const removed = (key: string): string => translate('fr', key as I18nKey)
+      expect(removed('stock.sourceNone')).toBeUndefined()
+      expect(removed('stock.sourceNoneHint')).toBeUndefined()
+      expect(translate('ar', 'stock.sourceNone' as I18nKey)).toBeUndefined()
+      expect(translate('ar', 'stock.sourceNoneHint' as I18nKey)).toBeUndefined()
+    }
+    expect(translate('fr', 'stock.saleOrderFrom', { stock: 'Stock 2' })).toBe(
+      'En commande — Stock 2',
+    )
+    expect(translate('ar', 'stock.saleOrderFrom', { stock: 'المخزن 2' })).toBe(
+      'في الطلب — المخزن 2',
+    )
+    // The pending-order vocabulary: a count, a buyer and a delivery reason.
+    expect(translate('fr', 'stock.commande')).toBe('Commande')
+    expect(translate('ar', 'stock.commande')).toBe('طلب')
+    expect(translate('fr', 'stock.deliveredTag')).toBe('Livrée')
+    expect(translate('ar', 'stock.deliveredTag')).toBe('سُلّم')
+    expect(translate('fr', 'stock.onOrder', { n: '3' })).toBe('3 en commande')
+    expect(translate('ar', 'stock.onOrder', { n: '3' })).toBe('3 في الطلب')
+    expect(translate('fr', 'stock.onOrderShort')).toBe('En commande')
+    expect(translate('ar', 'stock.onOrderShort')).toBe('حسب الطلب')
+    expect(translate('fr', 'stock.onOrderTotal', { n: '3' })).toBe('3 en commande')
+    expect(translate('fr', 'stock.ordersTitle')).toBe('Commandes en attente')
+    expect(translate('ar', 'stock.ordersTitle')).toBe('طلبات قيد الانتظار')
+    expect(translate('fr', 'stock.orderNoName')).toBe('Sans nom')
+    expect(translate('fr', 'stock.orderBaseline', { n: '2' })).toBe('2 sans nom (comptage initial)')
+    expect(translate('ar', 'stock.orderBaseline', { n: '2' })).toBe('2 بدون اسم (جرد أولي)')
+    expect(translate('fr', 'stock.orderSheetHint')).toBe(
+      'Commandes déjà vendues, pas encore livrées',
+    )
+    expect(translate('fr', 'stock.bedsHint')).toBe('Les lits se comptent en commandes non livrées.')
+    expect(translate('fr', 'stock.orderLinkedShop')).toBe('Boutique 2')
+    expect(translate('ar', 'stock.orderLinkedShop')).toBe('المحل 2')
+    expect(translate('fr', 'stock.orderLinkedHint')).toBe(
+      'Livraison à marquer depuis l’app de la Boutique 2.',
+    )
+    expect(translate('fr', 'stock.orderStateOrdered')).toBe('Commandé')
+    expect(translate('fr', 'stock.orderStateWorkshop')).toBe('Atelier')
+    expect(translate('fr', 'stock.orderStateReady')).toBe('Prêt')
     // The hero number sits right above this caption: the label is the bare unit,
     // singular or plural, so the number is never repeated or lost.
     expect(translate('fr', 'stock.pieces')).toBe('pièces')
@@ -99,6 +138,14 @@ describe('i18n', () => {
       'stock.emptyTitle',
       'stock.emptyBody',
       'stock.moveNeedsCount',
+      'stock.orderNoName',
+      'stock.commande',
+      'stock.deliveredTag',
+      'stock.sourceOrderHint',
+      'stock.ordersTitle',
+      'stock.orderSheetHint',
+      'stock.bedsHint',
+      'stock.orderLinkedHint',
     ] as const) {
       expect(translate('ar', key)).not.toMatch(/[A-Za-z]/)
     }

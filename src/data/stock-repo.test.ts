@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { businessDateOf, todayKey } from '@/domain/dates'
 import {
@@ -9,7 +9,7 @@ import {
   expectedDrawer,
   type PeriodMetrics,
 } from '@/domain/metrics'
-import { buildStockIndex, isCounted, stockQtyOf } from '@/domain/stock'
+import { buildStockIndex, isCounted, pendingQtyOf, stockQtyOf } from '@/domain/stock'
 import type {
   NewSaleInput,
   NewSaleLineInput,
@@ -19,11 +19,13 @@ import type {
   Variant,
 } from '@/domain/types'
 
+import { resetMonotonicClock } from './clock'
 import { getDb } from './db'
 import {
   cancelSale,
   countStock,
   createSale,
+  deliverSale,
   exportBackup,
   importBackup,
   loadSnapshot,
@@ -167,6 +169,25 @@ async function ownLedger(): Promise<StockMovement[]> {
   return db.getAll('stockMovements')
 }
 
+/** The bed work queue of one cell, read through the domain projection. */
+function pendingOf(
+  rows: readonly StockMovement[],
+  variantId = 'variant-order',
+  stockId: 'stock1' | 'stock2' = 'stock1',
+): { qty: number; counted: boolean } {
+  return pendingQtyOf(buildStockIndex(rows), variantId, stockId)
+}
+
+/** The same queue as the screens read it: own ledger plus the linked mirror. */
+async function pendingWithMirror(
+  variantId = 'variant-order',
+  stockId: 'stock1' | 'stock2' = 'stock1',
+): Promise<{ qty: number; counted: boolean }> {
+  const db = await getDb()
+  const [own, linked] = await Promise.all([db.getAll('stockMovements'), db.getAll('linkedStock')])
+  return pendingQtyOf(buildStockIndex(own, linked), variantId, stockId)
+}
+
 async function mirrorRow(patch: Partial<StockMovement> = {}): Promise<StockMovement> {
   const row: StockMovement = {
     id: 'mirror-1',
@@ -278,8 +299,8 @@ describe('sale stock impact', () => {
         lines: [
           // A legacy/absolute sale path: no reserve named.
           saleLine('variant-160'),
-          // A `Sur Commande` size with `null` reserve: the catalogue label is a
-          // sales mode, so this line simply has no provenance, not "no stock".
+          // A bed with `null` reserve: the sale is saved but nothing enters the
+          // pending queue — the repository never guesses a reserve for a line.
           saleLine('variant-order', { stockId: null }),
         ],
       }),
@@ -290,9 +311,9 @@ describe('sale stock impact', () => {
     expect(await queuedStockRows()).toHaveLength(0)
   })
 
-  it('tracks a made-to-order size sold from a reserve, through delete and restore', async () => {
-    // The operator sold a bed that had arrived early: the `commande` label does
-    // not stop it from leaving Stock 2.
+  it('enters a made-to-order size as a pending order, through delete and restore', async () => {
+    // A bed is not a piece on a shelf: the sale creates a **pending order**
+    // (`commande`, positive) that leaves the queue only when it is delivered.
     const saleId = await createSale(
       saleInput({
         lines: [saleLine('variant-order', { stockId: 'stock2' })],
@@ -305,23 +326,37 @@ describe('sale stock impact', () => {
     expect(afterSale[0]).toMatchObject({
       stockId: 'stock2',
       variantId: 'variant-order',
-      deltaQty: -1,
-      kind: 'vente',
+      deltaQty: 1,
+      kind: 'commande',
       active: true,
     })
-    // A live sale has no close reason (absent is the same as null on read).
+    // A live order has no close reason (absent is the same as null on read).
     expect(afterSale[0]?.deactivatedBy ?? null).toBeNull()
-    expect(stockQtyOf(afterSale, 'variant-order', 'stock2')).toBe(-1)
+    expect(pendingOf(afterSale, 'variant-order', 'stock2')).toEqual({ qty: 1, counted: false })
 
-    // A data-entry deletion closes the impact with a restorable reason…
+    // A data-entry deletion releases the pending order with a restorable reason…
     await voidMistakenSale(saleId)
     expect((await ownLedger())[0]).toMatchObject({ active: false, deactivatedBy: 'cancel' })
-    expect(stockQtyOf(await ownLedger(), 'variant-order', 'stock2')).toBe(0)
+    expect(pendingOf(await ownLedger(), 'variant-order', 'stock2').qty).toBe(0)
 
-    // …and restoring the sale re-opens it, exactly once.
+    // …and restoring the sale puts the order back, exactly once.
     await restoreVoidedSale(saleId)
     expect((await ownLedger())[0]).toMatchObject({ active: true, deactivatedBy: null })
-    expect(stockQtyOf(await ownLedger(), 'variant-order', 'stock2')).toBe(-1)
+    expect(pendingOf(await ownLedger(), 'variant-order', 'stock2').qty).toBe(1)
+  })
+
+  it('writes no impact for an unknown catalogue variant', async () => {
+    await createSale(
+      saleInput({
+        lines: [saleLine('variant-ghost', { stockId: 'stock1' })],
+      }),
+      settings,
+    )
+
+    // The variant is no longer in the catalogue: the sale is saved (a sale never
+    // blocks) but the ledger cannot attribute a quantity to a nature.
+    expect(await ownLedger()).toHaveLength(0)
+    expect(await queuedStockRows()).toHaveLength(0)
   })
 
   it('never blocks a sale because a reserve is empty or was never counted', async () => {
@@ -522,7 +557,7 @@ describe('cancellation and mistake deletion', () => {
     expect(snapshot.stockMovements.find((row) => row.saleId === saleId)?.active).toBe(false)
   })
 
-  it('keeps an exchanged Sur Commande impact inactive through void and restore', async () => {
+  it('rewrites a stock impact into a commande on an exchange to a made-to-order size', async () => {
     const saleId = await createSale(
       saleInput({ lines: [saleLine('variant-160', { stockId: 'stock1' })] }),
       settings,
@@ -531,7 +566,7 @@ describe('cancellation and mistake deletion', () => {
     if (!line) throw new Error('Sale line missing')
 
     // The operator exchanges the stocked size for a made-to-order one: the
-    // impact stops counting but stays attached to the line.
+    // impact stops being a physical piece and becomes a pending order.
     await updateLine(line.id, {
       variantId: 'variant-order',
       sizeLabel: 'Sur mesure',
@@ -539,23 +574,32 @@ describe('cancellation and mistake deletion', () => {
     })
     expect((await ownLedger()).find((row) => row.id === line.id)).toMatchObject({
       variantId: 'variant-order',
-      active: false,
+      kind: 'commande',
+      deltaQty: 1,
+      active: true,
+      deactivatedBy: null,
     })
+    expect(pendingOf(await ownLedger()).qty).toBe(1)
+    // The old size already got its piece back; the new size holds an order.
+    expect(stockQtyOf(await ownLedger(), 'variant-160', 'stock1')).toBe(0)
 
+    // A mistake deletion releases the pending order, a restore brings it back:
+    // the exchange is not a permanent release any more.
     await voidMistakenSale(saleId)
-    await restoreVoidedSale(saleId)
-
-    // Restoring the sale must not resurrect an impact on a `commande` size: the
-    // exchange already released it, so the row keeps its reason and stays inert.
-    const ledger = await ownLedger()
-    expect(ledger.find((row) => row.id === line.id)).toMatchObject({
+    expect((await ownLedger()).find((row) => row.id === line.id)).toMatchObject({
       active: false,
-      deactivatedBy: 'exchange',
+      deactivatedBy: 'cancel',
+      kind: 'commande',
     })
-    expect(stockQtyOf(ledger, 'variant-order', 'stock1')).toBe(0)
-    // The old size already got its piece back when the exchange happened: the
-    // restore must not return it a second time.
-    expect(stockQtyOf(ledger, 'variant-160', 'stock1')).toBe(0)
+    expect(pendingOf(await ownLedger()).qty).toBe(0)
+
+    await restoreVoidedSale(saleId)
+    expect((await ownLedger()).find((row) => row.id === line.id)).toMatchObject({
+      active: true,
+      deactivatedBy: null,
+      kind: 'commande',
+    })
+    expect(pendingOf(await ownLedger()).qty).toBe(1)
   })
 })
 
@@ -606,7 +650,7 @@ describe('a size exchange keeps the impact in phase', () => {
     expect(stockQtyOf(await ownLedger(), 'variant-160', 'stock1')).toBe(-3)
   })
 
-  it('deactivates the impact when the exchange goes back to Sur Commande', async () => {
+  it('rewrites the kind and the sign when the exchange goes back to Sur Commande', async () => {
     const { line } = await soldLine('variant-160', 'stock1')
 
     await updateLine(line.id, {
@@ -618,7 +662,12 @@ describe('a size exchange keeps the impact in phase', () => {
     const snapshot = await loadSnapshot()
     const impact = snapshot.stockMovements.find((row) => row.id === line.id)
     expect(impact?.variantId).toBe('variant-order')
-    expect(impact).toMatchObject({ active: false, deactivatedBy: 'exchange' })
+    // The physical model stored -1 pieces: a pending bed is +1 order. Writing
+    // only `variantId` would keep a `vente` of -1 and no order at all.
+    expect(impact).toMatchObject({ kind: 'commande', deltaQty: 1, active: true })
+    expect(
+      pendingQtyOf(buildStockIndex(snapshot.stockMovements), 'variant-order', 'stock1').qty,
+    ).toBe(1)
     expect(stockQtyOf(snapshot.stockMovements, 'variant-160', 'stock1')).toBe(0)
   })
 
@@ -645,7 +694,7 @@ describe('a size exchange keeps the impact in phase', () => {
 
   it('keeps a made-to-order impact active when only its quantity or price is edited', async () => {
     // A bed sold from Stock 1: editing the price or the quantity must not be
-    // mistaken for a size exchange, or the pieces would silently return.
+    // mistaken for a size exchange, or the pending order would silently vanish.
     const saleId = await createSale(
       saleInput({ lines: [saleLine('variant-order', { stockId: 'stock1' })] }),
       settings,
@@ -657,25 +706,92 @@ describe('a size exchange keeps the impact in phase', () => {
     await updateLine(line.id, { qty: 2, unitPriceDa: 41_000, discountDa: 500 })
     expect((await ownLedger())[0]).toMatchObject({
       variantId: 'variant-order',
-      deltaQty: -2,
+      kind: 'commande',
+      deltaQty: 2,
       active: true,
       deactivatedBy: null,
     })
+    expect(pendingOf(await ownLedger()).qty).toBe(2)
 
     await updateLine(line.id, { unitPriceDa: 39_000, discountDa: 0 })
     expect((await ownLedger())[0]).toMatchObject({
       variantId: 'variant-order',
-      deltaQty: -2,
+      kind: 'commande',
+      deltaQty: 2,
       active: true,
       deactivatedBy: null,
     })
-    expect(stockQtyOf(await ownLedger(), 'variant-order', 'stock1')).toBe(-2)
+    expect(pendingOf(await ownLedger()).qty).toBe(2)
   })
 
   it('never guesses a reserve for a newly stocked line', async () => {
     const { line } = await soldLine('variant-order', null)
 
     await updateLine(line.id, { variantId: 'variant-180', sizeLabel: '180×200' })
+
+    expect(await ownLedger()).toHaveLength(0)
+  })
+
+  it('creates a commande impact for a legacy line exchanged for a bed, then delivers it', async () => {
+    // A line sold before the ledger (or a free line) has no impact. Exchanging
+    // it for a bed with a chosen reserve must create the pending order, or the
+    // buyer and the delivery would be lost.
+    const { line, saleId } = await soldLine('variant-160', null)
+
+    await updateLine(
+      line.id,
+      { variantId: 'variant-order', sizeLabel: 'Sur mesure', costDa: null },
+      { stockId: 'stock2' },
+    )
+
+    const impact = (await ownLedger()).find((row) => row.id === line.id)
+    expect(impact).toMatchObject({
+      stockId: 'stock2',
+      variantId: 'variant-order',
+      kind: 'commande',
+      deltaQty: 1,
+      active: true,
+      deactivatedBy: null,
+    })
+    expect(pendingOf(await ownLedger(), 'variant-order', 'stock2').qty).toBe(1)
+
+    // The order is real: it can be delivered and leaves the queue.
+    await deliverSale(saleId)
+    expect((await ownLedger()).find((row) => row.id === line.id)).toMatchObject({
+      active: false,
+      deactivatedBy: 'delivered',
+    })
+    expect(pendingOf(await ownLedger(), 'variant-order', 'stock2').qty).toBe(0)
+  })
+
+  it('does not reactivate the impact of a delivered sale', async () => {
+    const saleId = await createSale(
+      saleInput({ lines: [saleLine('variant-order', { stockId: 'stock1' })] }),
+      settings,
+    )
+    const line = (await loadSnapshot()).lines.find((item) => item.saleId === saleId)
+    if (!line) throw new Error('Sale line missing')
+    await deliverSale(saleId)
+
+    // A delivered ticket is closed: an exchange would create an order that can
+    // never be delivered again, so the impact must stay inactive.
+    await updateLine(line.id, {
+      variantId: 'variant-160',
+      sizeLabel: '160×190',
+      costDa: 28_000,
+    })
+
+    expect((await ownLedger()).find((row) => row.id === line.id)).toMatchObject({
+      active: false,
+      deactivatedBy: 'delivered',
+    })
+    expect(pendingOf(await ownLedger()).qty).toBe(0)
+  })
+
+  it('invents no impact for an unknown target variant', async () => {
+    const { line } = await soldLine('variant-order', null)
+
+    await updateLine(line.id, { variantId: 'variant-ghost' }, { stockId: 'stock1' })
 
     expect(await ownLedger()).toHaveLength(0)
   })
@@ -689,6 +805,272 @@ describe('a size exchange keeps the impact in phase', () => {
     const impact = (await ownLedger()).find((row) => row.id === line.id)
     expect(impact).toMatchObject({ active: false, deltaQty: -2 })
     expect(stockQtyOf(await ownLedger(), 'variant-160', 'stock1')).toBe(0)
+  })
+})
+
+describe('delivery of pending bed orders', () => {
+  /** A bed sold from a reserve: one active `commande` row, qty 1. */
+  async function sellBed(
+    stockId: 'stock1' | 'stock2' = 'stock1',
+    orderState: 'ordered' | null = 'ordered',
+  ): Promise<string> {
+    return createSale(
+      saleInput({
+        lines: [saleLine('variant-order', { stockId, qty: 1 })],
+        clientName: 'Ali',
+        orderState,
+      }),
+      settings,
+    )
+  }
+
+  it('marks the sale delivered and releases the pending order once', async () => {
+    const saleId = await sellBed('stock2')
+
+    await deliverSale(saleId, { dayStartHour: settings.dayStartHour })
+
+    const snapshot = await loadSnapshot()
+    const sale = snapshot.sales.find((item) => item.id === saleId)
+    expect(sale).toMatchObject({
+      orderState: 'delivered',
+      deliveryDate: businessDateOf(new Date(), settings.dayStartHour),
+    })
+    const impact = snapshot.stockMovements.find((row) => row.saleId === saleId)
+    expect(impact).toMatchObject({ active: false, deactivatedBy: 'delivered' })
+    expect(pendingOf(snapshot.stockMovements, 'variant-order', 'stock2').qty).toBe(0)
+    // The release is queued for the cloud as an update of the same row.
+    expect((await queuedStockRows()).some((row) => row.active === false)).toBe(true)
+
+    // Idempotent: a second call writes nothing and never re-dates the delivery.
+    const updatedAt = sale?.updatedAt
+    await deliverSale(saleId, { dayStartHour: settings.dayStartHour })
+    const again = await loadSnapshot()
+    expect(again.sales.find((item) => item.id === saleId)?.updatedAt).toBe(updatedAt)
+    expect(again.stockMovements.filter((row) => row.saleId === saleId)).toHaveLength(1)
+  })
+
+  it('dates the delivery on the shop day boundary, not the device hour', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      // 01:30 with an 03:00 shop day start: the delivery belongs to yesterday.
+      vi.setSystemTime(new Date(2026, 2, 10, 1, 30, 0))
+      resetMonotonicClock()
+      const shopDaySettings: Settings = { ...settings, dayStartHour: 3 }
+      const saleId = await createSale(
+        saleInput({ lines: [saleLine('variant-order', { stockId: 'stock1' })] }),
+        shopDaySettings,
+      )
+
+      await deliverSale(saleId, { dayStartHour: shopDaySettings.dayStartHour })
+
+      const sale = (await loadSnapshot()).sales.find((item) => item.id === saleId)
+      expect(sale?.deliveryDate).toBe('2026-03-09')
+      // The same instant read without the shop boundary would say the 10th.
+      expect(businessDateOf(new Date(), 0)).toBe('2026-03-10')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('leaves mattress pieces untouched in a multi-line sale', async () => {
+    const saleId = await createSale(
+      saleInput({
+        lines: [
+          saleLine('variant-160', { stockId: 'stock1', qty: 2 }),
+          saleLine('variant-order', { stockId: 'stock1', qty: 1 }),
+        ],
+      }),
+      settings,
+    )
+
+    await deliverSale(saleId)
+
+    const ledger = await ownLedger()
+    const mattress = ledger.find((row) => row.variantId === 'variant-160')
+    const bed = ledger.find((row) => row.variantId === 'variant-order')
+    // The mattress already left the shelf at sale time; only the bed order ends.
+    expect(mattress).toMatchObject({ kind: 'vente', active: true, deltaQty: -2 })
+    expect(bed).toMatchObject({ kind: 'commande', active: false, deactivatedBy: 'delivered' })
+  })
+
+  it('marks a legacy sale delivered without inventing a stock row', async () => {
+    // A sale recorded before the ledger carries no impact: the delivery still
+    // closes the ticket, and the ledger is left alone.
+    const saleId = await createSale(saleInput(), settings)
+
+    await deliverSale(saleId)
+
+    const snapshot = await loadSnapshot()
+    expect(snapshot.sales.find((item) => item.id === saleId)?.orderState).toBe('delivered')
+    expect(snapshot.stockMovements).toHaveLength(0)
+  })
+
+  it('throws on an unknown sale', async () => {
+    await expect(deliverSale('sale-ghost')).rejects.toThrow('Vente introuvable')
+  })
+
+  it('cannot deliver a sale that only exists in the linked shop mirror', async () => {
+    // The owner sees the employee's pending order through the mirror, but its
+    // ticket lives in the other shop: there is no local sale to mark delivered,
+    // and the mirror is read-only. The employee delivers from his own app.
+    await mirrorRow({
+      id: 'remote-order',
+      variantId: 'variant-order',
+      kind: 'commande',
+      deltaQty: 1,
+      stockId: 'stock1',
+      saleId: 'remote-sale',
+      saleLineId: 'remote-line',
+    })
+
+    await expect(deliverSale('remote-sale')).rejects.toThrow('Vente introuvable')
+    // Nothing was written: the mirrored row is untouched and never queued.
+    expect(await ownLedger()).toHaveLength(0)
+    expect(await queuedStockRows()).toHaveLength(0)
+  })
+
+  it('closes the pending order with cancel when the sale is refunded first', async () => {
+    const saleId = await sellBed()
+
+    await cancelSale(saleId, 0, 'Défaut', settings)
+
+    expect((await ownLedger())[0]).toMatchObject({ active: false, deactivatedBy: 'cancel' })
+    expect(pendingOf(await ownLedger()).qty).toBe(0)
+  })
+
+  it('stays released when a delivered sale is voided and restored', async () => {
+    const saleId = await sellBed()
+    await deliverSale(saleId)
+
+    await voidMistakenSale(saleId)
+    await restoreVoidedSale(saleId)
+
+    // Restoring the ticket cannot undo a delivery: the order left for good.
+    const snapshot = await loadSnapshot()
+    expect(snapshot.sales.find((item) => item.id === saleId)?.canceledAt).toBeNull()
+    expect((await ownLedger()).find((row) => row.saleId === saleId)).toMatchObject({
+      active: false,
+      deactivatedBy: 'delivered',
+    })
+    expect(pendingOf(await ownLedger()).qty).toBe(0)
+  })
+})
+
+describe('counting a made-to-order cell', () => {
+  async function sellBed(qty = 1, stockId: 'stock1' | 'stock2' = 'stock1'): Promise<string> {
+    return createSale(
+      saleInput({
+        lines: [saleLine('variant-order', { stockId, qty })],
+        clientName: 'Ali',
+        orderState: 'ordered',
+      }),
+      settings,
+    )
+  }
+
+  it('stores only the unnamed share of the typed count', async () => {
+    await sellBed(1)
+    const countMovement = await countStock(
+      { variantId: 'variant-order', stockId: 'stock1', countedQty: 4 },
+      settings,
+    )
+
+    // One active order explains a bed of the four: the baseline is 3, and the
+    // displayed queue is baseline + orders = the typed 4.
+    expect(countMovement).toMatchObject({ kind: 'inventaire', deltaQty: 3, active: true })
+    expect(pendingOf(await ownLedger())).toEqual({ qty: 4, counted: true })
+  })
+
+  it('lowers the displayed queue when a pre-count order is delivered (regression)', async () => {
+    // The order exists BEFORE the count: an absolute baseline would freeze the
+    // queue for ever. The operator counted 2, one of them named.
+    const saleId = await sellBed(1)
+    await countStock({ variantId: 'variant-order', stockId: 'stock1', countedQty: 2 }, settings)
+    expect(pendingOf(await ownLedger())).toEqual({ qty: 2, counted: true })
+
+    await deliverSale(saleId)
+
+    // Counted 2, delivered 1: one bed remains in the work queue.
+    expect(pendingOf(await ownLedger())).toEqual({ qty: 1, counted: true })
+  })
+
+  it('follows a void and a restore of a pre-count order', async () => {
+    const saleId = await sellBed(1)
+    await countStock({ variantId: 'variant-order', stockId: 'stock1', countedQty: 2 }, settings)
+
+    await voidMistakenSale(saleId)
+    expect(pendingOf(await ownLedger())).toEqual({ qty: 1, counted: true })
+
+    await restoreVoidedSale(saleId)
+    expect(pendingOf(await ownLedger())).toEqual({ qty: 2, counted: true })
+  })
+
+  it('follows the refund of a pre-count order', async () => {
+    const saleId = await sellBed(1)
+    await countStock({ variantId: 'variant-order', stockId: 'stock1', countedQty: 2 }, settings)
+
+    await cancelSale(saleId, 0, 'Défaut', settings)
+
+    // Same trap through the refund path: the delivery/cancel dates do not
+    // matter, only `active` does.
+    expect(pendingOf(await ownLedger())).toEqual({ qty: 1, counted: true })
+    expect((await ownLedger()).find((row) => row.saleId === saleId)).toMatchObject({
+      active: false,
+      deactivatedBy: 'cancel',
+    })
+  })
+
+  it('subtracts the active orders of the linked shop from the baseline too', async () => {
+    // The shared stock is one queue: the owner's count must not re-count the
+    // employee's pending order.
+    await mirrorRow({
+      id: 'linked-order',
+      variantId: 'variant-order',
+      kind: 'commande',
+      deltaQty: 2,
+      stockId: 'stock1',
+      saleId: 'remote-sale',
+      saleLineId: 'remote-line',
+    })
+
+    const countMovement = await countStock(
+      { variantId: 'variant-order', stockId: 'stock1', countedQty: 5 },
+      settings,
+    )
+
+    expect(countMovement.deltaQty).toBe(3)
+    expect(await pendingWithMirror()).toEqual({ qty: 5, counted: true })
+
+    // The employee delivers from his app: the mirrored row becomes inactive and
+    // the owner's cell follows without any local write.
+    await mirrorRow({
+      id: 'linked-order',
+      variantId: 'variant-order',
+      kind: 'commande',
+      deltaQty: 2,
+      stockId: 'stock1',
+      saleId: 'remote-sale',
+      saleLineId: 'remote-line',
+      active: false,
+      deactivatedBy: 'delivered',
+    })
+    expect(await pendingWithMirror()).toEqual({ qty: 3, counted: true })
+  })
+
+  it('still stores an absolute count for a stock size (no regression)', async () => {
+    const countMovement = await countStock(
+      { variantId: 'variant-160', stockId: 'stock1', countedQty: 6 },
+      settings,
+    )
+
+    expect(countMovement).toMatchObject({ kind: 'inventaire', deltaQty: 6 })
+    expect(stockQtyOf(await ownLedger(), 'variant-160', 'stock1')).toBe(6)
+  })
+
+  it('counts an empty queue as a counted zero, never as a falsy missing number', async () => {
+    await countStock({ variantId: 'variant-order', stockId: 'stock1', countedQty: 0 }, settings)
+
+    expect(pendingOf(await ownLedger())).toEqual({ qty: 0, counted: true })
   })
 })
 
@@ -898,6 +1280,27 @@ describe('backups and resets', () => {
     expect((await queuedStockRows()).map((row) => row.entityId)).toEqual(
       before.map((row) => row.id),
     )
+  })
+
+  it('round-trips a delivered commande through export and import', async () => {
+    const saleId = await createSale(
+      saleInput({ lines: [saleLine('variant-order', { stockId: 'stock1' })] }),
+      settings,
+    )
+    await deliverSale(saleId)
+    const before = await ownLedger()
+    expect(before[0]).toMatchObject({ kind: 'commande', deactivatedBy: 'delivered' })
+
+    const backup = await exportBackup()
+    await clearDatabase()
+    await seedCatalogue()
+    await importBackup(backup)
+
+    const after = await loadSnapshot()
+    expect(after.stockMovements).toEqual(before)
+    // The delivered state of the ticket travels with the backup too.
+    expect(after.sales.find((sale) => sale.id === saleId)?.orderState).toBe('delivered')
+    expect(pendingOf(after.stockMovements).qty).toBe(0)
   })
 
   it('preserves the local ledger when importing a version-1 backup', async () => {

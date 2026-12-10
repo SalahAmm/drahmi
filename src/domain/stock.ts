@@ -1,4 +1,4 @@
-import type { StockId, StockMovement } from './types'
+import type { OrderState, Sale, SaleLine, StockId, StockMovement } from './types'
 
 /**
  * Stock is a pure projection of an append-only ledger.
@@ -201,6 +201,120 @@ export function cellOf(index: StockIndex, variantId: string, stockId: StockId): 
   const cells = index.byVariant.get(variantId)
   if (!cells) return { qty: 0, counted: false }
   return cells[stockId]
+}
+
+/**
+ * One pending bed order: a sold `commande` size that has not been delivered
+ * yet. The buyer data comes from the sale, never from the stock row: the stock
+ * ledger knows quantities, the sale knows the customer.
+ */
+export interface BedOrder {
+  saleId: string
+  saleLineId: string
+  qty: number
+  clientName: string | null
+  clientPhone: string | null
+  orderState: OrderState | null
+  deliveryDate: string | null
+  /** Order date: the sale's creation date. */
+  createdAt: string
+  note: string | null
+  /** Which shop sold it: the owner's own shop, or the linked one. */
+  shop: 'own' | 'linked'
+}
+
+/**
+ * Quantity of a **made-to-order** cell: the operator's unnamed starting count
+ * (the latest inventory row, stored as `counted − named orders at that time`)
+ * plus every **active** `commande` row, whatever its date.
+ *
+ * The absolute-baseline rule of `cellQtyOf` (only movements newer than the
+ * count) is right for physical pieces, where a count reads the shelf. It is
+ * wrong for a work queue: an order that existed before the count is still
+ * delivered *after* it, and must leave the count. Dating the `commande` rows
+ * out of the baseline would freeze every pre-count delivery for ever.
+ *
+ * A legacy `vente`/`reception` row on a cell that became `commande` is ignored:
+ * it belonged to the physical model and cannot be a negative order.
+ */
+export function pendingQtyOf(
+  index: StockIndex,
+  variantId: string,
+  stockId: StockId,
+): { qty: number; counted: boolean } {
+  const movements = index.historyByVariant.get(variantId) ?? []
+  let hasInventory = false
+  let qty = 0
+  let latestInventory: StockMovement | null = null
+  for (const movement of movements) {
+    if (movement.stockId !== stockId) continue
+    if (movement.kind === 'inventaire') {
+      if (!movement.active) continue
+      hasInventory = true
+      if (
+        latestInventory == null ||
+        movement.createdAt > latestInventory.createdAt ||
+        (movement.createdAt === latestInventory.createdAt && movement.id > latestInventory.id)
+      ) {
+        latestInventory = movement
+      }
+      continue
+    }
+    if (movement.kind === 'commande' && movement.active) qty += movement.deltaQty
+  }
+  // One pass: the baseline is the latest count, the named orders add on top
+  // regardless of their date (a pre-count order still has to be delivered).
+  return { qty: qty + (latestInventory?.deltaQty ?? 0), counted: hasInventory }
+}
+
+/**
+ * Every active `commande` row of one cell, joined to its sale. An impact whose
+ * line or sale cannot be resolved is returned with null buyer fields so the UI
+ * can show it as « Sans nom » (own shop) or « Boutique 2 » (linked shop)
+ * instead of inventing one.
+ */
+export function pendingOrders(
+  movements: readonly StockMovement[],
+  variantId: string,
+  stockId: StockId,
+  lines: readonly SaleLine[],
+  sales: readonly Sale[],
+  shop: 'own' | 'linked',
+): BedOrder[] {
+  const lineById = new Map(lines.map((line) => [line.id, line]))
+  const saleById = new Map(sales.map((sale) => [sale.id, sale]))
+  const orders: BedOrder[] = []
+
+  for (const movement of movements) {
+    if (movement.kind !== 'commande' || !movement.active) continue
+    if (movement.variantId !== variantId || movement.stockId !== stockId) continue
+    if (movement.deltaQty <= 0) continue
+    const lineId = movement.saleLineId ?? movement.id
+    const line = lineById.get(lineId)
+    const sale = line ? saleById.get(line.saleId) : undefined
+    orders.push({
+      saleId: sale?.id ?? '',
+      saleLineId: line?.id ?? lineId,
+      qty: Math.trunc(movement.deltaQty),
+      clientName: sale?.clientName ?? null,
+      clientPhone: sale?.clientPhone ?? null,
+      orderState: sale?.orderState ?? null,
+      deliveryDate: sale?.deliveryDate ?? null,
+      createdAt: sale?.createdAt ?? movement.createdAt,
+      note: sale?.note ?? null,
+      shop,
+    })
+  }
+
+  orders.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  return orders
+}
+
+/** Total pieces represented by the pending orders (resolved or not). */
+export function namedPendingQty(orders: readonly BedOrder[]): number {
+  let total = 0
+  for (const order of orders) total += order.qty
+  return total
 }
 
 /** Number of catalogue variants not yet counted in a reserve. */

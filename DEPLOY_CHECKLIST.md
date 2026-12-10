@@ -26,19 +26,19 @@ Drahmi fonctionne déjà **100 % hors-ligne** sur l'iPhone (mode local, code `12
 
 À chaque version qui ajoute une colonne, exécutez le fichier de migration correspondant dans **SQL Editor → New query → Run**, **avant** de déployer l'application (le fichier est idempotent, il peut être relancé sans risque).
 
-| Migration                       | Version                                   | Rôle                                                                                                                     |
-| ------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `002_sale_cancel_kind.sql`      | suppression d'une vente saisie par erreur | ajoute `sales.cancel_kind` (`refund` / `mistake`)                                                                        |
-| `002_security_hardening.sql`    | limitation durable du code PIN            | compteurs de tentatives en base (RPC), sans Redis                                                                        |
-| `003_optional_variant_cost.sql` | prix d'achat encore inconnu               | rend `variants.cost_price_da` nullable                                                                                   |
-| `004_shop_credentials.sql`      | code d'accès changeable                   | table `shop_credentials` lue par `/api/verify-pin` et `/api/change-pin`                                                  |
-| `005_categories_and_family.sql` | catégories et instantané de catégorie     | retire le `check` de `products.family`, ajoute `shop_settings.categories` (`jsonb`) et `sale_lines.category_id` (`text`) |
-| `006_linked_shop.sql`           | boutique liée (vendeur)                   | `shop_links`, `linked_shop_id()`, `linked_catalogue()` (sans prix d'achat), policies `select` additives                  |
-| `007_stock.sql`                 | stock partagé, deux réserves              | table `stock_movements` (quantités seules, aucune colonne monétaire), RLS propriétaire, lecture additive du shop lié     |
+| Migration                       | Version                                       | Rôle                                                                                                                                                                                |
+| ------------------------------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `002_sale_cancel_kind.sql`      | suppression d'une vente saisie par erreur     | ajoute `sales.cancel_kind` (`refund` / `mistake`)                                                                                                                                   |
+| `002_security_hardening.sql`    | limitation durable du code PIN                | compteurs de tentatives en base (RPC), sans Redis                                                                                                                                   |
+| `003_optional_variant_cost.sql` | prix d'achat encore inconnu                   | rend `variants.cost_price_da` nullable                                                                                                                                              |
+| `004_shop_credentials.sql`      | code d'accès changeable                       | table `shop_credentials` lue par `/api/verify-pin` et `/api/change-pin`                                                                                                             |
+| `005_categories_and_family.sql` | catégories et instantané de catégorie         | retire le `check` de `products.family`, ajoute `shop_settings.categories` (`jsonb`) et `sale_lines.category_id` (`text`)                                                            |
+| `006_linked_shop.sql`           | boutique liée (vendeur)                       | `shop_links`, `linked_shop_id()`, `linked_catalogue()` (sans prix d'achat), policies `select` additives                                                                             |
+| `007_stock.sql`                 | stock partagé, pièces et commandes en attente | table `stock_movements` (quantités seules, aucune colonne monétaire), types `vente`/`commande`/`reception`/`inventaire`/`transfert`, RLS propriétaire, lecture additive du shop lié |
 
 **La migration `007` doit être exécutée avant le déploiement de la version qui introduit le Stock.** Sans elle, l'application locale continue de fonctionner (ventes, caisse, bilans, stock local), mais les écritures de stock (mouvements de vente compris) restent en file d'attente : PostgREST refuse la table inconnue, l'outbox les rejoue et rien n'est perdu. L'erreur est visible dans **Réglages → Synchronisation**. Après exécution, touchez **Synchroniser**. En revanche, sans `007`, la lecture cloud complète échoue : un **appareil neuf** ne peut pas importer son snapshot et « Restaurer depuis le cloud » est indisponible — appliquer la migration avant tout changement de téléphone.
 
-**Mise à jour « Sur commande peut entrer en stock ».** La migration `007` a été complétée (colonne `deactivated_by`) après sa première application : **ré-exécutez le fichier** dans le SQL Editor (il est idempotent, il ajoute la colonne sans toucher aux lignes), puis redéployez **le propriétaire et `drahmi-vendeur` ensemble**. Sans ce redéploiement, l'ancienne application continue de fonctionner mais les lits Sur Commande restent invisibles dans le stock.
+**Mise à jour « lits en commande ».** La migration `007` a été complétée deux fois après sa première application : colonne `deactivated_by`, puis types `commande` et raison `delivered`. **Ré-exécutez le fichier** dans le SQL Editor (idempotent : il élargit les contraintes sans toucher aux lignes), puis redéployez **le propriétaire et `drahmi-vendeur` ensemble**. Sans ce redéploiement, l'ancienne application continue de fonctionner mais les lits vendus ne s'ajoutent pas au stock : la commande n'apparaît pas comme « en commande » et la livraison ne la retire pas.
 
 **Mise à jour de l'iPhone vers la version Stock.** L'application ouvre la base locale en version 2 : elle est migrée automatiquement au premier lancement et **toutes les données existantes sont conservées** (ventes, journal, catalogue, réglages). Par précaution, faites un **Réglages → Données → Exporter une copie** avant d'installer la nouvelle version. Le stock démarre « Non compté » : rien n'est inventé, le propriétaire fait son premier inventaire depuis l'onglet Stock. Aucune donnée de stock n'existe sur un appareil avant cette version : si un iPhone a servi aux essais d'une version de pré-lancement, **réinitialiser son stock** (Réglages → Données, ou comptage) avant de s'en servir pour de vrai.
 
@@ -104,13 +104,14 @@ Le propriétaire ne change rien à son application : sans lien, elle reste à qu
 
 ## 7. Stock partagé (après la mise à jour)
 
-1. Appliquer `007_stock.sql`.
+1. Appliquer `007_stock.sql` (ou le ré-exécuter : idempotent).
 2. Déployer la nouvelle version ; à la première ouverture, l'iPhone migre sa base locale (les données existantes sont conservées).
-3. **Déployer aussi `drahmi-vendeur` dans la même fenêtre** : une ancienne version du vendeur n'écrit aucun impact de stock et fausse la quantité jusqu'au prochain comptage.
+3. **Déployer aussi `drahmi-vendeur` dans la même fenêtre** : une ancienne version du vendeur n'écrit ni la sortie d'un matelas ni l'entrée d'un lit en commande, et fausse la quantité jusqu'au prochain comptage.
 4. **Réglages → Données → Exporter une copie** avant et après la mise à jour.
-5. Ouvrir l'onglet **Stock**, choisir **Stock 1**, compter deux ou trois articles, puis vérifier que les deux boutiques puisent dans les deux réserves.
-6. Faire une vente en choisissant « Prendre de : Stock 2 » et vérifier que la quantité baisse de la bonne réserve.
-7. Côté vendeur, la feuille de vente affiche le même sélecteur (sans aucune quantité) : une vente de la Boutique 2 apparaît dans le stock du propriétaire à la prochaine connexion.
+5. Ouvrir l'onglet **Stock**, choisir **Stock 1**, compter deux ou trois matelas, puis compter un lit : le nombre saisi pour un lit est le nombre de commandes déjà vendues non livrées.
+6. Faire une vente de matelas en choisissant **Stock 2** dans « Quel stock ? », vérifier que la quantité baisse du bon côté.
+7. Faire une vente de lit, choisir le stock, noter le nom du client, vérifier que la commande apparaît « N en commande » avec son acheteur ; puis ouvrir la vente dans le **Journal** → **Marquer livrée** et vérifier qu'elle disparaît.
+8. Côté vendeur, la feuille de vente affiche le même sélecteur et les mêmes champs client (sans aucune quantité) : une vente de lit de la Boutique 2 apparaît dans le stock du propriétaire à la prochaine connexion.
 
 ## Dépannage
 

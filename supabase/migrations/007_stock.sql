@@ -39,7 +39,7 @@ create table if not exists public.stock_movements (
   stock_id text not null check (stock_id in ('stock1', 'stock2')),
   variant_id uuid not null,
   delta_qty integer not null,
-  kind text not null check (kind in ('vente', 'reception', 'inventaire', 'transfert')),
+  kind text not null check (kind in ('vente', 'commande', 'reception', 'inventaire', 'transfert')),
   active boolean not null default true,
   -- Raison d'une désactivation : une vente annulée/erreur doit être réactivée
   -- par un rétablissement ; un échange vers une taille fabriquée à la commande
@@ -59,7 +59,7 @@ create table if not exists public.stock_movements (
   -- Un inventaire peut valoir 0 : c'est le marqueur « cette cellule est comptée ».
   constraint stock_movements_delta check (kind = 'inventaire' or delta_qty <> 0),
   constraint stock_movements_deactivated_by
-    check (deactivated_by is null or deactivated_by in ('cancel', 'exchange'))
+    check (deactivated_by is null or deactivated_by in ('cancel', 'exchange', 'delivered'))
 );
 
 -- La colonne `deactivated_by` a été ajoutée après la première application de
@@ -68,7 +68,14 @@ create table if not exists public.stock_movements (
 alter table public.stock_movements add column if not exists deactivated_by text;
 alter table public.stock_movements drop constraint if exists stock_movements_deactivated_by;
 alter table public.stock_movements add constraint stock_movements_deactivated_by
-  check (deactivated_by is null or deactivated_by in ('cancel', 'exchange'));
+  check (deactivated_by is null or deactivated_by in ('cancel', 'exchange', 'delivered'));
+
+-- Le type `commande` (lit vendu, commande en attente, positive) est arrivé avec
+-- la version « lits en commande ». Même schéma idempotent pour la contrainte de
+-- type : une base déjà migrée reçoit la valeur sans être recréée.
+alter table public.stock_movements drop constraint if exists stock_movements_kind_check;
+alter table public.stock_movements add constraint stock_movements_kind_check
+  check (kind in ('vente', 'commande', 'reception', 'inventaire', 'transfert'));
 
 comment on table public.stock_movements is
   'Registre du stock : mouvements signés par réserve et par variante. Aucune colonne monétaire.';

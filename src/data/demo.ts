@@ -38,6 +38,7 @@ interface ResolvedVariant {
   emblem: Emblem
   sizeLabel: string
   costPriceDa: number | null
+  availability: Variant['availability']
 }
 
 function isoForDay(dateKey: string, hour = 10): string {
@@ -67,6 +68,7 @@ export async function seedDemoData(settings: Settings): Promise<void> {
       emblem: product.emblem,
       sizeLabel: variant.sizeLabel,
       costPriceDa: variant.costPriceDa,
+      availability: variant.availability,
     }
   }
 
@@ -147,6 +149,22 @@ export async function seedDemoData(settings: Settings): Promise<void> {
     paidDa: 40_000,
     paymentKind: 'avance',
     dayOffset: -5,
+    clientName: 'Karim',
+    clientPhone: '0550 12 34 56',
+    orderState: 'ordered',
+  })
+
+  // A made-to-order bed sale: the Stock sheet shows it as a pending order with
+  // its buyer (Karim) instead of a nameless count. `orderState` is `ordered`,
+  // exactly what the sale sheet now sets for any bed cart.
+  addSale({
+    productName: 'Niva',
+    sizeLabel: '160×190',
+    unitPriceDa: 87_000,
+    costDa: 60_000,
+    paidDa: 87_000,
+    paymentKind: 'total',
+    dayOffset: -1,
     clientName: 'Karim',
     clientPhone: '0550 12 34 56',
     orderState: 'ordered',
@@ -270,6 +288,9 @@ export async function seedDemoData(settings: Settings): Promise<void> {
       'Vitality|120×190': [5, 3],
       'Otho Spine|160×190': [2, 1],
       'El Fakhama|180×200': [2, 1],
+      // A bed: one named pending order (Karim, sold above) plus one nameless
+      // starting count, so the sheet shows both and the total reconciles.
+      'Niva|160×190': [2, 1],
     }
 
     const countedBusinessDate = addDays(today, -7)
@@ -327,6 +348,41 @@ export async function seedDemoData(settings: Settings): Promise<void> {
     }
     addReception('Vitality', '160×190', 'stock1', 4, -3)
     addReception('Soft Wave', '140×190', 'stock2', 3, -2)
+
+    // Bed sales are **pending orders**, not shelf pieces. The invented starting
+    // count already included the beds sold, so each named bed order gets its
+    // `commande` row and the stock-1 baseline is reduced by the same quantity:
+    // the displayed total stays the demo count and the buyer list reconciles
+    // instead of showing a nameless remainder.
+    const saleById = new Map(sales.map((sale) => [sale.id, sale]))
+    for (const line of lines) {
+      if (!line.variantId) continue
+      const resolved = resolve(line.nameFr, line.sizeLabel)
+      if (resolved.availability !== 'commande') continue
+      const sale = saleById.get(line.saleId)
+      if (!sale || sale.canceledAt != null || sale.orderState === 'delivered') continue
+      stockMovements.push({
+        id: line.id,
+        stockId: 'stock1',
+        variantId: line.variantId,
+        deltaQty: line.qty,
+        kind: 'commande',
+        active: true,
+        saleId: line.saleId,
+        saleLineId: line.id,
+        toStockId: null,
+        note: null,
+        createdAt: sale.createdAt,
+        businessDate: sale.businessDate,
+      })
+      const baseline = stockMovements.find(
+        (movement) =>
+          movement.kind === 'inventaire' &&
+          movement.variantId === line.variantId &&
+          movement.stockId === 'stock1',
+      )
+      if (baseline) baseline.deltaQty -= line.qty
+    }
   }
 
   const addMovement = (

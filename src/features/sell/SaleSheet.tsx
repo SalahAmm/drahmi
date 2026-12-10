@@ -64,8 +64,8 @@ const MOTIFS = [
   { id: 'autre', key: 'motif.autre' },
 ] as const
 
-/** Where the pieces of this sale come from: a reserve, or made-to-order. */
-type StockSource = StockId | 'none'
+/** Where the pieces of this sale come from: always one of the two reserves. */
+type StockSource = StockId
 
 function roundToThousand(value: number): number {
   return Math.max(0, Math.round(value / 1000) * 1000)
@@ -165,34 +165,39 @@ export function SaleSheet({
   )
 
   /**
-   * Assemblage du panier décide des options de provenance :
-   * - au moins une taille « En stock » → Stock 1 / Stock 2, mémorisés ;
-   * - panier 100 % « Sur Commande » → « Sur commande » (par défaut) plus les
-   *   deux réserves, sans mémorisation : une vraie commande ne doit jamais
-   *   décrémenter le stock en silence.
+   * The cart split by nature. A catalogue line is a real variant of the
+   * catalogue; a free sale has no variant and consumes no stock. `onlyOrderLines`
+   * picks the made-to-order hint, `hasOrderLine` asks for the buyer card.
    */
   const catalogueLines = useMemo(
     () => lines.filter((line) => line.variantId != null && variantById.has(line.variantId)),
     [lines, variantById],
   )
-  const hasStockLine = useMemo(
+  /** A cart made only of made-to-order beds is a set of pending orders. */
+  const onlyOrderLines = useMemo(
     () =>
-      catalogueLines.some(
-        (line) =>
-          line.variantId != null && variantById.get(line.variantId)?.availability === 'stock',
+      catalogueLines.length > 0 &&
+      catalogueLines.every(
+        (line) => variantById.get(line.variantId ?? '')?.availability === 'commande',
       ),
     [catalogueLines, variantById],
   )
-  const allMadeToOrder = catalogueLines.length > 0 && !hasStockLine
+  /** At least one bed: the buyer's name and phone belong to this sale. */
+  const hasOrderLine = useMemo(
+    () =>
+      catalogueLines.some(
+        (line) => variantById.get(line.variantId ?? '')?.availability === 'commande',
+      ),
+    [catalogueLines, variantById],
+  )
 
   const stockSourceOptions = useMemo<FilterOption<StockSource>[]>(() => {
     if (catalogueLines.length === 0) return []
-    // The linked shop's employee sees reserve names, never a quantity.
-    const counts = vendeur ? null : countsForLines(stockIndex, catalogueLines)
+    // A count only makes sense for a pure mattress cart: adding a bed would add
+    // a work queue to a shelf count and read as « Stock 1 : 7 » for 7 orders.
+    // The linked shop's employee never sees a quantity either.
+    const counts = vendeur || hasOrderLine ? null : countsForLines(stockIndex, catalogueLines)
     const options: FilterOption<StockSource>[] = []
-    if (allMadeToOrder) {
-      options.push({ value: 'none', label: t('stock.sourceNone') })
-    }
     for (const stockId of STOCK_IDS) {
       const option: FilterOption<StockSource> = {
         value: stockId,
@@ -203,7 +208,7 @@ export function SaleSheet({
       options.push(option)
     }
     return options
-  }, [vendeur, stockIndex, catalogueLines, allMadeToOrder, t])
+  }, [vendeur, stockIndex, catalogueLines, hasOrderLine, t])
 
   useEffect(() => {
     if (!open) {
@@ -233,7 +238,7 @@ export function SaleSheet({
       setTotalDa(0)
       setKeypad('total')
       setBuffer(null)
-      setStockSource('none')
+      setStockSource(readStockSource())
     } else {
       const found = state.products.find((item) => item.id === productId)
       const owned = state.variants
@@ -253,14 +258,13 @@ export function SaleSheet({
           ),
         ])
         setTotalDa(preferred.sellPriceDa)
-        // A made-to-order size opens on « Sur commande »; a stock size on the
-        // device's remembered reserve. No flash of the wrong choice.
-        setStockSource(preferred.availability === 'stock' ? readStockSource() : 'none')
       } else {
         setLines([])
         setTotalDa(0)
-        setStockSource('none')
       }
+      // The picker starts on the reserve used last, whatever the size: it is
+      // always visible and never forced.
+      setStockSource(readStockSource())
       setKeypad(null)
       setBuffer(null)
     }
@@ -277,23 +281,6 @@ export function SaleSheet({
     submitting.current = false
     setHolding(false)
   }, [open, productId, custom])
-
-  /**
-   * Keeps the source control coherent when the cart changes: a cart with a
-   * stock size starts on the remembered reserve; a cart that is entirely
-   * made-to-order starts on « Sur commande », and only a deliberate tap takes a
-   * reserve (never memorised).
-   */
-  const alignStockSource = (nextLines: DraftLine[]) => {
-    const variants = nextLines
-      .map((line) => (line.variantId ? variantById.get(line.variantId) : undefined))
-      .filter((variant): variant is Variant => variant != null)
-    if (variants.length === 0 || variants.every((variant) => variant.availability === 'commande')) {
-      setStockSource('none')
-      return
-    }
-    setStockSource((current) => (current === 'none' ? readStockSource() : current))
-  }
 
   const catalogTotal = lines.reduce((sum, line) => sum + line.catalogUnitDa * line.qty, 0)
   const costKnown = lines.every((line) => line.costDa != null)
@@ -329,7 +316,6 @@ export function SaleSheet({
         : line,
     )
     setLines(nextLines)
-    alignStockSource(nextLines)
     // Keep the negotiated total and any other lines; carry over the price delta.
     setTotalDa((current) => Math.max(0, current + variant.sellPriceDa - previousPrice))
     setLossArmed(false)
@@ -338,10 +324,9 @@ export function SaleSheet({
 
   const chooseStockSource = (next: StockSource) => {
     setStockSource(next)
-    // Only a stock assortment choice becomes the device default: memorising a
-    // reserve for a made-to-order cart would silently decrement stock on the
-    // next order.
-    if (next !== 'none' && hasStockLine) rememberStockSource(next)
+    // The picker is a per-device habit: remembering it makes the next sale one
+    // tap shorter, and a deliberate tap can always change it.
+    rememberStockSource(next)
   }
 
   const addItem = (nextProductId: string) => {
@@ -364,7 +349,6 @@ export function SaleSheet({
       ),
     ]
     setLines(nextLines)
-    alignStockSource(nextLines)
     setTotalDa((current) => current + preferred.sellPriceDa)
     setPickerOpen(false)
     setLossArmed(false)
@@ -375,7 +359,6 @@ export function SaleSheet({
     const next = lines.filter((line) => line.key !== key)
     if (next.length === 0) return
     setLines(next)
-    alignStockSource(next)
     setTotalDa(next.reduce((sum, line) => sum + line.catalogUnitDa * line.qty, 0))
     setLossArmed(false)
     setMotif(null)
@@ -485,22 +468,10 @@ export function SaleSheet({
       allocated += net
       const isCustom = line.productId == null
       const variant = line.variantId ? variantById.get(line.variantId) : undefined
-      // A catalogue line leaves a reserve when the operator said so:
-      // - a `stock` size always draws from the chosen reserve;
-      // - a made-to-order size draws from a reserve only when the whole cart is
-      //   made-to-order and a reserve was explicitly picked (a mixed cart must
-      //   never decrement a made-to-order line silently).
-      // A free sale and an unknown variant consume nothing.
-      const stockIdForLine: StockId | null =
-        line.variantId == null || !variant
-          ? null
-          : variant.availability === 'stock'
-            ? stockSource === 'none'
-              ? readStockSource()
-              : stockSource
-            : allMadeToOrder && stockSource !== 'none'
-              ? stockSource
-              : null
+      // Every catalogue line carries the reserve it belongs to: the repository
+      // decides from the variant whether it leaves pieces (`vente`) or enters
+      // the pending orders (`commande`). A free sale consumes nothing.
+      const stockIdForLine: StockId | null = line.variantId && variant ? stockSource : null
       return {
         productId: line.productId,
         variantId: line.variantId,
@@ -519,10 +490,17 @@ export function SaleSheet({
 
     const input: NewSaleInput = {
       lines: saleLines,
-      clientName: mode === 'avance' && clientName.trim() ? clientName.trim() : null,
-      clientPhone: mode === 'avance' && clientPhone.trim() ? clientPhone.trim() : null,
+      // An avance or a bed needs a name to be called back; both stay optional so
+      // a sale is never blocked by an empty field.
+      clientName:
+        (mode === 'avance' || hasOrderLine) && clientName.trim() ? clientName.trim() : null,
+      clientPhone:
+        (mode === 'avance' || hasOrderLine) && clientPhone.trim() ? clientPhone.trim() : null,
       note: isLoss ? (motif ?? null) : null,
-      orderState: mode === 'avance' && paymentDa < totalDa ? 'ordered' : null,
+      // A bed sale is a pending order from the moment it is sold, whatever the
+      // payment: cash or avance, the stock has an order to deliver and the
+      // Journal must show it as a commande.
+      orderState: hasOrderLine || (mode === 'avance' && paymentDa < totalDa) ? 'ordered' : null,
       deliveryDate: null,
       paymentDa,
       paymentKind: mode === 'avance' && paymentDa < totalDa ? 'avance' : 'total',
@@ -691,12 +669,14 @@ export function SaleSheet({
             </div>
           )}
 
+          {/* Always visible for a catalogue sale: the operator sees where the
+              goods come from and can change it in one tap, never forced. */}
           {catalogueLines.length > 0 && (
             <div className="flex flex-col gap-1.5">
               <SectionLabel
                 trailing={
-                  <span className="max-w-[60%] text-end text-[0.625rem] leading-snug text-faint-foreground">
-                    {t(allMadeToOrder ? 'stock.sourceNoneHint' : 'stock.sourceHint')}
+                  <span className="max-w-[64%] text-end text-[0.625rem] leading-snug text-faint-foreground">
+                    {t(onlyOrderLines ? 'stock.sourceOrderHint' : 'stock.sourceHint')}
                   </span>
                 }
               >
@@ -1057,34 +1037,22 @@ export function SaleSheet({
                         </motion.div>
                       )}
                     </AnimatePresence>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <label className="flex flex-col gap-1">
-                        <span className="text-[0.625rem] font-semibold text-muted-foreground">
-                          {t('sheet.clientName')} · {t('common.optional')}
-                        </span>
-                        <input
-                          value={clientName}
-                          onChange={(event) => setClientName(event.target.value)}
-                          className="h-11 rounded-xl bg-secondary px-3 text-body outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        />
-                      </label>
-                      <label className="flex flex-col gap-1">
-                        <span className="text-[0.625rem] font-semibold text-muted-foreground">
-                          {t('sheet.clientPhone')} · {t('common.optional')}
-                        </span>
-                        <input
-                          value={clientPhone}
-                          onChange={(event) => setClientPhone(event.target.value)}
-                          inputMode="tel"
-                          className="h-11 rounded-xl bg-secondary px-3 text-body tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        />
-                      </label>
-                    </div>
                   </div>
                 </motion.div>
               )}
             </AnimatePresence>
+
+            {/* A named buyer is what makes a pending bed deliverable and an
+                avance callable back. Both fields stay optional: an empty name
+                never blocks a sale. */}
+            {(mode === 'avance' || hasOrderLine) && (
+              <BuyerFields
+                clientName={clientName}
+                clientPhone={clientPhone}
+                onClientName={setClientName}
+                onClientPhone={setClientPhone}
+              />
+            )}
           </div>
 
           {!custom && (
@@ -1243,6 +1211,50 @@ export function SaleSheet({
         </DrawerFooter>
       </DrawerPopup>
     </Drawer>
+  )
+}
+
+/**
+ * The buyer card shared by an avance and a bed sale. The two fields are the
+ * only free text a sale asks for: they are optional and never gate the CTA —
+ * the operator can sell a bed and ask the name later.
+ */
+function BuyerFields({
+  clientName,
+  clientPhone,
+  onClientName,
+  onClientPhone,
+}: {
+  clientName: string
+  clientPhone: string
+  onClientName: (value: string) => void
+  onClientPhone: (value: string) => void
+}) {
+  const { t } = useI18n()
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      <label className="flex flex-col gap-1">
+        <span className="text-[0.625rem] font-semibold text-muted-foreground">
+          {t('sheet.clientName')} · {t('common.optional')}
+        </span>
+        <input
+          value={clientName}
+          onChange={(event) => onClientName(event.target.value)}
+          className="h-11 rounded-xl bg-secondary px-3 text-body outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
+      </label>
+      <label className="flex flex-col gap-1">
+        <span className="text-[0.625rem] font-semibold text-muted-foreground">
+          {t('sheet.clientPhone')} · {t('common.optional')}
+        </span>
+        <input
+          value={clientPhone}
+          onChange={(event) => onClientPhone(event.target.value)}
+          inputMode="tel"
+          className="h-11 rounded-xl bg-secondary px-3 text-body tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
+      </label>
+    </div>
   )
 }
 

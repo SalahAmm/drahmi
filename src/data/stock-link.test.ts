@@ -149,6 +149,14 @@ describe('fetchLinkedStock', () => {
         }),
         // A newer client wrote a reason this version does not know: null.
         row({ id: 'row-3', kind: 'reception', delta_qty: 2, deactivated_by: 'stale' }),
+        // The V3 bed order, delivered by the employee from his own app.
+        row({
+          id: 'row-4',
+          kind: 'commande',
+          delta_qty: 1,
+          active: false,
+          deactivated_by: 'delivered',
+        }),
       ]),
     )
 
@@ -177,6 +185,15 @@ describe('fetchLinkedStock', () => {
       deactivatedBy: null,
     })
     expect(movements?.[2]).toMatchObject({ kind: 'reception', deactivatedBy: null })
+    // A mirrored pending order keeps both its nature and its close reason: the
+    // owner must see a delivered bed, never a cancelled sale.
+    expect(movements?.[3]).toMatchObject({
+      id: 'row-4',
+      kind: 'commande',
+      deltaQty: 1,
+      active: false,
+      deactivatedBy: 'delivered',
+    })
   })
 
   it('drops a row it cannot trust instead of counting a guessed quantity', async () => {

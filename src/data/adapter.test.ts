@@ -483,6 +483,14 @@ describe('SupabaseAdapter.fetchAll pagination', () => {
             delta_qty: -1,
             deactivated_by: 'exchange',
           }),
+          // The V3 model: a pending bed order, released by a delivery.
+          stockMovementRow({
+            id: 'bed-order',
+            kind: 'commande',
+            delta_qty: 1,
+            active: false,
+            deactivated_by: 'delivered',
+          }),
         ])
       }
       return jsonResponse([])
@@ -496,7 +504,7 @@ describe('SupabaseAdapter.fetchAll pagination', () => {
     expect(stockRequests[0]?.searchParams.get('select')).toBe('*')
     expect(stockRequests[0]?.searchParams.get('order')).toBe('id.asc')
 
-    expect(snapshot?.stockMovements).toHaveLength(3)
+    expect(snapshot?.stockMovements).toHaveLength(4)
     expect(snapshot?.stockMovements[0]).toEqual({
       id: 'movement-1',
       stockId: 'stock1',
@@ -527,6 +535,23 @@ describe('SupabaseAdapter.fetchAll pagination', () => {
       id: 'closed-row',
       active: false,
       deactivatedBy: 'exchange',
+    })
+    // A pending bed order is a first-class row: `commande` is read as-is and a
+    // delivery keeps its own reason, distinct from a cancellation.
+    expect(snapshot?.stockMovements[3]).toEqual({
+      id: 'bed-order',
+      stockId: 'stock1',
+      variantId: 'variant-1',
+      deltaQty: 1,
+      kind: 'commande',
+      active: false,
+      deactivatedBy: 'delivered',
+      saleId: 'sale-1',
+      saleLineId: 'line-1',
+      toStockId: null,
+      note: null,
+      createdAt: CREATED_AT,
+      businessDate: '2026-01-01',
     })
     // The ledger carries no amount: nothing the cloud can return becomes money.
     for (const key of Object.keys(snapshot?.stockMovements[0] ?? {})) {
@@ -894,7 +919,18 @@ describe('SupabaseAdapter.pushOutbox', () => {
         toStockId: 'stock2',
       }),
     })
-    await new SupabaseAdapter(SUPABASE_URL).pushOutbox([deactivation, transfer])
+    const deliveredOrder = outboxItem({
+      entity: 'stock_movement',
+      entityId: 'movement-3',
+      payload: stockMovementPayload({
+        id: 'movement-3',
+        kind: 'commande',
+        deltaQty: 1,
+        active: false,
+        deactivatedBy: 'delivered',
+      }),
+    })
+    await new SupabaseAdapter(SUPABASE_URL).pushOutbox([deactivation, transfer, deliveredOrder])
 
     const rowsById = new Map(posts.map((post) => [String(post.body[0]?.id), post.body[0]]))
     expect(rowsById.get('movement-1')).toMatchObject({
@@ -909,6 +945,14 @@ describe('SupabaseAdapter.pushOutbox', () => {
       deactivated_by: null,
       sale_id: null,
       sale_line_id: null,
+    })
+    // The V3 kind and its delivery reason travel unchanged: the cloud constraint
+    // accepts both, and the owner's mirror needs them to label « Livrée ».
+    expect(rowsById.get('movement-3')).toMatchObject({
+      kind: 'commande',
+      delta_qty: 1,
+      active: false,
+      deactivated_by: 'delivered',
     })
     for (const post of posts) {
       const row = post.body[0] ?? {}

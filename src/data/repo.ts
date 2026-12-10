@@ -144,21 +144,31 @@ export async function createSale(input: NewSaleInput, settings: Settings): Promi
     })
   }
 
-  // The seller picked which reserve the goods come out of; a line without a
-  // source (free sale, `Sur Commande`, legacy caller) consumes no stock.
-  // The movement id is the line id: deterministic, idempotent, immune to
-  // outbox coalescing and retries.
+  // The seller picked which stock this sale belongs to. A mattress line leaves
+  // physical pieces (`vente`, negative); a made-to-order line enters the stock
+  // as a pending order (`commande`, positive) and leaves it only when the sale
+  // is marked delivered. A line without a source (free sale, legacy caller)
+  // consumes nothing. The movement id is the line id: deterministic,
+  // idempotent, immune to outbox coalescing and retries.
+  const tx = db.transaction(
+    ['sales', 'lines', 'payments', 'variants', 'stockMovements', 'outbox'],
+    'readwrite',
+  )
   const stockMovements: StockMovement[] = []
   for (const [index, line] of lines.entries()) {
     const stockId = input.lines[index]?.stockId ?? null
     if (!stockId || !line.variantId) continue
+    const variant = await tx.objectStore('variants').get(line.variantId)
+    if (!variant) continue
+    const madeToOrder = variant.availability === 'commande'
     stockMovements.push({
       id: line.id,
       stockId,
       variantId: line.variantId,
-      deltaQty: -line.qty,
-      kind: 'vente',
+      deltaQty: madeToOrder ? line.qty : -line.qty,
+      kind: madeToOrder ? 'commande' : 'vente',
       active: true,
+      deactivatedBy: null,
       saleId,
       saleLineId: line.id,
       toStockId: null,
@@ -170,7 +180,6 @@ export async function createSale(input: NewSaleInput, settings: Settings): Promi
     })
   }
 
-  const tx = db.transaction(['sales', 'lines', 'payments', 'stockMovements', 'outbox'], 'readwrite')
   tx.objectStore('sales').put(sale)
   tx.objectStore('outbox').put(outboxItem('sale', saleId, 'upsert', sale))
   for (const line of lines) {
@@ -385,16 +394,64 @@ export async function restoreVoidedSale(saleId: string): Promise<void> {
   tx.objectStore('outbox').put(outboxItem('sale', saleId, 'upsert', restored))
 
   // Legacy sales (recorded before the stock feature) have no movement: nothing
-  // is invented for them. An impact released by a size exchange already put the
-  // article back on the shelf: restoring the sale must not subtract it again.
+  // is invented for them. A movement released for good (delivered pending bed,
+  // or legacy exchange) must never come back: restoring the old sale cannot
+  // undo a delivery.
   const saleLines = await tx.objectStore('lines').index('by-sale').getAll(saleId)
   for (const line of saleLines) {
     const movement = await tx.objectStore('stockMovements').get(line.id)
     if (!movement) continue
-    if (movement.deactivatedBy === 'exchange') continue
+    if (movement.deactivatedBy === 'delivered' || movement.deactivatedBy === 'exchange') continue
     const active: StockMovement = { ...movement, active: true, deactivatedBy: null }
     tx.objectStore('stockMovements').put(active)
     tx.objectStore('outbox').put(outboxItem('stock_movement', active.id, 'upsert', active))
+  }
+
+  await tx.done
+}
+
+/**
+ * Marks a sale delivered and releases its pending bed orders from the stock.
+ *
+ * A delivered order left the shop for good: the `commande` impact stops
+ * counting (`deactivatedBy: 'delivered'`) so a later restore of the same sale
+ * cannot bring it back. Mattress impacts are already out of the stock at sale
+ * time and are left untouched. Idempotent: marking an already delivered sale
+ * again writes nothing.
+ */
+export async function deliverSale(
+  saleId: string,
+  options: { dayStartHour?: number } = {},
+): Promise<void> {
+  const db = await getDb()
+  const tx = db.transaction(['sales', 'lines', 'stockMovements', 'outbox'], 'readwrite')
+  const sale = await tx.objectStore('sales').get(saleId)
+  if (!sale) throw new Error('Vente introuvable')
+  if (sale.orderState === 'delivered') return
+
+  const now = new Date()
+  const iso = now.toISOString()
+  const delivered: Sale = {
+    ...sale,
+    orderState: 'delivered',
+    // The delivery date is a business day, on the shop's own day boundary.
+    deliveryDate: businessDateOf(now, options.dayStartHour ?? 0),
+    updatedAt: iso,
+  }
+  tx.objectStore('sales').put(delivered)
+  tx.objectStore('outbox').put(outboxItem('sale', saleId, 'upsert', delivered))
+
+  const saleLines = await tx.objectStore('lines').index('by-sale').getAll(saleId)
+  for (const line of saleLines) {
+    const movement = await tx.objectStore('stockMovements').get(line.id)
+    if (!movement || !movement.active || movement.kind !== 'commande') continue
+    const released: StockMovement = {
+      ...movement,
+      active: false,
+      deactivatedBy: 'delivered',
+    }
+    tx.objectStore('stockMovements').put(released)
+    tx.objectStore('outbox').put(outboxItem('stock_movement', released.id, 'upsert', released))
   }
 
   await tx.done
@@ -460,42 +517,49 @@ export async function updateLine(
 
   // Keep the stock impact in phase with the line.
   //
-  // A price/quantity correction keeps the sale's current stock decision. A
-  // real size change re-decides it: the article physically changes, so a
-  // `stock` size keeps the pieces out while a made-to-order size releases the
-  // impact (`exchange`), which also stops a later restore from resurrecting it.
+  // A price/quantity correction keeps the sale's current decision (only the
+  // signed quantity is refreshed). A real size change **re-decides the nature**:
+  // a mattress size takes pieces out (`vente`, negative), a made-to-order size
+  // becomes a pending order (`commande`, positive). The impact stays active
+  // unless the sale is canceled or already delivered.
   const sale = line.saleId ? await tx.objectStore('sales').get(line.saleId) : undefined
   const variantId = updated.variantId
   const variant = variantId ? await tx.objectStore('variants').get(variantId) : undefined
-  const counting = sale == null || sale.canceledAt == null
+  const counting = sale == null || (sale.canceledAt == null && sale.orderState !== 'delivered')
   const movement = await tx.objectStore('stockMovements').get(lineId)
   const variantChanged = patch.variantId !== undefined && patch.variantId !== line.variantId
 
   if (movement) {
+    let nextKind = movement.kind
+    let nextDelta = movement.kind === 'commande' ? updated.qty : -updated.qty
     let nextActive = movement.active
     let nextReason = movement.deactivatedBy ?? null
-    if (counting && variantChanged) {
-      const isStock = variant != null && variant.availability === 'stock'
-      nextActive = isStock
-      nextReason = isStock ? null : 'exchange'
+    if (counting && variantChanged && variant) {
+      const madeToOrder = variant.availability === 'commande'
+      nextKind = madeToOrder ? 'commande' : 'vente'
+      nextDelta = madeToOrder ? updated.qty : -updated.qty
+      nextActive = true
+      nextReason = null
     }
     const next: StockMovement = {
       ...movement,
       variantId: variantId ?? movement.variantId,
-      deltaQty: -updated.qty,
+      deltaQty: nextDelta,
+      kind: nextKind,
       active: nextActive,
       deactivatedBy: nextReason,
     }
     tx.objectStore('stockMovements').put(next)
     tx.objectStore('outbox').put(outboxItem('stock_movement', next.id, 'upsert', next))
-  } else if (counting && variant?.availability === 'stock' && variantId && options.stockId) {
+  } else if (counting && variant && variantId && options.stockId) {
     const createdAt = monotonicIso()
+    const madeToOrder = variant.availability === 'commande'
     const next: StockMovement = {
       id: lineId,
       stockId: options.stockId,
       variantId,
-      deltaQty: -updated.qty,
-      kind: 'vente',
+      deltaQty: madeToOrder ? updated.qty : -updated.qty,
+      kind: madeToOrder ? 'commande' : 'vente',
       active: true,
       deactivatedBy: null,
       saleId: line.saleId,
@@ -552,11 +616,33 @@ export async function countStock(
   const now = new Date()
   const counted = Math.max(0, Math.trunc(input.countedQty))
 
+  const tx = db.transaction(['stockMovements', 'linkedStock', 'variants', 'outbox'], 'readwrite')
+  const variant = await tx.objectStore('variants').get(input.variantId)
+  // For a made-to-order cell the operator types the real number of pending
+  // orders. Named orders already counted by the ledger must not be counted a
+  // second time: the baseline only stores the part **no sale explains** (the
+  // orders sold before the app). The displayed quantity is then
+  // `baseline + every active commande row`, whenever the row was created.
+  let deltaQty = counted
+  if (variant?.availability === 'commande') {
+    const [ownRows, linkedRows] = await Promise.all([
+      tx.objectStore('stockMovements').index('by-variant').getAll(input.variantId),
+      tx.objectStore('linkedStock').index('by-variant').getAll(input.variantId),
+    ])
+    let named = 0
+    for (const row of [...ownRows, ...linkedRows]) {
+      if (row.stockId !== input.stockId) continue
+      if (row.kind !== 'commande' || !row.active) continue
+      named += row.deltaQty
+    }
+    deltaQty = counted - named
+  }
+
   const movement: StockMovement = {
     id: crypto.randomUUID(),
     stockId: input.stockId,
     variantId: input.variantId,
-    deltaQty: counted,
+    deltaQty,
     kind: 'inventaire',
     active: true,
     saleId: null,
@@ -566,7 +652,6 @@ export async function countStock(
     createdAt: monotonicIso(),
     businessDate: businessDateOf(now, settings.dayStartHour),
   }
-  const tx = db.transaction(['stockMovements', 'outbox'], 'readwrite')
   tx.objectStore('stockMovements').put(movement)
   tx.objectStore('outbox').put(outboxItem('stock_movement', movement.id, 'upsert', movement))
   await tx.done

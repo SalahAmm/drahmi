@@ -8,7 +8,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS } from '@/data/seed'
 import { businessDateOf, formatDateShort, formatTime } from '@/domain/dates'
 import { isolateMoney, formatNumber } from '@/domain/money'
-import type { Product, StockMovement, StockMovementKind, Variant } from '@/domain/types'
+import type {
+  Product,
+  Sale,
+  SaleLine,
+  StockMovement,
+  StockMovementKind,
+  Variant,
+} from '@/domain/types'
 import { I18nProvider, translate, type I18nKey } from '@/i18n'
 
 import { useLinkedShopStore } from '@/state/linked-shop'
@@ -175,7 +182,11 @@ function ledger(): StockMovement[] {
   ]
 }
 
-function resetStores(stockMovements: StockMovement[] = ledger()): void {
+function resetStores(
+  stockMovements: StockMovement[] = ledger(),
+  sales: Sale[] = [],
+  lines: SaleLine[] = [],
+): void {
   const initial = useAppStore.getInitialState()
   useAppStore.setState({
     ...initial,
@@ -184,6 +195,8 @@ function resetStores(stockMovements: StockMovement[] = ledger()): void {
     settings: { ...DEFAULT_SETTINGS },
     products: PRODUCTS,
     variants: VARIANTS,
+    sales,
+    lines,
     stockMovements,
     linkedStock: [],
     stockSyncedAt: null,
@@ -196,6 +209,40 @@ function resetStores(stockMovements: StockMovement[] = ledger()): void {
     error: false,
     discovered: true,
   })
+}
+
+/** A pending bed sale whose buyer the stock sheet must list. */
+const BED_SALE: Sale = {
+  id: 'sale-bed',
+  createdAt: '2026-01-02T09:00:00.000Z',
+  businessDate: '2026-01-02',
+  clientName: 'Ali',
+  clientPhone: '0550 11 22 33',
+  note: null,
+  orderState: 'ordered',
+  deliveryDate: null,
+  canceledAt: null,
+  cancelReason: null,
+  updatedAt: '2026-01-02T09:00:00.000Z',
+}
+
+function bedLine(patch: Partial<SaleLine> = {}): SaleLine {
+  return {
+    id: 'line-bed',
+    saleId: BED_SALE.id,
+    productId: PRODUCT_MATELAS.id,
+    variantId: V_ORDER.id,
+    nameFr: PRODUCT_MATELAS.nameFr,
+    nameAr: PRODUCT_MATELAS.nameAr,
+    emblem: 'ortho',
+    sizeLabel: V_ORDER.sizeLabel,
+    unitPriceDa: 38_000,
+    discountDa: 0,
+    costDa: 28_000,
+    qty: 1,
+    categoryId: 'matelas',
+    ...patch,
+  }
 }
 
 function renderStock(language: 'fr' | 'ar' = 'fr') {
@@ -224,6 +271,13 @@ function rowQuantities(productId: string): (string | null)[] {
   return Array.from(stockRow(productId).querySelectorAll('[data-stock-quantity]')).map((element) =>
     element.getAttribute('data-stock-quantity'),
   )
+}
+
+/** The `data-stock-quantity` of the chip whose size label matches. */
+function chipQuantity(productId: string, sizeLabel: string): string | null {
+  const chips = Array.from(stockRow(productId).querySelectorAll('[data-stock-quantity]'))
+  const chip = chips.find((element) => plain(element.textContent ?? '').includes(sizeLabel))
+  return chip?.getAttribute('data-stock-quantity') ?? null
 }
 
 type User = ReturnType<typeof userEvent.setup>
@@ -256,8 +310,9 @@ describe('StockScreen reserves', () => {
     expect(document.querySelector('[data-stock-tab]')?.getAttribute('data-stock-tab')).toBe(
       'stock1',
     )
-    // Five sizes now: the made-to-order 200×200 is listed too, as `order`.
-    expect(rowQuantities(PRODUCT_MATELAS.id)).toEqual(['3', 'uncounted', 'order', '0', '4'])
+    // Five sizes now: the made-to-order 200×200 is listed too, with no count at
+    // all (`commande`), never a piece quantity.
+    expect(rowQuantities(PRODUCT_MATELAS.id)).toEqual(['3', 'uncounted', 'commande', '0', '4'])
 
     await user.click(screen.getByRole('button', { name: /Stock 2/ }))
 
@@ -265,9 +320,15 @@ describe('StockScreen reserves', () => {
       'stock2',
     )
     // The same sizes read differently in the other reserve: a is unknown there,
-    // b is counted, the made-to-order size is still not stocked, zero was never
-    // counted and both still holds 3 pieces.
-    expect(rowQuantities(PRODUCT_MATELAS.id)).toEqual(['uncounted', '2', 'order', 'uncounted', '3'])
+    // b is counted, the made-to-order size still holds no known order, zero was
+    // never counted and both still holds 3 pieces.
+    expect(rowQuantities(PRODUCT_MATELAS.id)).toEqual([
+      'uncounted',
+      '2',
+      'commande',
+      'uncounted',
+      '3',
+    ])
   })
 
   it('sums the counted pieces of the selected reserve in the hero number', async () => {
@@ -308,7 +369,7 @@ describe('StockScreen reserves', () => {
     expect(within(row).getAllByText(fr('stock.notCounted')).length).toBeGreaterThanOrEqual(1)
   })
 
-  it('lists every catalogue size, and labels a made-to-order one « Sur commande »', () => {
+  it('lists every catalogue size, and a made-to-order one says « En commande »', () => {
     renderStock()
 
     const row = stockRow(PRODUCT_MATELAS.id)
@@ -316,15 +377,16 @@ describe('StockScreen reserves', () => {
     // are listed, and a not-yet-counted made-to-order size says so plainly.
     expect(row.querySelectorAll('[data-stock-quantity]')).toHaveLength(5)
     expect(plain(row.textContent ?? '')).toContain('200×200')
-    expect(within(row).getByText(fr('sell.surCommande'))).toBeInTheDocument()
+    expect(within(row).getByText(fr('stock.onOrderShort'))).toBeInTheDocument()
+    // A bed is never labelled like a sale mode on the stock screen.
+    expect(within(row).queryByText(fr('sell.surCommande'))).not.toBeInTheDocument()
     // A model whose only size is made-to-order now gets a card too.
     expect(document.querySelector(`[data-stock-row="${PRODUCT_LITS.id}"]`)).not.toBeNull()
   })
 
-  it('shows a counted made-to-order bed size in the list and in the hero pieces', () => {
-    // The operator received a made-to-order bed early and counted it: it is
-    // physically on the shelf, so it is a real quantity — but it is not part of
-    // the normal assortment he is asked to count.
+  it('shows a counted bed as pending orders, never in the physical pieces hero', () => {
+    // The operator counted a bed that normally has to be ordered: it is a queue
+    // of orders, not a mattress on a shelf.
     resetStores([...ledger(), movement({ variantId: V_LITS.id, stockId: 'stock1', deltaQty: 2 })])
     renderStock()
 
@@ -332,8 +394,16 @@ describe('StockScreen reserves', () => {
     expect(bedRow.querySelector('[data-stock-quantity]')?.getAttribute('data-stock-quantity')).toBe(
       '2',
     )
-    // Hero: 9 stock-assortment pieces + the bed's 2.
-    expect(within(summaryCard()).getByText('11')).toBeInTheDocument()
+    expect(
+      within(bedRow).getByText(textIs(fr('stock.onOrder', { n: quantity(2) }))),
+    ).toBeInTheDocument()
+    // Hero: the physique pieces only, 9. The bed's 2 must never add up to 11.
+    expect(within(summaryCard()).getByText('9')).toBeInTheDocument()
+    expect(within(summaryCard()).queryByText('11')).not.toBeInTheDocument()
+    // The reserve's pending total is its own neutral pill.
+    expect(
+      within(summaryCard()).getByText(textIs(fr('stock.onOrderTotal', { n: quantity(2) }))),
+    ).toBeInTheDocument()
     // « À compter » and the progress denominator stay on the stock assortment:
     // 5 stock sizes, 4 counted, 1 missing — the bed never inflates the obligation.
     expect(
@@ -346,9 +416,9 @@ describe('StockScreen reserves', () => {
     ).toBeInTheDocument()
   })
 
-  it('closes the empty state on a counted made-to-order cell and counts its rupture', () => {
-    // One stock size counted, plus the made-to-order display models: the hero and
-    // the ruptures cover every counted cell, made-to-order included.
+  it('never labels a bed « Rupture » and keeps the hero on physical pieces', () => {
+    // One stock size counted, plus two counted beds: one with an order, one at
+    // zero. The empty state closes, but the beds are a queue, not a shelf.
     resetStores([
       movement({ variantId: V_A.id, stockId: 'stock1', deltaQty: 3 }),
       movement({ variantId: V_LITS.id, stockId: 'stock1', deltaQty: 2 }),
@@ -357,16 +427,20 @@ describe('StockScreen reserves', () => {
     renderStock()
 
     expect(document.querySelector('[data-stock-empty]')).toBeNull()
-    // The bed that arrived early shows its pieces; the display model at zero is
-    // a rupture, not hidden because its size is `commande`.
     expect(rowQuantities(PRODUCT_LITS.id)).toEqual(['2'])
+    // A counted bed at zero reads « 0 en commande », never a rupture, never a
+    // negative number.
+    const zeroChip = stockRow(PRODUCT_MATELAS.id).querySelector('[data-stock-quantity="0"]')
+    if (!zeroChip) throw new Error('Zero-counted bed chip missing')
+    expect(plain(zeroChip.textContent ?? '')).toContain(
+      plain(fr('stock.onOrder', { n: quantity(0) })),
+    )
     expect(
-      within(stockRow(PRODUCT_MATELAS.id)).getAllByText(fr('stock.rupture')).length,
-    ).toBeGreaterThanOrEqual(1)
-    // Hero counts 3 + 2 + 0; the rupture pill counts the zero-counted model.
-    expect(within(summaryCard()).getByText('5')).toBeInTheDocument()
-    const rupturePill = within(summaryCard()).getByText(fr('stock.rupture'))
-    expect(plain(rupturePill.textContent ?? '')).toBe(`${fr('stock.rupture')}1`)
+      within(stockRow(PRODUCT_LITS.id)).queryByText(fr('stock.rupture')),
+    ).not.toBeInTheDocument()
+    // Hero counts the shelves only: 3 physical pieces, not 3 + 2 + 0.
+    expect(within(summaryCard()).getByText('3')).toBeInTheDocument()
+    expect(within(summaryCard()).queryByText('5')).not.toBeInTheDocument()
   })
 
   it('shows the counted reserve pieces as the tab count', () => {
@@ -374,6 +448,95 @@ describe('StockScreen reserves', () => {
 
     const stock2 = screen.getByRole('button', { name: /Stock 2/ })
     expect(plain(stock2.textContent ?? '')).toContain('5')
+  })
+
+  it('lowers a bed cell when a pre-count order is delivered', () => {
+    // The order exists BEFORE the count: the old absolute-baseline rule would
+    // freeze the queue for ever. The display must follow the delivery.
+    const baseline = movement({
+      id: 'count-bed',
+      variantId: V_ORDER.id,
+      stockId: 'stock1',
+      kind: 'inventaire',
+      deltaQty: 1,
+      createdAt: '2026-01-02T10:00:00.000Z',
+    })
+    const order = movement({
+      id: 'bed-order',
+      variantId: V_ORDER.id,
+      stockId: 'stock1',
+      kind: 'commande',
+      deltaQty: 1,
+      saleId: BED_SALE.id,
+      saleLineId: 'line-bed',
+      createdAt: '2026-01-01T09:00:00.000Z',
+    })
+    resetStores([baseline, order], [BED_SALE], [bedLine()])
+    const { rerender } = renderStock()
+
+    expect(chipQuantity(PRODUCT_MATELAS.id, '200×200')).toBe('2')
+
+    // The employee delivered the order: only `active` flips on the same row.
+    resetStores(
+      [baseline, { ...order, active: false, deactivatedBy: 'delivered' }],
+      [BED_SALE],
+      [bedLine()],
+    )
+    rerender(
+      <I18nProvider language="fr">
+        <StockScreen />
+      </I18nProvider>,
+    )
+
+    expect(chipQuantity(PRODUCT_MATELAS.id, '200×200')).toBe('1')
+  })
+
+  it('never renders a negative pending quantity', () => {
+    // A v1 legacy `vente` row on a size that became a bed: it cannot subtract
+    // from a work queue, so the cell stays at its counted zero.
+    resetStores([
+      movement({ variantId: V_ORDER.id, stockId: 'stock1', kind: 'inventaire', deltaQty: 0 }),
+      movement({ variantId: V_ORDER.id, stockId: 'stock1', deltaQty: -1, kind: 'vente' }),
+    ])
+    renderStock()
+
+    expect(chipQuantity(PRODUCT_MATELAS.id, '200×200')).toBe('0')
+    const row = plain(stockRow(PRODUCT_MATELAS.id).textContent ?? '')
+    expect(row).not.toContain('−1')
+    expect(row).not.toContain('-1')
+  })
+
+  it('clamps a reduced baseline to zero instead of showing a negative order', () => {
+    // Counting 0 while named orders were active stores a negative unnamed
+    // baseline: after the deliveries the raw queue is -2, the screen says 0.
+    resetStores([
+      movement({ variantId: V_ORDER.id, stockId: 'stock1', kind: 'inventaire', deltaQty: -2 }),
+    ])
+    renderStock()
+
+    expect(chipQuantity(PRODUCT_MATELAS.id, '200×200')).toBe('0')
+    expect(plain(stockRow(PRODUCT_MATELAS.id).textContent ?? '')).toContain(
+      plain(fr('stock.onOrder', { n: quantity(0) })),
+    )
+    // The reserve pill sums clamped cells: no « −2 en commande » above the grid.
+    expect(within(summaryCard()).queryByText((content) => plain(content).includes('−'))).toBeNull()
+  })
+
+  it('keeps the physical hero unknown when only beds are counted', () => {
+    resetStores([movement({ variantId: V_ORDER.id, stockId: 'stock1', deltaQty: 2 })])
+    renderStock()
+
+    // No stock size is counted: the pieces number is unknown, not zero.
+    expect(within(summaryCard()).getByText(fr('stock.notCounted'))).toBeInTheDocument()
+    expect(within(summaryCard()).queryByText(fr('stock.rupture'))).not.toBeInTheDocument()
+    // The pending beds get their own neutral pill.
+    expect(
+      within(summaryCard()).getByText(textIs(fr('stock.onOrderTotal', { n: quantity(2) }))),
+    ).toBeInTheDocument()
+    // « À compter » stays on the five stock sizes: a bed is never an obligation.
+    expect(
+      within(summaryCard()).getByText(textIs(fr('stock.toCount', { n: quantity(5) }))),
+    ).toBeInTheDocument()
   })
 })
 
@@ -476,6 +639,167 @@ describe('StockScreen filters and empty state', () => {
     expect(
       screen.queryByText(textIs(fr('stock.linkedTime', { time: formatTime(threeDaysAgo, 'fr') }))),
     ).not.toBeInTheDocument()
+  })
+})
+
+describe('StockItemSheet pending bed orders', () => {
+  function baselineRow(): StockMovement {
+    return movement({
+      id: 'count-bed',
+      variantId: V_ORDER.id,
+      stockId: 'stock1',
+      kind: 'inventaire',
+      deltaQty: 3,
+      createdAt: '2026-01-02T10:00:00.000Z',
+    })
+  }
+
+  function orderRow(patch: Partial<StockMovement> = {}): StockMovement {
+    return movement({
+      id: 'bed-order',
+      variantId: V_ORDER.id,
+      stockId: 'stock1',
+      kind: 'commande',
+      deltaQty: 1,
+      saleId: BED_SALE.id,
+      saleLineId: 'line-bed',
+      createdAt: '2026-01-01T09:00:00.000Z',
+      ...patch,
+    })
+  }
+
+  async function openBedSheet(user: User): Promise<void> {
+    await user.click(within(stockRow(PRODUCT_MATELAS.id)).getByRole('button', { name: /200×200/ }))
+  }
+
+  it('offers only « Compter », lists the buyers and never shows money', async () => {
+    resetStores([baselineRow(), orderRow()], [BED_SALE], [bedLine()])
+    const user = userEvent.setup()
+    renderStock()
+    await openBedSheet(user)
+
+    expect(screen.getByText(fr('stock.orderSheetHint'))).toBeInTheDocument()
+    expect(screen.getByText(fr('stock.ordersTitle'))).toBeInTheDocument()
+    // The buyer comes from the sale, never from the quantity row.
+    expect(screen.getByText('Ali')).toBeInTheDocument()
+    expect(screen.getByText('0550 11 22 33')).toBeInTheDocument()
+    expect(screen.getByText(fr('stock.orderStateOrdered'))).toBeInTheDocument()
+    // 3 unnamed + 1 named: the baseline line only counts the operator's part.
+    expect(
+      screen.getByText(textIs(fr('stock.orderBaseline', { n: quantity(3) }))),
+    ).toBeInTheDocument()
+
+    // A bed is counted, never received into a reserve nor moved between them.
+    expect(screen.getByRole('button', { name: fr('stock.count') })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: fr('common.add') })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: fr('stock.move') })).not.toBeInTheDocument()
+    // Read-only: the stock is not money and has no free-text field.
+    expect(screen.queryByText(/\d[\s\u00a0]*DA/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).toBeNull()
+  })
+
+  it('shows a linked order as « Boutique 2 », never as the initial count', async () => {
+    // The employee's ledger is mirrored; his tickets may or may not be in the
+    // read-only snapshot. Neither case may read as the owner's baseline.
+    resetStores([baselineRow()], [], [])
+    useAppStore.setState({
+      linkedStock: [
+        orderRow({
+          id: 'remote-known',
+          saleId: 'remote-sale',
+          saleLineId: 'remote-line',
+        }),
+        orderRow({
+          id: 'remote-anon',
+          saleId: 'remote-sale-2',
+          saleLineId: 'remote-line-2',
+        }),
+      ],
+    })
+    useLinkedShopStore.setState({
+      link: { id: 'linked-shop', label: 'Boutique 2', shopName: null },
+      snapshot: {
+        from: '2026-01-01',
+        to: '2026-01-02',
+        fetchedAt: '2026-01-02T10:00:00.000Z',
+        sales: [{ ...BED_SALE, id: 'remote-sale', clientName: 'Karim' }],
+        lines: [bedLine({ id: 'remote-line', saleId: 'remote-sale' })],
+        payments: [],
+      },
+      loading: false,
+      stale: false,
+      error: false,
+      discovered: true,
+    })
+
+    const user = userEvent.setup()
+    renderStock()
+    await openBedSheet(user)
+
+    // The resolved linked buyer is shown…
+    expect(screen.getByText('Karim')).toBeInTheDocument()
+    // …and the unresolved one is named after the shop, never « Sans nom ».
+    expect(screen.getByText(fr('stock.orderLinkedShop'))).toBeInTheDocument()
+    expect(screen.queryByText(fr('stock.orderNoName'))).not.toBeInTheDocument()
+    // The owner's nameless remainder is 3, not the whole 5-bed queue.
+    expect(
+      screen.getByText(textIs(fr('stock.orderBaseline', { n: quantity(3) }))),
+    ).toBeInTheDocument()
+    expect(screen.getByText(fr('stock.orderLinkedHint'))).toBeInTheDocument()
+  })
+
+  it('shows an own order with no resolvable sale as « Sans nom »', async () => {
+    // The impact exists but the sale does not (a restored ledger without its
+    // tickets): the owner's label is « Sans nom », never the linked-shop one.
+    resetStores([baselineRow(), orderRow({ saleId: null, saleLineId: 'missing-line' })], [], [])
+    const user = userEvent.setup()
+    renderStock()
+    await openBedSheet(user)
+
+    expect(screen.getByText(fr('stock.orderNoName'))).toBeInTheDocument()
+    expect(screen.queryByText(fr('stock.orderLinkedShop'))).not.toBeInTheDocument()
+    // The 3-bed baseline is still only the owner's remainder.
+    expect(
+      screen.getByText(textIs(fr('stock.orderBaseline', { n: quantity(3) }))),
+    ).toBeInTheDocument()
+  })
+
+  it('removes a delivered order from the buyers list', async () => {
+    resetStores([baselineRow(), orderRow()], [BED_SALE], [bedLine()])
+    const user = userEvent.setup()
+    const { rerender } = renderStock()
+    await openBedSheet(user)
+    expect(screen.getByText('Ali')).toBeInTheDocument()
+
+    resetStores(
+      [baselineRow(), orderRow({ active: false, deactivatedBy: 'delivered' })],
+      [BED_SALE],
+      [bedLine()],
+    )
+    rerender(
+      <I18nProvider language="fr">
+        <StockScreen />
+      </I18nProvider>,
+    )
+
+    expect(screen.queryByText('Ali')).not.toBeInTheDocument()
+  })
+
+  it('labels a delivered order « Commande » + « Livrée », never a cancelled sale', async () => {
+    resetStores(
+      [baselineRow(), orderRow({ active: false, deactivatedBy: 'delivered' })],
+      [BED_SALE],
+      [bedLine()],
+    )
+    const user = userEvent.setup()
+    renderStock()
+    await openBedSheet(user)
+
+    const deliveredTag = screen.getByText(fr('stock.deliveredTag'))
+    const entry = deliveredTag.closest('li')
+    if (!entry) throw new Error('History entry missing')
+    expect(plain(entry.textContent ?? '')).toContain(fr('stock.commande'))
+    expect(plain(entry.textContent ?? '')).not.toContain(fr('stock.canceledSale'))
   })
 })
 

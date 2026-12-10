@@ -36,7 +36,10 @@ C'est enregistré, même sans réseau. Pour négocier, utilise −1 000 / −2 0
 
 ## 4. Le stock — Stock 1 et Stock 2
 
-Ton stock est dans **une seule application**, mais il a **deux endroits physiques** : **Stock 1** et **Stock 2**. Les deux boutiques vendent à partir des deux.
+Ton stock vit dans **une seule application** et il a **deux stocks** : **Stock 1** et **Stock 2**. Les deux boutiques vendent à partir des deux. Il suit **deux choses différentes** :
+
+- les **matelas** (taille « En stock ») : des **pièces** réellement présentes ;
+- les **lits** (taille « Sur Commande ») : des **commandes déjà vendues, pas encore livrées**.
 
 **Compter (la première fois).**
 
@@ -45,36 +48,34 @@ Ton stock est dans **une seule application**, mais il a **deux endroits physique
 3. Touche un modèle, puis la taille.
 4. Touche **Compter**, tape la quantité réellement présente, puis **Enregistrer le comptage**.
 
-Un article que tu n'as pas encore compté affiche **« Non compté »** : ce n'est pas zéro, c'est inconnu. Le compteur **« à compter »** te dit combien il reste à faire dans la réserve affichée. Les tailles **En stock** sont celles à compter en priorité ; une taille **Sur Commande** n'est pas comptée par défaut, mais tu peux la compter si la marchandise est là (voir plus bas).
+Un article jamais compté affiche **« Non compté »** (un matelas) ou **« En commande »** (un lit) : ce n'est pas zéro, c'est inconnu. Le compteur **« à compter »** ne concerne que les matelas. Pour un lit, le nombre à saisir est le nombre de **commandes déjà vendues et pas encore livrées**.
 
 **Quand tu vends.**
 
-Dans la feuille de vente, une ligne **« Prendre de »** apparaît : **Stock 1** ou **Stock 2**. Elle est déjà remplie (Stock 1 pour toi, Stock 2 pour l'employé) : tu ne touches rien pour une vente normale. Si la marchandise sort de l'autre réserve, touche-la une fois — le choix reste mémorisé sur ton téléphone. La quantité baisse exactement dans la réserve choisie.
+La feuille de vente affiche **« Quel stock ? »** avec **Stock 1** et **Stock 2**. C'est **toi qui choisis**, à chaque vente ; l'application pré-remplit seulement le dernier stock utilisé sur ton téléphone (Stock 1 au premier lancement), elle ne t'impose jamais rien. Pour un **matelas**, la quantité baisse dans le stock choisi. Pour un **lit**, la commande est **ajoutée** à ce stock en attente de livraison ; tu peux noter le **nom du client** et son téléphone (facultatif : la vente n'est jamais bloquée).
 
-**Ajouter et déplacer.**
+**Ajouter et déplacer (matelas).**
 
 - **Ajouter** : une livraison, un retour, un réassort.
 - **Déplacer** : tu passes des pièces de Stock 1 à Stock 2 (ou l'inverse). Il faut que les deux côtés soient comptés.
 - Une erreur ne se supprime pas : touche **Compter** et saisis la bonne quantité.
 
-**Rupture.** Une quantité à zéro (ou en dessous après une vente) affiche **« Rupture »**. L'application **ne bloque jamais une vente** : tu peux toujours vendre, puis recompter.
+**Rupture (matelas).** Une quantité à zéro (ou en dessous après une vente) affiche **« Rupture »**. L'application **ne bloque jamais une vente** : tu peux toujours vendre, puis recompter. Un lit en commande n'est jamais une rupture.
 
 **Ce que le stock ne fait pas.** Il ne change jamais la Caisse, la Fayda ni les Bilans. Ce n'est pas de l'argent : c'est de la marchandise.
 
-**Un lit « Sur commande » peut aussi être en réserve.** Le libellé « Sur commande » veut dire « d'habitude fabriqué après la commande » — pas « interdit du stock ». Si le lit est physiquement là (livraison de l'atelier, modèle d'exposition) :
+**Les lits : vendus d'abord, livrés ensuite.**
 
-1. Dans **Stock**, touche la taille « Sur commande » et fais **Compter** (ou **Ajouter**).
-2. À la vente, touche **Stock 1** ou **Stock 2** dans « Prendre de » — seulement si la marchandise sort vraiment de l'étagère.
+1. À la vente d'un lit, touche **Stock 1** ou **Stock 2** dans « Quel stock ? » et, si tu veux, le **nom du client**.
+2. Le lit apparaît dans ce stock : **« N en commande »**. Touche la taille pour voir les **commandes en attente** avec le nom, le téléphone, la date et l'état — jamais un montant.
+3. Quand tu livres le lit au client, ouvre la vente dans le **Journal** et touche **Marquer livrée** : le lit **disparaît** du stock et de la liste.
+4. Une vente de lit supprimée par erreur disparaît aussi ; si tu la rétablis, elle revient. Une commande déjà livrée ne revient pas.
 
-Le choix vaut pour cette vente seulement : la fois suivante, l'application redemande **« Sur commande »**, donc une vraie commande ne baisse jamais le stock en silence.
+**Les lits déjà vendus avant l'application** ne sont pas recalculés : touche la taille et **Compte** combien de commandes sont encore en attente dans chaque stock. Elles s'affichent **« sans nom (comptage initial) »** ; chaque nouvelle vente, elle, porte le nom de son client.
 
-**Les ventes de lits déjà enregistrées** ne sont pas recalculées : le premier comptage des lits remet les quantités à la réalité, et toutes les ventes suivantes baissent normalement.
+**Le vendeur de la Boutique 2** choisit aussi le stock et peut noter le client, mais **il ne voit aucune quantité** : c'est toi qui tiens le stock.
 
-**Le vendeur de la Boutique 2** choisit aussi la réserve d'où sort la marchandise, mais **il ne voit aucune quantité** : c'est toi qui tiens le stock.
-
-**العربية باختصار:** « حسب الطلب » تعني أن الصنف يُصنع عادة بعد الطلب، وليس أنه ممنوع من المخزون. إن كان السرير موجوداً فعلاً، اضغط مقاسه في « المخزون » ثم « جرد » أو « إضافة »، وعند البيع اختر المخزن الذي خرجت منه فعلاً. الاختيار لهذه البيعة فقط، وفي المرة القادمة يعود الافتراضي إلى « حسب الطلب ». المبيعات القديمة لا تُعاد حسابياً: أول جرد يعيد الأرقام إلى الواقع.
-
-**العربية باختصار:** المخزون واحد لكن له مكانان: المخزن 1 والمخزن 2. من تبويب « المخزون » اضغط منتجاً ثم مقاساً ثم « جرد » وأدخل الكمية الحقيقية. أي صنف غير مجرود يظهر « غير محسوب ». عند البيع تختار « من » أياً من المخزنين، والاختيار محفوظ في الهاتف. « إضافة » للاستلام، و« نقل » بين المخزنين (بعد جرد الاثنين). « نفد » لا يمنع البيع أبداً. المخزون لا يمس الصندوق ولا الفايدة. العامل في المحل 2 لا يرى أي كمية.
+**العربية باختصار:** المخزون واحد في التطبيق وله مخزنان: المخزن 1 والمخزن 2. يتابع شيئين مختلفين: **المراتب** قطع حقيقية، و**الأسرّة** طلبات مبيعة لم تُسلّم بعد. عند الجرد أدخل العدد الحقيقي لكل مقاس: للمرتب عدد القطع، وللسرير عدد الطلبات غير المسلّمة. عند البيع **تختار أنت** المخزن (1 أو 2) في كل بيعة، والتطبيق يملأ آخر اختيار فقط. المرتب ينقص من المخزن المختار، والسرير يُضاف إليه كطلب، ويمكنك كتابة اسم المشتري. عند تسليم السرير اضغط « تم التسليم » في اليومية فيخرج من المخزون. الطلبات القديمة تُجرد كعدد بدون اسم، وكل بيعة جديدة تحمل اسم صاحبها. « نفد » لا يمنع البيع أبداً. المخزون لا يمس الصندوق ولا الفايدة. العامل في المحل 2 لا يرى أي كمية.
 
 ## 5. Avance / Reste
 

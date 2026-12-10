@@ -76,6 +76,7 @@ async function clearDatabase(): Promise<void> {
 beforeEach(async () => {
   localStorage.clear()
   await clearDatabase()
+  await seedCatalogueDb()
   useAppStore.setState({
     ready: true,
     loadError: null,
@@ -97,6 +98,21 @@ beforeEach(async () => {
     syncing: false,
   })
 })
+
+/**
+ * The sheet reads the catalogue from the store, but the repository resolves a
+ * line's nature (`stock` / `commande`) from IndexedDB: a submitting test needs
+ * the real rows in the database too.
+ */
+async function seedCatalogueDb(): Promise<void> {
+  const db = await getDb()
+  const tx = db.transaction(['products', 'variants'], 'readwrite')
+  tx.objectStore('products').put(PRODUCT)
+  for (const variant of [STOCK_VARIANT, STOCK_VARIANT_2]) {
+    tx.objectStore('variants').put(variant)
+  }
+  await tx.done
+}
 
 afterEach(() => {
   cleanup()
@@ -146,6 +162,19 @@ const STOCK_VARIANT_2: Variant = {
   sizeLabel: '180×200',
   isDefault: false,
   sortOrder: 1,
+}
+
+/** A made-to-order size of the same linked catalogue: a bed, not a piece. */
+const ORDER_VARIANT: Variant = {
+  ...STOCK_VARIANT,
+  id: 'variant-order',
+  sizeLabel: 'Sur mesure',
+  availability: 'commande',
+}
+
+async function seedVariant(variant: Variant): Promise<void> {
+  const db = await getDb()
+  await db.put('variants', variant)
 }
 
 function inventory(
@@ -238,12 +267,13 @@ describe('SaleSheet reserve selector for the linked shop', () => {
     expect(plain(stock2.textContent ?? '').trim()).toBe(fr('stock.tab2'))
   })
 
-  it('defaults to Stock 2 because that is the employee counter', () => {
+  it('starts on Stock 1 on a fresh device, like the owner', () => {
     useEmployeeCatalogue()
     renderStockProduct()
 
-    expect(screen.getByRole('button', { name: /Stock 2/ })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('button', { name: /Stock 1/ })).toHaveAttribute('aria-pressed', 'false')
+    // No role default any more: the reserve is always the seller's choice.
+    expect(screen.getByRole('button', { name: /Stock 1/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: /Stock 2/ })).toHaveAttribute('aria-pressed', 'false')
     expect(localStorage.getItem(STOCK_SOURCE_KEY)).toBeNull()
   })
 
@@ -269,33 +299,44 @@ describe('SaleSheet reserve selector for the linked shop', () => {
     })
   })
 
-  it('offers « Sur commande » by default on a made-to-order line, with no quantity', async () => {
-    // A `Sur Commande` size still asks where the goods come from, but the
-    // employee must not see a single piece count on any option.
+  it('sells a bed from the chosen reserve as a pending order, with no quantity shown', async () => {
+    // The employee sells a bed: the shared stock receives a pending order, and
+    // not one piece count reaches his screen — the store holds five.
+    await seedVariant(ORDER_VARIANT)
     useAppStore.setState({
       products: [PRODUCT],
-      variants: [{ ...STOCK_VARIANT, availability: 'commande' }],
+      variants: [ORDER_VARIANT],
       stockMovements: [inventory(STOCK_VARIANT.id, 'stock2', 5)],
+      linkedStock: [],
     })
     const user = userEvent.setup()
     renderStockProduct()
 
     expect(screen.getByText(fr('stock.source'))).toBeInTheDocument()
-    expect(screen.getByText(fr('stock.sourceNoneHint'))).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: fr('stock.sourceNone') })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    )
-    // The store really holds 5 pieces in Stock 2: none of it reaches this screen.
-    for (const label of [fr('stock.sourceNone'), fr('stock.tab1'), fr('stock.tab2')]) {
-      const option = screen.getByRole('button', { name: label })
+    // Even with the stock in the store, no option carries a number.
+    for (const label of [fr('stock.tab1'), fr('stock.tab2')]) {
+      const option = screen.getByRole('button', { name: new RegExp(label) })
       expect(plain(option.textContent ?? '').trim()).toBe(label)
     }
+    // A bed cart asks for the buyer (both fields optional, never blocking).
+    expect(screen.getAllByRole('textbox')).toHaveLength(2)
+
+    await user.click(screen.getByRole('button', { name: /Stock 2/ }))
+    expect(localStorage.getItem(STOCK_SOURCE_KEY)).toBe('stock2')
 
     await user.click(screen.getByRole('button', { name: /VENDU/ }))
     await waitFor(() => expect(useAppStore.getState().sales).toHaveLength(1))
-    expect((await loadSnapshot()).stockMovements).toHaveLength(0)
-    // The default is never memorised for a made-to-order cart.
-    expect(localStorage.getItem(STOCK_SOURCE_KEY)).toBeNull()
+
+    const snapshot = await loadSnapshot()
+    expect(snapshot.stockMovements).toHaveLength(1)
+    expect(snapshot.stockMovements[0]).toMatchObject({
+      variantId: ORDER_VARIANT.id,
+      stockId: 'stock2',
+      deltaQty: 1,
+      kind: 'commande',
+      active: true,
+    })
+    // The employee's own ledger carries the order: the owner reads it mirrored.
+    expect(useAppStore.getState().stockMovements).toHaveLength(1)
   })
 })

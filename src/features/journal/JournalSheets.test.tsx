@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getDb } from '@/data/db'
-import { createSale, loadSnapshot } from '@/data/repo'
+import { createSale, deliverSale, loadSnapshot } from '@/data/repo'
 import { DEFAULT_SETTINGS } from '@/data/seed'
 import { addDays, todayKey } from '@/domain/dates'
 import type { NewSaleInput, Payment, Product, Sale, SaleLine, Variant } from '@/domain/types'
@@ -418,7 +418,8 @@ describe('SaleDetailSheet stock provenance and size exchange', () => {
     renderSheet(saleId)
     await openExchange()
 
-    // A `Sur Commande` line had no impact: the new stock size needs a reserve.
+    // The line had no impact at all: the new target needs a reserve, whatever
+    // its nature (here a mattress size).
     expect(screen.getByText(fr('stock.source'))).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Stock 2/ }))
     expect(localStorage.getItem(STOCK_SOURCE_KEY)).toBe('stock2')
@@ -437,5 +438,176 @@ describe('SaleDetailSheet stock provenance and size exchange', () => {
       kind: 'vente',
       active: true,
     })
+  })
+
+  it('creates the pending order of a legacy line exchanged for a bed, then delivers it', async () => {
+    // A line sold before the ledger has no impact: exchanging it for a bed must
+    // still create the pending order (and ask for the reserve).
+    const { saleId, lineId } = await seedSale(stockA, null)
+
+    renderSheet(saleId)
+    fireEvent.click(await screen.findByRole('button', { name: fr('journal.exchange') }))
+    // Pick the made-to-order size from the exchange panel.
+    fireEvent.click(await screen.findByRole('button', { name: /Sur mesure/ }))
+
+    expect(screen.getByText(fr('stock.source'))).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Stock 2/ }))
+    fireEvent.click(screen.getByRole('button', { name: fr('common.confirm') }))
+
+    await waitFor(() => {
+      const sale = useAppStore.getState().sales.find((item) => item.id === saleId)
+      expect(sale?.note ?? '').toContain('Échange')
+    })
+    let snapshot = await loadSnapshot()
+    expect(snapshot.stockMovements.find((row) => row.id === lineId)).toMatchObject({
+      variantId: orderC.id,
+      stockId: 'stock2',
+      deltaQty: 1,
+      kind: 'commande',
+      active: true,
+    })
+
+    // The order really entered the queue: « Marquer livrée » is offered and
+    // releases it.
+    fireEvent.click(await screen.findByRole('button', { name: fr('journal.markDelivered') }))
+    await waitFor(async () => {
+      snapshot = await loadSnapshot()
+      expect(snapshot.sales.find((sale) => sale.id === saleId)?.orderState).toBe('delivered')
+    })
+    expect(snapshot.stockMovements.find((row) => row.id === lineId)).toMatchObject({
+      active: false,
+      deactivatedBy: 'delivered',
+    })
+  })
+
+  it('shows « En commande — Stock 2 » for a pending bed line', async () => {
+    const { saleId } = await seedSale(orderC, 'stock2')
+
+    renderSheet(saleId)
+
+    expect(
+      await screen.findByText(new RegExp(fr('stock.saleOrderFrom', { stock: fr('stock.tab2') }))),
+    ).toBeInTheDocument()
+  })
+
+  it('hides the size exchange on a delivered sale', async () => {
+    const { saleId } = await seedSale(stockA, 'stock1')
+    await deliverSale(saleId)
+    await useAppStore.getState().refresh()
+
+    renderSheet(saleId)
+
+    // A delivered ticket is closed: an exchange would create an order nobody
+    // could ever mark delivered again.
+    expect(await screen.findByText(fr('journal.lines'))).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: fr('journal.exchange') })).not.toBeInTheDocument()
+  })
+})
+
+describe('SaleDetailSheet delivery', () => {
+  const product: Product = {
+    id: 'product-bed',
+    nameFr: 'Lit Niva',
+    nameAr: 'سرير نيفا',
+    family: 'lits',
+    emblem: 'lit',
+    pinned: false,
+    sortOrder: 0,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  }
+
+  const bedVariant: Variant = {
+    id: 'variant-bed',
+    productId: product.id,
+    sizeLabel: '160×200',
+    sellPriceDa: 52_000,
+    costPriceDa: 38_000,
+    availability: 'commande',
+    isDefault: true,
+    sortOrder: 0,
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  }
+
+  /** A bed sold as a pending order, from `stock2`. */
+  async function seedBedSale(): Promise<string> {
+    const db = await getDb()
+    await db.put('products', product)
+    await db.put('variants', bedVariant)
+    const saleId = await createSale(
+      saleInput({
+        lines: [
+          {
+            productId: product.id,
+            variantId: bedVariant.id,
+            nameFr: product.nameFr,
+            nameAr: product.nameAr,
+            emblem: 'lit',
+            sizeLabel: bedVariant.sizeLabel,
+            unitPriceDa: 52_000,
+            discountDa: 0,
+            costDa: 38_000,
+            qty: 1,
+            categoryId: 'lits',
+            stockId: 'stock2',
+          },
+        ],
+        orderState: 'ordered',
+        paymentDa: 52_000,
+        paymentKind: 'total',
+      }),
+      DEFAULT_SETTINGS,
+    )
+    await useAppStore.getState().refresh()
+    return saleId
+  }
+
+  it('marks the bed delivered from the owner Journal and releases its order', async () => {
+    const saleId = await seedBedSale()
+    renderSheet(saleId)
+
+    fireEvent.click(await screen.findByRole('button', { name: fr('journal.markDelivered') }))
+
+    await waitFor(async () => {
+      const snapshot = await loadSnapshot()
+      expect(snapshot.sales.find((sale) => sale.id === saleId)?.orderState).toBe('delivered')
+      expect(snapshot.stockMovements.find((row) => row.saleId === saleId)).toMatchObject({
+        kind: 'commande',
+        active: false,
+        deactivatedBy: 'delivered',
+      })
+    })
+  })
+
+  it('marks the bed delivered from the vendeur ticket too', async () => {
+    const saleId = await seedBedSale()
+    render(
+      <I18nProvider language="fr">
+        <SaleDetailSheet open saleId={saleId} onClose={() => undefined} mode="vendeur" />
+      </I18nProvider>,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: fr('journal.markDelivered') }))
+
+    await waitFor(async () => {
+      const snapshot = await loadSnapshot()
+      expect(snapshot.sales.find((sale) => sale.id === saleId)?.orderState).toBe('delivered')
+      expect(snapshot.stockMovements.find((row) => row.saleId === saleId)).toMatchObject({
+        active: false,
+        deactivatedBy: 'delivered',
+      })
+    })
+  })
+
+  it('keeps the action visible on a cash bed sale that carries no order state', async () => {
+    const saleId = await seedBedSale()
+    // A cash bed sale has `orderState: null` on legacy rows: the live pending
+    // order is what enables the delivery action.
+    await useAppStore.getState().updateSale(saleId, { orderState: null })
+    renderSheet(saleId)
+
+    expect(
+      await screen.findByRole('button', { name: fr('journal.markDelivered') }),
+    ).toBeInTheDocument()
   })
 })

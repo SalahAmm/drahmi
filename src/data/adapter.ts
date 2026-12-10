@@ -484,13 +484,19 @@ export function toStockMovement(row: RemoteRow): StockMovement {
     variantId: String(row.variant_id),
     deltaQty: Math.trunc(toNumber(row.delta_qty)),
     kind:
-      kind === 'vente' || kind === 'reception' || kind === 'inventaire' || kind === 'transfert'
+      kind === 'vente' ||
+      kind === 'commande' ||
+      kind === 'reception' ||
+      kind === 'inventaire' ||
+      kind === 'transfert'
         ? kind
         : 'inventaire',
     // A legacy row without the column is an active one.
     active: row.active == null ? true : Boolean(row.active),
     deactivatedBy:
-      row.deactivated_by === 'cancel' || row.deactivated_by === 'exchange'
+      row.deactivated_by === 'cancel' ||
+      row.deactivated_by === 'exchange' ||
+      row.deactivated_by === 'delivered'
         ? row.deactivated_by
         : null,
     saleId: toStringOrNull(row.sale_id),

@@ -210,7 +210,14 @@ export type StockId = 'stock1' | 'stock2'
  * (`inventaire`, the delta between counted and displayed) or a transfer moved
  * them to the other reserve (`transfert`, negative on the source).
  */
-export type StockMovementKind = 'vente' | 'reception' | 'inventaire' | 'transfert'
+/**
+ * What a ledger row means. `vente` (negative) takes physical pieces out;
+ * `commande` (positive) records a sold bed that is now a pending order and
+ * will leave the pending count at delivery; `reception` puts physical pieces
+ * in; `inventaire` is the absolute count; `transfert` moves pieces between
+ * reserves.
+ */
+export type StockMovementKind = 'vente' | 'commande' | 'reception' | 'inventaire' | 'transfert'
 
 /**
  * One row of the stock ledger. Quantities are derived from the sum of the
@@ -246,13 +253,14 @@ export interface StockMovement {
    * Why a sale impact is currently inactive — it decides whether a restore
    * revives it:
    * - `cancel`: the sale was refunded or deleted by mistake; restoring the sale
-   *   must bring the pieces back into the ledger;
-   * - `exchange`: the line was exchanged for a made-to-order size, so the
-   *   physical article already returned to the shelf; restoring the old sale
-   *   must **not** subtract it a second time.
+   *   must bring the movement back into the ledger;
+   * - `delivered`: the pending bed was delivered, so its order left the stock
+   *   for good; a restore must not bring it back;
+   * - `exchange`: legacy value from the previous model (an exchange to a
+   *   made-to-order size); never written anymore, tolerated on old rows.
    * Absent/null on manual rows and on legacy rows.
    */
-  deactivatedBy?: 'cancel' | 'exchange' | null
+  deactivatedBy?: 'cancel' | 'exchange' | 'delivered' | null
   saleId: string | null
   saleLineId: string | null
   /** Destination of a `transfert`; null for every other kind. */

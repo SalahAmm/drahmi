@@ -1,5 +1,5 @@
 import { formatNumber, isolateMoney } from '@/domain/money'
-import type { StockId, StockMovementKind } from '@/domain/types'
+import type { OrderState, StockId, StockMovementKind } from '@/domain/types'
 import type { I18nKey } from '@/i18n'
 
 /**
@@ -19,9 +19,22 @@ export function stockLabelKey(stockId: StockId): I18nKey {
 /** How one ledger row is labelled in the item sheet's history. */
 export const MOVEMENT_KIND_KEY: Record<StockMovementKind, I18nKey> = {
   vente: 'stock.sale',
+  commande: 'stock.commande',
   reception: 'stock.reception',
   inventaire: 'stock.inventory',
   transfert: 'stock.transfer',
+}
+
+/**
+ * The buyer-facing state of a pending order, as shown on the stock sheet.
+ * `delivered` reuses the ledger's « Livrée » tag: a delivered bed that still
+ * had an active order is a legacy inconsistency, never a current flow.
+ */
+export const ORDER_STATE_KEY: Record<OrderState, I18nKey> = {
+  ordered: 'stock.orderStateOrdered',
+  workshop: 'stock.orderStateWorkshop',
+  ready: 'stock.orderStateReady',
+  delivered: 'stock.deliveredTag',
 }
 
 /** A whole quantity placed inside a translated sentence. */

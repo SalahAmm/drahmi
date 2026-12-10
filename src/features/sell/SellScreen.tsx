@@ -152,11 +152,11 @@ export function SellScreen() {
   }, [products, categoryId])
 
   /**
-   * Pieces the owner can see on a card: every counted size of the model, both
-   * reserves summed — a made-to-order size that is physically on a shelf is real
-   * stock too (it is counted in the Stock page, so the card must agree). A model
-   * with nothing counted yet has no entry — unknown is not zero, so the card
-   * stays silent. The vendeur never gets this map.
+   * Pieces the owner can see on a card: every **En stock** size of the model,
+   * both stocks summed, counted cells only. A made-to-order size is a pending
+   * order, not a shelf piece: it contributes nothing here (its count lives in
+   * the Stock tab). A model with nothing counted yet has no entry — unknown is
+   * not zero, so the card stays silent. The vendeur never gets this map.
    */
   const stockByProduct = useMemo(() => {
     const map = new Map<string, number>()
@@ -165,7 +165,7 @@ export function SellScreen() {
       let qty = 0
       let counted = false
       for (const variant of variants) {
-        if (variant.productId !== product.id) continue
+        if (variant.productId !== product.id || variant.availability !== 'stock') continue
         for (const stockId of STOCK_IDS) {
           const cell = cellOf(stockIndex, variant.id, stockId)
           if (!cell.counted) continue

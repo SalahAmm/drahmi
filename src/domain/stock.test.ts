@@ -12,13 +12,16 @@ import {
   isCounted,
   isStockId,
   latestInventoryOf,
+  namedPendingQty,
+  pendingOrders,
+  pendingQtyOf,
   piecesOf,
   ruptureCount,
   signedQty,
   stockQtyOf,
   uncountedCount,
 } from './stock'
-import type { StockMovement, StockMovementKind } from './types'
+import type { Sale, SaleLine, StockMovement, StockMovementKind } from './types'
 
 /**
  * The stock projection is what every quantity on screen means. It is a pure
@@ -50,6 +53,39 @@ function movement(
     // Last, so the required keys cannot be overwritten by the caller's patch.
     variantId: patch.variantId,
     deltaQty: patch.deltaQty,
+  }
+}
+
+function saleLine(patch: Partial<SaleLine> & { id: string; saleId: string }): SaleLine {
+  return {
+    productId: 'product-1',
+    variantId: 'bed',
+    nameFr: 'Lit Niva',
+    nameAr: 'سرير نيفا',
+    emblem: 'lit',
+    sizeLabel: '160×200',
+    unitPriceDa: 50_000,
+    discountDa: 0,
+    costDa: 38_000,
+    qty: 1,
+    categoryId: 'lits',
+    ...patch,
+  }
+}
+
+function sale(patch: Partial<Sale> & { id: string }): Sale {
+  return {
+    createdAt: '2026-01-01T09:00:00.000Z',
+    businessDate: '2026-01-01',
+    clientName: null,
+    clientPhone: null,
+    note: null,
+    orderState: 'ordered',
+    deliveryDate: null,
+    canceledAt: null,
+    cancelReason: null,
+    updatedAt: '2026-01-01T09:00:00.000Z',
+    ...patch,
   }
 }
 
@@ -456,6 +492,286 @@ describe('catalogue counters', () => {
     ])
     expect(ruptureCount(overSold, [variants[0]!], 'stock1')).toBe(1)
     expect(piecesOf(overSold, [variants[0]!], 'stock1')).toBe(-3)
+  })
+})
+
+describe('pendingQtyOf', () => {
+  /** A made-to-order ledger row: `commande` is positive, whatever its date. */
+  function order(patch: Partial<StockMovement> & { id: string; deltaQty: number }) {
+    return movement({
+      variantId: 'bed',
+      stockId: 'stock1',
+      kind: 'commande',
+      active: true,
+      ...patch,
+    })
+  }
+
+  it('sums every active commande row when the cell was never counted', () => {
+    const rows = [
+      order({ id: 'order-1', deltaQty: 1, createdAt: '2026-01-01T09:00:00.000Z' }),
+      order({ id: 'order-2', deltaQty: 2, createdAt: '2026-01-02T09:00:00.000Z' }),
+      order({ id: 'cancelled', deltaQty: 5, active: false, deactivatedBy: 'cancel' }),
+      movement({ variantId: 'bed', stockId: 'stock1', deltaQty: -3 }),
+    ]
+
+    expect(pendingQtyOf(buildStockIndex(rows), 'bed', 'stock1')).toEqual({
+      qty: 3,
+      counted: false,
+    })
+  })
+
+  it('adds a pre-count order to the unnamed baseline (count-then-deliver regression)', () => {
+    // The operator counted "2 beds" while one named order was already known:
+    // the app stores the unnamed part (1) and the active order adds up to 2.
+    // The order predates the count, so the absolute-baseline rule of
+    // `cellQtyOf` (only movements newer than the count) would ignore it.
+    const beforeCount = order({ id: 'order-1', deltaQty: 1, createdAt: '2026-01-01T09:00:00.000Z' })
+    const baseline = movement({
+      id: 'count-1',
+      variantId: 'bed',
+      stockId: 'stock1',
+      kind: 'inventaire',
+      deltaQty: 1,
+      createdAt: '2026-01-01T10:00:00.000Z',
+    })
+    const rows = [beforeCount, baseline]
+
+    expect(pendingQtyOf(buildStockIndex(rows), 'bed', 'stock1')).toEqual({
+      qty: 2,
+      counted: true,
+    })
+
+    // Delivering that order (inactive, `delivered`) must leave the count: the
+    // quantity drops even though the order is OLDER than the baseline. This is
+    // exactly the lie the V2 absolute baseline told for ever.
+    const delivered = { ...beforeCount, active: false, deactivatedBy: 'delivered' as const }
+    expect(pendingQtyOf(buildStockIndex([delivered, baseline]), 'bed', 'stock1')).toEqual({
+      qty: 1,
+      counted: true,
+    })
+
+    // Cancelling it releases the pending order the same way…
+    const cancelled = { ...beforeCount, active: false, deactivatedBy: 'cancel' as const }
+    expect(pendingQtyOf(buildStockIndex([cancelled, baseline]), 'bed', 'stock1').qty).toBe(1)
+    // …and restoring the sale puts it back.
+    const restored = { ...cancelled, active: true, deactivatedBy: null }
+    expect(pendingQtyOf(buildStockIndex([restored, baseline]), 'bed', 'stock1').qty).toBe(2)
+  })
+
+  it('ignores the legacy vente rows of the physical model', () => {
+    // A size that moved from `stock` to `commande` may carry a v1 `vente` row:
+    // it cannot be a negative order, so it stays out of the pending count.
+    const rows = [
+      movement({ id: 'count-1', variantId: 'bed', kind: 'inventaire', deltaQty: 2 }),
+      movement({ id: 'v1-sale', variantId: 'bed', deltaQty: -1 }),
+      order({ id: 'order-1', deltaQty: 1 }),
+    ]
+
+    expect(pendingQtyOf(buildStockIndex(rows), 'bed', 'stock1').qty).toBe(3)
+    // The physical projection reads the whole ledger, the legacy row included:
+    // the two natures are deliberately separate readers of the same rows.
+    expect(stockQtyOf(rows, 'bed', 'stock1')).toBe(2)
+  })
+
+  it('can go negative on a reduced baseline; the screen clamps it, not the domain', () => {
+    // Counting 0 while two named orders were active stores -2 as the unnamed
+    // baseline. Delivering one order leaves -1: the domain keeps the fact, the
+    // screen must never render it.
+    const rows = [
+      movement({ id: 'count-1', variantId: 'bed', kind: 'inventaire', deltaQty: -2 }),
+      order({ id: 'order-1', deltaQty: 1 }),
+    ]
+
+    expect(pendingQtyOf(buildStockIndex(rows), 'bed', 'stock1')).toEqual({
+      qty: -1,
+      counted: true,
+    })
+  })
+
+  it('reports counted only from an active inventory row', () => {
+    const rows = [
+      movement({ id: 'count-1', variantId: 'bed', kind: 'inventaire', deltaQty: 4, active: false }),
+    ]
+    expect(pendingQtyOf(buildStockIndex(rows), 'bed', 'stock1')).toEqual({
+      qty: 0,
+      counted: false,
+    })
+  })
+
+  it('reads one cell only: the other reserve and the other variant are untouched', () => {
+    const rows = [
+      order({ id: 'stock1-order', deltaQty: 2 }),
+      order({ id: 'stock2-order', deltaQty: 5, stockId: 'stock2' }),
+      order({ id: 'other-variant', deltaQty: 7, variantId: 'other-bed' }),
+    ]
+    const index = buildStockIndex(rows)
+
+    expect(pendingQtyOf(index, 'bed', 'stock1').qty).toBe(2)
+    expect(pendingQtyOf(index, 'bed', 'stock2').qty).toBe(5)
+    expect(pendingQtyOf(index, 'other-bed', 'stock1').qty).toBe(7)
+    expect(pendingQtyOf(index, 'missing', 'stock1')).toEqual({ qty: 0, counted: false })
+  })
+})
+
+describe('pendingOrders', () => {
+  const lines = [
+    saleLine({ id: 'line-1', saleId: 'sale-1' }),
+    saleLine({ id: 'line-2', saleId: 'sale-2' }),
+  ]
+  const sales = [
+    sale({
+      id: 'sale-1',
+      clientName: 'Ali',
+      clientPhone: '0550 00 00 00',
+      note: 'Livrer samedi',
+      createdAt: '2026-01-02T09:00:00.000Z',
+    }),
+    sale({
+      id: 'sale-2',
+      clientName: null,
+      createdAt: '2026-01-01T09:00:00.000Z',
+    }),
+  ]
+
+  function bedImpact(patch: Partial<StockMovement> & { id: string }): StockMovement {
+    return movement({
+      variantId: 'bed',
+      stockId: 'stock1',
+      kind: 'commande',
+      active: true,
+      deltaQty: 1,
+      saleId: 'sale-1',
+      saleLineId: 'line-1',
+      ...patch,
+    })
+  }
+
+  it('joins the sale and lists the orders oldest first, with the buyer', () => {
+    const orders = pendingOrders(
+      [
+        bedImpact({ id: 'impact-new', saleId: 'sale-1', saleLineId: 'line-1', deltaQty: 2 }),
+        bedImpact({ id: 'impact-old', saleId: 'sale-2', saleLineId: 'line-2' }),
+      ],
+      'bed',
+      'stock1',
+      lines,
+      sales,
+      'own',
+    )
+
+    expect(orders.map((order) => order.saleId)).toEqual(['sale-2', 'sale-1'])
+    expect(orders[1]).toEqual({
+      saleId: 'sale-1',
+      saleLineId: 'line-1',
+      qty: 2,
+      clientName: 'Ali',
+      clientPhone: '0550 00 00 00',
+      orderState: 'ordered',
+      deliveryDate: null,
+      createdAt: '2026-01-02T09:00:00.000Z',
+      note: 'Livrer samedi',
+      shop: 'own',
+    })
+    expect(orders[0]?.clientName).toBeNull()
+  })
+
+  it('ignores inactive rows, negative rows and the other cell', () => {
+    const orders = pendingOrders(
+      [
+        bedImpact({ id: 'delivered', active: false, deactivatedBy: 'delivered' }),
+        bedImpact({ id: 'cancelled', active: false, deactivatedBy: 'cancel' }),
+        // A compensating row of a delivery is negative: never a buyer.
+        bedImpact({ id: 'compensation', deltaQty: -1 }),
+        bedImpact({ id: 'other-stock', stockId: 'stock2' }),
+        bedImpact({ id: 'other-variant', variantId: 'other-bed' }),
+        movement({ id: 'mattress-sale', variantId: 'bed', deltaQty: -1 }),
+        bedImpact({ id: 'live' }),
+      ],
+      'bed',
+      'stock1',
+      lines,
+      sales,
+      'own',
+    )
+
+    expect(orders.map((order) => order.saleLineId)).toEqual(['line-1'])
+  })
+
+  it('returns an unresolved impact with no buyer instead of inventing one', () => {
+    // The owner's ledger has an impact whose sale is not on this device (a
+    // restored backup without its tickets, for instance).
+    const orders = pendingOrders(
+      [
+        bedImpact({
+          id: 'orphan',
+          saleId: null,
+          saleLineId: 'unknown-line',
+          createdAt: '2026-01-02T09:00:00.000Z',
+        }),
+      ],
+      'bed',
+      'stock1',
+      lines,
+      sales,
+      'own',
+    )
+
+    expect(orders).toHaveLength(1)
+    expect(orders[0]).toMatchObject({
+      saleId: '',
+      saleLineId: 'unknown-line',
+      qty: 1,
+      clientName: null,
+      clientPhone: null,
+      orderState: null,
+      createdAt: '2026-01-02T09:00:00.000Z',
+      shop: 'own',
+    })
+  })
+
+  it('keeps the linked shop flag and reads its buyer from the linked snapshot', () => {
+    const own = pendingOrders(
+      [bedImpact({ id: 'linked-impact', saleId: 'remote-sale', saleLineId: 'remote-line' })],
+      'bed',
+      'stock1',
+      [],
+      [],
+      'linked',
+    )
+    expect(own[0]).toMatchObject({
+      saleId: '',
+      saleLineId: 'remote-line',
+      clientName: null,
+      shop: 'linked',
+    })
+
+    const resolved = pendingOrders(
+      [bedImpact({ id: 'linked-impact', saleId: 'sale-1', saleLineId: 'line-1' })],
+      'bed',
+      'stock1',
+      lines,
+      sales,
+      'linked',
+    )
+    expect(resolved[0]).toMatchObject({ clientName: 'Ali', shop: 'linked' })
+  })
+
+  it('names the total of the listed orders, resolved or not', () => {
+    const orders = pendingOrders(
+      [
+        bedImpact({ id: 'one', deltaQty: 2 }),
+        bedImpact({ id: 'two', saleId: null, saleLineId: 'gone', deltaQty: 1 }),
+      ],
+      'bed',
+      'stock1',
+      lines,
+      sales,
+      'own',
+    )
+
+    expect(namedPendingQty(orders)).toBe(3)
+    expect(namedPendingQty([])).toBe(0)
   })
 })
 

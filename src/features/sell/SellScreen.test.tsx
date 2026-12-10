@@ -244,9 +244,10 @@ describe('SellScreen stock badge', () => {
     expect(within(card).getByText(fr('sell.inStock', { n: 7 }))).toBeInTheDocument()
   })
 
-  it('reads a counted made-to-order size as real shelf stock', () => {
-    // A bed that is normally made to order but physically on a shelf: the Stock
-    // page counts it, so the sale card must show it too.
+  it('never counts a made-to-order size as real shelf stock', () => {
+    // A bed is a pending order, not a piece: its count lives in the Stock tab.
+    // A card badge reading « 3 en stock » would send the operator to a shelf
+    // that holds no mattress.
     const orderVariant: Variant = {
       ...variant,
       id: 'v-order',
@@ -267,7 +268,37 @@ describe('SellScreen stock badge', () => {
     renderSellScreen()
 
     const card = screen.getByRole('button', { name: /Table de chevet/ })
+    expect(within(card).queryByText(fr('sell.inStock', { n: 3 }))).not.toBeInTheDocument()
+    expect(within(card).queryByText(fr('sell.inStockOne'))).not.toBeInTheDocument()
+    expect(within(card).queryByText(fr('stock.rupture'))).not.toBeInTheDocument()
+    // The availability label stays: the model is sold as an order.
+    expect(within(card).getByText(fr('sell.surCommande'))).toBeInTheDocument()
+  })
+
+  it('sums the stock sizes only when a model has both natures', () => {
+    // One mattress size counted 3, one bed counted 5: the badge says 3. Mixing
+    // a shelf with a work queue is the trap this model exists to prevent.
+    const orderVariant: Variant = {
+      ...variant,
+      id: 'v-order',
+      sizeLabel: '200×200',
+      availability: 'commande',
+      isDefault: false,
+      sortOrder: 1,
+    }
+    useAppStore.setState({
+      variants: [variant, orderVariant],
+      stockMovements: [
+        inventory('stock1', 3),
+        { ...inventory('stock1', 5), id: 'inventory-order', variantId: orderVariant.id },
+      ],
+      linkedStock: [],
+    })
+    renderSellScreen()
+
+    const card = screen.getByRole('button', { name: /Table de chevet/ })
     expect(within(card).getByText(fr('sell.inStock', { n: 3 }))).toBeInTheDocument()
+    expect(within(card).queryByText(fr('sell.inStock', { n: 8 }))).not.toBeInTheDocument()
   })
 
   it('keeps the card silent until something is counted', () => {
