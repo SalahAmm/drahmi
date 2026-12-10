@@ -45,7 +45,7 @@ Ton stock est dans **une seule application**, mais il a **deux endroits physique
 3. Touche un modèle, puis la taille.
 4. Touche **Compter**, tape la quantité réellement présente, puis **Enregistrer le comptage**.
 
-Un article que tu n'as pas encore compté affiche **« Non compté »** : ce n'est pas zéro, c'est inconnu. Le compteur **« à compter »** te dit combien il reste à faire dans la réserve affichée. Seuls les articles vendus au comptoir (les tailles **En stock**) sont suivis : une taille **Sur Commande** n'a pas de stock.
+Un article que tu n'as pas encore compté affiche **« Non compté »** : ce n'est pas zéro, c'est inconnu. Le compteur **« à compter »** te dit combien il reste à faire dans la réserve affichée. Les tailles **En stock** sont celles à compter en priorité ; une taille **Sur Commande** n'est pas comptée par défaut, mais tu peux la compter si la marchandise est là (voir plus bas).
 
 **Quand tu vends.**
 
@@ -61,7 +61,18 @@ Dans la feuille de vente, une ligne **« Prendre de »** apparaît : **Stock 1**
 
 **Ce que le stock ne fait pas.** Il ne change jamais la Caisse, la Fayda ni les Bilans. Ce n'est pas de l'argent : c'est de la marchandise.
 
+**Un lit « Sur commande » peut aussi être en réserve.** Le libellé « Sur commande » veut dire « d'habitude fabriqué après la commande » — pas « interdit du stock ». Si le lit est physiquement là (livraison de l'atelier, modèle d'exposition) :
+
+1. Dans **Stock**, touche la taille « Sur commande » et fais **Compter** (ou **Ajouter**).
+2. À la vente, touche **Stock 1** ou **Stock 2** dans « Prendre de » — seulement si la marchandise sort vraiment de l'étagère.
+
+Le choix vaut pour cette vente seulement : la fois suivante, l'application redemande **« Sur commande »**, donc une vraie commande ne baisse jamais le stock en silence.
+
+**Les ventes de lits déjà enregistrées** ne sont pas recalculées : le premier comptage des lits remet les quantités à la réalité, et toutes les ventes suivantes baissent normalement.
+
 **Le vendeur de la Boutique 2** choisit aussi la réserve d'où sort la marchandise, mais **il ne voit aucune quantité** : c'est toi qui tiens le stock.
+
+**العربية باختصار:** « حسب الطلب » تعني أن الصنف يُصنع عادة بعد الطلب، وليس أنه ممنوع من المخزون. إن كان السرير موجوداً فعلاً، اضغط مقاسه في « المخزون » ثم « جرد » أو « إضافة »، وعند البيع اختر المخزن الذي خرجت منه فعلاً. الاختيار لهذه البيعة فقط، وفي المرة القادمة يعود الافتراضي إلى « حسب الطلب ». المبيعات القديمة لا تُعاد حسابياً: أول جرد يعيد الأرقام إلى الواقع.
 
 **العربية باختصار:** المخزون واحد لكن له مكانان: المخزن 1 والمخزن 2. من تبويب « المخزون » اضغط منتجاً ثم مقاساً ثم « جرد » وأدخل الكمية الحقيقية. أي صنف غير مجرود يظهر « غير محسوب ». عند البيع تختار « من » أياً من المخزنين، والاختيار محفوظ في الهاتف. « إضافة » للاستلام، و« نقل » بين المخزنين (بعد جرد الاثنين). « نفد » لا يمنع البيع أبداً. المخزون لا يمس الصندوق ولا الفايدة. العامل في المحل 2 لا يرى أي كمية.
 

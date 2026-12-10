@@ -292,6 +292,7 @@ function serialize(entity: Entity, payload: unknown, shopId: string): RemoteRow 
         delta_qty: value.deltaQty,
         kind: value.kind,
         active: value.active,
+        deactivated_by: value.deactivatedBy ?? null,
         sale_id: value.saleId,
         sale_line_id: value.saleLineId,
         to_stock_id: value.toStockId,
@@ -488,6 +489,10 @@ export function toStockMovement(row: RemoteRow): StockMovement {
         : 'inventaire',
     // A legacy row without the column is an active one.
     active: row.active == null ? true : Boolean(row.active),
+    deactivatedBy:
+      row.deactivated_by === 'cancel' || row.deactivated_by === 'exchange'
+        ? row.deactivated_by
+        : null,
     saleId: toStringOrNull(row.sale_id),
     saleLineId: toStringOrNull(row.sale_line_id),
     toStockId: isStockId(toStockId) ? toStockId : null,

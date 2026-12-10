@@ -20,7 +20,7 @@ Une variante vendable d'un **Modèle** (`90×190`, `160×190`…), avec son prop
 Une vente d'un article absent du **Catalogue**, saisie à la main : dimension inhabituelle, lot, article divers. Son **Prix d'achat** peut être saisi au moment de la vente (montant proposé ou montant libre) ou défini plus tard.
 
 **Sur Commande** :
-Une vente d'un article fabriqué par l'atelier après la commande du client. Son **Prix d'achat** peut n'être connu qu'à la livraison de l'atelier.
+Une vente d'un article fabriqué par l'atelier après la commande du client. Son **Prix d'achat** peut n'être connu qu'à la livraison de l'atelier. Une taille **Sur Commande** est le mode de vente habituel d'un article qui n'est pas en rayon : elle ne sort pas du stock par défaut. Mais si la marchandise est physiquement en réserve (livraison anticipée, modèle d'exposition), le vendeur peut la **compter**, la **recevoir** et la **vendre depuis Stock 1 / Stock 2** en choisissant explicitement la réserve au moment de la vente.
 
 ## L'argent
 

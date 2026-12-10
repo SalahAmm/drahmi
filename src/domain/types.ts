@@ -242,6 +242,17 @@ export interface StockMovement {
    * stay true forever.
    */
   active: boolean
+  /**
+   * Why a sale impact is currently inactive — it decides whether a restore
+   * revives it:
+   * - `cancel`: the sale was refunded or deleted by mistake; restoring the sale
+   *   must bring the pieces back into the ledger;
+   * - `exchange`: the line was exchanged for a made-to-order size, so the
+   *   physical article already returned to the shelf; restoring the old sale
+   *   must **not** subtract it a second time.
+   * Absent/null on manual rows and on legacy rows.
+   */
+  deactivatedBy?: 'cancel' | 'exchange' | null
   saleId: string | null
   saleLineId: string | null
   /** Destination of a `transfert`; null for every other kind. */

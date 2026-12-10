@@ -269,8 +269,9 @@ describe('SaleSheet reserve selector for the linked shop', () => {
     })
   })
 
-  it('keeps the reserve on a made-to-order line out of the ledger', async () => {
-    // A `Sur Commande` size has no reserve selector and consumes no stock.
+  it('offers « Sur commande » by default on a made-to-order line, with no quantity', async () => {
+    // A `Sur Commande` size still asks where the goods come from, but the
+    // employee must not see a single piece count on any option.
     useAppStore.setState({
       products: [PRODUCT],
       variants: [{ ...STOCK_VARIANT, availability: 'commande' }],
@@ -279,10 +280,22 @@ describe('SaleSheet reserve selector for the linked shop', () => {
     const user = userEvent.setup()
     renderStockProduct()
 
-    expect(screen.queryByText(fr('stock.source'))).not.toBeInTheDocument()
+    expect(screen.getByText(fr('stock.source'))).toBeInTheDocument()
+    expect(screen.getByText(fr('stock.sourceNoneHint'))).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: fr('stock.sourceNone') })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    // The store really holds 5 pieces in Stock 2: none of it reaches this screen.
+    for (const label of [fr('stock.sourceNone'), fr('stock.tab1'), fr('stock.tab2')]) {
+      const option = screen.getByRole('button', { name: label })
+      expect(plain(option.textContent ?? '').trim()).toBe(label)
+    }
 
     await user.click(screen.getByRole('button', { name: /VENDU/ }))
     await waitFor(() => expect(useAppStore.getState().sales).toHaveLength(1))
     expect((await loadSnapshot()).stockMovements).toHaveLength(0)
+    // The default is never memorised for a made-to-order cart.
+    expect(localStorage.getItem(STOCK_SOURCE_KEY)).toBeNull()
   })
 })

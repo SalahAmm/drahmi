@@ -41,6 +41,10 @@ create table if not exists public.stock_movements (
   delta_qty integer not null,
   kind text not null check (kind in ('vente', 'reception', 'inventaire', 'transfert')),
   active boolean not null default true,
+  -- Raison d'une désactivation : une vente annulée/erreur doit être réactivée
+  -- par un rétablissement ; un échange vers une taille fabriquée à la commande
+  -- ne doit jamais l'être (l'article est déjà retourné à l'étagère).
+  deactivated_by text,
   sale_id uuid,
   sale_line_id uuid,
   to_stock_id text check (to_stock_id in ('stock1', 'stock2')),
@@ -53,8 +57,18 @@ create table if not exists public.stock_movements (
     or (kind <> 'transfert' and to_stock_id is null)
   ),
   -- Un inventaire peut valoir 0 : c'est le marqueur « cette cellule est comptée ».
-  constraint stock_movements_delta check (kind = 'inventaire' or delta_qty <> 0)
+  constraint stock_movements_delta check (kind = 'inventaire' or delta_qty <> 0),
+  constraint stock_movements_deactivated_by
+    check (deactivated_by is null or deactivated_by in ('cancel', 'exchange'))
 );
+
+-- La colonne `deactivated_by` a été ajoutée après la première application de
+-- cette migration en production : ce bloc la rend rejouable sur une base
+-- existante. Le `drop constraint`/`add constraint` est idempotent.
+alter table public.stock_movements add column if not exists deactivated_by text;
+alter table public.stock_movements drop constraint if exists stock_movements_deactivated_by;
+alter table public.stock_movements add constraint stock_movements_deactivated_by
+  check (deactivated_by is null or deactivated_by in ('cancel', 'exchange'));
 
 comment on table public.stock_movements is
   'Registre du stock : mouvements signés par réserve et par variante. Aucune colonne monétaire.';
@@ -62,6 +76,8 @@ comment on column public.stock_movements.variant_id is
   'Variante du catalogue propriétaire. Sans FK : la boutique liée n''a pas de lignes variants.';
 comment on column public.stock_movements.active is
   'Impact de vente actif. Passe à faux quand la vente est annulée ou supprimée par erreur.';
+comment on column public.stock_movements.deactivated_by is
+  'Raison de la désactivation : cancel (rétablissable) ou exchange (jamais réactivé par un rétablissement).';
 
 create index if not exists stock_movements_shop_date_idx
   on public.stock_movements (shop_id, business_date);

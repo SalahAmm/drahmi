@@ -287,10 +287,12 @@ export async function cancelSale(
     const saleLines = await tx.objectStore('lines').index('by-sale').getAll(saleId)
     for (const line of saleLines) {
       const movement = await tx.objectStore('stockMovements').get(line.id)
-      if (!movement) continue
-      const restored: StockMovement = { ...movement, active: false }
-      tx.objectStore('stockMovements').put(restored)
-      tx.objectStore('outbox').put(outboxItem('stock_movement', restored.id, 'upsert', restored))
+      // Already inactive because of a size exchange: the article is back on the
+      // shelf, nothing to release and no reason to overwrite that reason.
+      if (!movement || !movement.active) continue
+      const closed: StockMovement = { ...movement, active: false, deactivatedBy: 'cancel' }
+      tx.objectStore('stockMovements').put(closed)
+      tx.objectStore('outbox').put(outboxItem('stock_movement', closed.id, 'upsert', closed))
     }
   }
 
@@ -349,13 +351,14 @@ export async function voidMistakenSale(saleId: string): Promise<void> {
   tx.objectStore('outbox').put(outboxItem('sale', saleId, 'upsert', voided))
 
   // The goods come back to the reserve they left: the sale stops counting, so
-  // its stock impact stops counting too.
+  // its stock impact stops counting too. `cancel` (not `exchange`) keeps the
+  // path open for a restore.
   for (const line of saleLines) {
     const movement = await tx.objectStore('stockMovements').get(line.id)
-    if (!movement) continue
-    const restored: StockMovement = { ...movement, active: false }
-    tx.objectStore('stockMovements').put(restored)
-    tx.objectStore('outbox').put(outboxItem('stock_movement', restored.id, 'upsert', restored))
+    if (!movement || !movement.active) continue
+    const closed: StockMovement = { ...movement, active: false, deactivatedBy: 'cancel' }
+    tx.objectStore('stockMovements').put(closed)
+    tx.objectStore('outbox').put(outboxItem('stock_movement', closed.id, 'upsert', closed))
   }
 
   await tx.done
@@ -364,7 +367,7 @@ export async function voidMistakenSale(saleId: string): Promise<void> {
 /** Puts a sale deleted by mistake back into the totals, the drawer and the stock. */
 export async function restoreVoidedSale(saleId: string): Promise<void> {
   const db = await getDb()
-  const tx = db.transaction(['sales', 'lines', 'variants', 'stockMovements', 'outbox'], 'readwrite')
+  const tx = db.transaction(['sales', 'lines', 'stockMovements', 'outbox'], 'readwrite')
   const sale = await tx.objectStore('sales').get(saleId)
   if (!sale) throw new Error('Vente introuvable')
   if (sale.cancelKind !== 'mistake') {
@@ -382,20 +385,14 @@ export async function restoreVoidedSale(saleId: string): Promise<void> {
   tx.objectStore('outbox').put(outboxItem('sale', saleId, 'upsert', restored))
 
   // Legacy sales (recorded before the stock feature) have no movement: nothing
-  // is invented for them. A line exchanged to a `Sur Commande` size keeps its
-  // impact inactive even once the sale counts again — only a `stock` size
-  // consumes pieces.
+  // is invented for them. An impact released by a size exchange already put the
+  // article back on the shelf: restoring the sale must not subtract it again.
   const saleLines = await tx.objectStore('lines').index('by-sale').getAll(saleId)
   for (const line of saleLines) {
     const movement = await tx.objectStore('stockMovements').get(line.id)
     if (!movement) continue
-    const variantId = line.variantId ?? movement.variantId
-    const variant = variantId ? await tx.objectStore('variants').get(variantId) : undefined
-    const active: StockMovement = {
-      ...movement,
-      variantId,
-      active: variant?.availability === 'stock',
-    }
+    if (movement.deactivatedBy === 'exchange') continue
+    const active: StockMovement = { ...movement, active: true, deactivatedBy: null }
     tx.objectStore('stockMovements').put(active)
     tx.objectStore('outbox').put(outboxItem('stock_movement', active.id, 'upsert', active))
   }
@@ -461,25 +458,37 @@ export async function updateLine(
   tx.objectStore('lines').put(updated)
   tx.objectStore('outbox').put(outboxItem('sale_line', lineId, 'upsert', updated))
 
-  // Keep the stock impact in phase with the line. The sale still counts only
-  // while it is live, and only a `stock` variant consumes stock at all.
+  // Keep the stock impact in phase with the line.
+  //
+  // A price/quantity correction keeps the sale's current stock decision. A
+  // real size change re-decides it: the article physically changes, so a
+  // `stock` size keeps the pieces out while a made-to-order size releases the
+  // impact (`exchange`), which also stops a later restore from resurrecting it.
   const sale = line.saleId ? await tx.objectStore('sales').get(line.saleId) : undefined
   const variantId = updated.variantId
   const variant = variantId ? await tx.objectStore('variants').get(variantId) : undefined
   const counting = sale == null || sale.canceledAt == null
-  const tracked = variant != null && variant.availability === 'stock'
   const movement = await tx.objectStore('stockMovements').get(lineId)
+  const variantChanged = patch.variantId !== undefined && patch.variantId !== line.variantId
 
   if (movement) {
+    let nextActive = movement.active
+    let nextReason = movement.deactivatedBy ?? null
+    if (counting && variantChanged) {
+      const isStock = variant != null && variant.availability === 'stock'
+      nextActive = isStock
+      nextReason = isStock ? null : 'exchange'
+    }
     const next: StockMovement = {
       ...movement,
       variantId: variantId ?? movement.variantId,
       deltaQty: -updated.qty,
-      active: counting && tracked,
+      active: nextActive,
+      deactivatedBy: nextReason,
     }
     tx.objectStore('stockMovements').put(next)
     tx.objectStore('outbox').put(outboxItem('stock_movement', next.id, 'upsert', next))
-  } else if (counting && tracked && variantId && options.stockId) {
+  } else if (counting && variant?.availability === 'stock' && variantId && options.stockId) {
     const createdAt = monotonicIso()
     const next: StockMovement = {
       id: lineId,
@@ -488,6 +497,7 @@ export async function updateLine(
       deltaQty: -updated.qty,
       kind: 'vente',
       active: true,
+      deactivatedBy: null,
       saleId: line.saleId,
       saleLineId: lineId,
       toStockId: null,

@@ -138,6 +138,7 @@ describe('fetchLinkedStock', () => {
           delta_qty: -3,
           note: 'Retour',
           created_at: '2026-01-03T09:00:00.000Z',
+          deactivated_by: 'cancel',
         }),
         row({
           id: 'row-2',
@@ -146,6 +147,8 @@ describe('fetchLinkedStock', () => {
           kind: 'transfert',
           to_stock_id: 'stock2',
         }),
+        // A newer client wrote a reason this version does not know: null.
+        row({ id: 'row-3', kind: 'reception', delta_qty: 2, deactivated_by: 'stale' }),
       ]),
     )
 
@@ -158,6 +161,7 @@ describe('fetchLinkedStock', () => {
       deltaQty: -3,
       kind: 'vente',
       active: false,
+      deactivatedBy: 'cancel',
       saleId: 'sale-1',
       saleLineId: 'line-1',
       toStockId: null,
@@ -170,7 +174,9 @@ describe('fetchLinkedStock', () => {
       stockId: 'stock1',
       toStockId: 'stock2',
       deltaQty: -4,
+      deactivatedBy: null,
     })
+    expect(movements?.[2]).toMatchObject({ kind: 'reception', deactivatedBy: null })
   })
 
   it('drops a row it cannot trust instead of counting a guessed quantity', async () => {

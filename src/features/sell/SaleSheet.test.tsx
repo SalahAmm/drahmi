@@ -486,7 +486,7 @@ describe('SaleSheet reserve selector', () => {
     expect(snapshot.stockMovements[0]).toMatchObject({ deltaQty: -1, active: true })
   })
 
-  it('hides the selector for a made-to-order size and consumes no stock', async () => {
+  it('offers « Sur commande » plus both reserves on a made-to-order cart, and consumes none', async () => {
     useAppStore.setState({
       products: [ORDER_PRODUCT],
       variants: [ORDER_VARIANT],
@@ -497,11 +497,91 @@ describe('SaleSheet reserve selector', () => {
       <SaleSheet open productId={ORDER_PRODUCT.id} custom={false} onClose={vi.fn()} lang="fr" />,
     )
 
-    expect(screen.queryByText(fr('stock.source'))).not.toBeInTheDocument()
+    // A made-to-order size still asks where the goods come from: the default is
+    // « Sur commande » and a reserve is a deliberate per-sale choice.
+    expect(screen.getByText(fr('stock.source'))).toBeInTheDocument()
+    expect(screen.getByText(fr('stock.sourceNoneHint'))).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: fr('stock.sourceNone') })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(screen.getByRole('button', { name: fr('stock.tab1') })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
+    expect(screen.getByRole('button', { name: fr('stock.tab2') })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
 
     await user.click(screen.getByRole('button', { name: /VENDU/ }))
     await waitFor(() => expect(useAppStore.getState().sales).toHaveLength(1))
+
+    // No reserve chosen: the made-to-order line consumes no stock at all.
     expect((await loadSnapshot()).stockMovements).toHaveLength(0)
+    expect(localStorage.getItem(STOCK_SOURCE_KEY)).toBeNull()
+  })
+
+  it('uses a reserve for a made-to-order cart only when one is explicitly picked', async () => {
+    useAppStore.setState({
+      products: [ORDER_PRODUCT],
+      variants: [ORDER_VARIANT],
+      stockMovements: [],
+    })
+    const user = userEvent.setup()
+    render(
+      <SaleSheet open productId={ORDER_PRODUCT.id} custom={false} onClose={vi.fn()} lang="fr" />,
+    )
+
+    await user.click(screen.getByRole('button', { name: fr('stock.tab1') }))
+    // Never memorised: a made-to-order cart must not change the next sale default.
+    expect(localStorage.getItem(STOCK_SOURCE_KEY)).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: /VENDU/ }))
+    await waitFor(() => expect(useAppStore.getState().sales).toHaveLength(1))
+
+    const snapshot = await loadSnapshot()
+    expect(snapshot.stockMovements).toHaveLength(1)
+    expect(snapshot.stockMovements[0]).toMatchObject({
+      variantId: ORDER_VARIANT.id,
+      stockId: 'stock1',
+      deltaQty: -1,
+      kind: 'vente',
+      active: true,
+    })
+  })
+
+  it('gives a reserve only to the stock line of a mixed cart', async () => {
+    const user = userEvent.setup()
+    useAppStore.setState({
+      products: [STOCK_PRODUCT, ORDER_PRODUCT],
+      variants: [STOCK_VARIANT, ORDER_VARIANT],
+      stockMovements: [countedStock()],
+      linkedStock: [],
+    })
+    renderStockProduct()
+
+    // Adding a made-to-order model keeps the cart on the two-reserve mode.
+    await user.click(screen.getByRole('button', { name: fr('sheet.addItem') }))
+    await user.click(screen.getByRole('button', { name: /Lit Niva/ }))
+    expect(screen.queryByRole('button', { name: fr('stock.sourceNone') })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /Stock 2/ }))
+    await user.click(screen.getByRole('button', { name: /VENDU/ }))
+    await waitFor(() => expect(useAppStore.getState().sales).toHaveLength(1))
+
+    const snapshot = await loadSnapshot()
+    // Only the stock line leaves a reserve; the made-to-order line consumes
+    // nothing, so a mixed cart can never decrement stock twice by accident.
+    expect(snapshot.stockMovements).toHaveLength(1)
+    expect(snapshot.stockMovements[0]).toMatchObject({
+      variantId: STOCK_VARIANT.id,
+      stockId: 'stock2',
+      deltaQty: -1,
+      kind: 'vente',
+      active: true,
+    })
+    expect(snapshot.stockMovements.some((row) => row.variantId === ORDER_VARIANT.id)).toBe(false)
   })
 
   it('consumes no stock for a free sale', async () => {

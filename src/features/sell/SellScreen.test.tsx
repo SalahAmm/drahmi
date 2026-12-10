@@ -244,6 +244,32 @@ describe('SellScreen stock badge', () => {
     expect(within(card).getByText(fr('sell.inStock', { n: 7 }))).toBeInTheDocument()
   })
 
+  it('reads a counted made-to-order size as real shelf stock', () => {
+    // A bed that is normally made to order but physically on a shelf: the Stock
+    // page counts it, so the sale card must show it too.
+    const orderVariant: Variant = {
+      ...variant,
+      id: 'v-order',
+      sizeLabel: '200×200',
+      availability: 'commande',
+    }
+    useAppStore.setState({
+      variants: [orderVariant],
+      stockMovements: [
+        {
+          ...inventory('stock1', 3),
+          id: 'inventory-order',
+          variantId: orderVariant.id,
+        },
+      ],
+      linkedStock: [],
+    })
+    renderSellScreen()
+
+    const card = screen.getByRole('button', { name: /Table de chevet/ })
+    expect(within(card).getByText(fr('sell.inStock', { n: 3 }))).toBeInTheDocument()
+  })
+
   it('keeps the card silent until something is counted', () => {
     useAppStore.setState({ stockMovements: [], linkedStock: [] })
     renderSellScreen()

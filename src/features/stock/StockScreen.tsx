@@ -32,19 +32,24 @@ interface ReserveSummary {
   ruptures: number
   uncounted: number
   counted: number
+  /** Counted cells of every kind (made-to-order included): 0 = unknown shelf. */
+  known: number
 }
 
-/** A product always has at least one stock size to reach a card. */
+/** Products without a resolved variant list render no sizes, not a crash. */
 const NO_VARIANTS: readonly Variant[] = []
 
 /**
  * The shared stock of the two physical reserves, owner only.
  *
  * One reserve is shown at a time: its counted pieces, what is out of stock and
- * what has never been counted. Only sizes the catalogue marks `stock` are
- * followed — a made-to-order size has no quantity, so it is absent from the
- * totals, the cards and the empty states alike. Nothing here is money and
- * nothing here can block a sale: the screen only reads the ledger.
+ * what has never been counted. **Every catalogue size is listed**, beds
+ * included: a made-to-order size can still be physically on a shelf. An
+ * uncounted size reads « Non compté » when it is normally stocked and
+ * « Sur commande » when it is normally made to order; counting it puts it in
+ * the ledger like any other. The « à compter » obligation stays limited to
+ * `En stock` sizes. Nothing here is money and nothing here can block a sale:
+ * the screen only reads the ledger.
  */
 export function StockScreen() {
   const { t, lang } = useI18n()
@@ -64,40 +69,56 @@ export function StockScreen() {
 
   const categories = useMemo(() => resolveCategories(settings), [settings])
 
-  /** Only stock-carrying variants are tracked; `commande` sizes are excluded. */
-  const stockVariants = useMemo(
-    () => variants.filter((variant) => variant.availability === 'stock'),
-    [variants],
-  )
-
-  const summary = useMemo(() => {
-    const perStock: Record<StockId, ReserveSummary> = {
-      stock1: { pieces: 0, ruptures: 0, uncounted: 0, counted: 0 },
-      stock2: { pieces: 0, ruptures: 0, uncounted: 0, counted: 0 },
-    }
-    for (const id of STOCK_IDS) {
-      const missing = uncountedCount(stockIndex, stockVariants, id)
-      perStock[id] = {
-        pieces: piecesOf(stockIndex, stockVariants, id),
-        ruptures: ruptureCount(stockIndex, stockVariants, id),
-        uncounted: missing,
-        counted: stockVariants.length - missing,
-      }
-    }
-    return perStock
-  }, [stockIndex, stockVariants])
-
-  /** Stock sizes grouped by model, in the operator's order. */
+  /**
+   * Every size is listed: a `Sur Commande` size can still be physically in the
+   * storeroom (a made-to-order bed that arrived early, a display model), so the
+   * operator must be able to count it and sell it from a reserve. The label is
+   * the default sales mode, not a stock gate.
+   */
   const variantsByProduct = useMemo(() => {
     const map = new Map<string, Variant[]>()
-    for (const variant of stockVariants) {
+    for (const variant of variants) {
       const owned = map.get(variant.productId)
       if (owned) owned.push(variant)
       else map.set(variant.productId, [variant])
     }
     for (const owned of map.values()) owned.sort((a, b) => a.sortOrder - b.sortOrder)
     return map
-  }, [stockVariants])
+  }, [variants])
+
+  /**
+   * Sizes that must be counted (the normal shelf assortment). Made-to-order
+   * sizes are optional: counting one is allowed but never demanded, so they do
+   * not inflate the "à compter" obligation.
+   */
+  const inventoryVariants = useMemo(
+    () => variants.filter((variant) => variant.availability === 'stock'),
+    [variants],
+  )
+
+  const summary = useMemo(() => {
+    const perStock: Record<StockId, ReserveSummary> = {
+      stock1: { pieces: 0, ruptures: 0, uncounted: 0, counted: 0, known: 0 },
+      stock2: { pieces: 0, ruptures: 0, uncounted: 0, counted: 0, known: 0 },
+    }
+    for (const id of STOCK_IDS) {
+      const missing = uncountedCount(stockIndex, inventoryVariants, id)
+      let known = 0
+      for (const variant of variants) {
+        if (cellOf(stockIndex, variant.id, id).counted) known += 1
+      }
+      perStock[id] = {
+        // The hero and the ruptures cover every counted cell, made-to-order
+        // included: if it was counted, it is really on the shelf.
+        pieces: piecesOf(stockIndex, variants, id),
+        ruptures: ruptureCount(stockIndex, variants, id),
+        uncounted: missing,
+        counted: inventoryVariants.length - missing,
+        known,
+      }
+    }
+    return perStock
+  }, [stockIndex, variants, inventoryVariants])
 
   const stockProducts = useMemo(() => {
     const scoped =
@@ -149,7 +170,15 @@ export function StockScreen() {
   }, [])
 
   const current = summary[stockId]
-  const anyCounted = summary.stock1.counted > 0 || summary.stock2.counted > 0
+  // Any counted cell counts — including a made-to-order size the operator put on
+  // a shelf — so the empty state disappears as soon as something was counted.
+  const anyCounted = useMemo(
+    () =>
+      variants.some((variant) =>
+        STOCK_IDS.some((id) => cellOf(stockIndex, variant.id, id).counted),
+      ),
+    [variants, stockIndex],
+  )
   // An old mirror must not read as "updated at 09:12": after a weekend offline,
   // the hour alone would look fresh. Show the day as soon as it is not today.
   const syncedDay = stockSyncedAt
@@ -170,7 +199,7 @@ export function StockScreen() {
     : linkedShop
       ? t('stock.lastSyncNone')
       : null
-  const totalStockVariants = stockVariants.length
+  const totalStockVariants = inventoryVariants.length
 
   return (
     <div data-stock-tab={stockId} className="flex flex-col gap-4 px-4 pb-6 pt-4">
@@ -205,6 +234,7 @@ export function StockScreen() {
         ruptures={current.ruptures}
         uncounted={current.uncounted}
         counted={current.counted}
+        known={current.known}
         total={totalStockVariants}
       />
 
@@ -257,9 +287,11 @@ export function StockScreen() {
 }
 
 /**
- * The reserve at a glance: its hero number of pieces, the two states that need
- * the operator's eyes (« Rupture », « à compter ») and how much of the
- * inventory has actually been counted.
+ * The reserve at a glance: its hero number of pieces (every counted cell,
+ * made-to-order included), the two states that need the operator's eyes
+ * (« Rupture », « à compter ») and how much of the normal assortment has
+ * actually been counted. The progress bar only measures `En stock` sizes — a
+ * counted bed adds pieces but never moves the inventory obligation.
  *
  * Ink for the number, amber only when a rupture deserves attention — never
  * crimson: a quantity is not money lost.
@@ -270,6 +302,7 @@ function StockSummaryCard({
   ruptures,
   uncounted,
   counted,
+  known,
   total,
 }: {
   label: string
@@ -277,14 +310,15 @@ function StockSummaryCard({
   ruptures: number
   uncounted: number
   counted: number
+  known: number
   total: number
 }) {
   const { t } = useI18n()
   const ratio = total > 0 ? counted / total : 0
   // An uncounted reserve has no known quantity: showing "0 pièces" would be a
-  // lie the operator could act on. The hero says « Non compté », the pills keep
-  // saying how much is left to count.
-  const unknown = counted === 0
+  // lie the operator could act on. "Known" counts every counted cell, including
+  // a made-to-order size put on a shelf.
+  const unknown = known === 0
 
   return (
     <section className="rounded-[1.5rem] bg-card p-4 shadow-card">
@@ -328,17 +362,19 @@ function StockSummaryCard({
         </span>
       </div>
 
-      <div className="mt-3">
-        <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-          <div
-            className="h-full rounded-full bg-foreground/80"
-            style={{ width: `${Math.round(ratio * 100)}%` }}
-          />
+      {total > 0 && (
+        <div className="mt-3">
+          <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+            <div
+              className="h-full rounded-full bg-foreground/80"
+              style={{ width: `${Math.round(ratio * 100)}%` }}
+            />
+          </div>
+          <p className="mt-1.5 text-[0.625rem] font-medium tabular-nums text-faint-foreground">
+            {t('stock.progress', { done: quantityText(counted), total: quantityText(total) })}
+          </p>
         </div>
-        <p className="mt-1.5 text-[0.625rem] font-medium tabular-nums text-faint-foreground">
-          {t('stock.progress', { done: quantityText(counted), total: quantityText(total) })}
-        </p>
-      </div>
+      )}
     </section>
   )
 }
@@ -386,18 +422,26 @@ const ModelCard = memo(function ModelCard({
       <div className="mt-3 grid grid-cols-3 gap-1.5">
         {variants.map((variant) => {
           const cell = cellOf(stockIndex, variant.id, stockId)
-          const state = !cell.counted
-            ? 'uncounted'
-            : cell.qty > 0
+          const madeToOrder = variant.availability === 'commande'
+          // A counted cell always wins: it is merchandise really on a shelf. An
+          // uncounted size is either an inventory gap (« Non compté ») or a
+          // made-to-order size that simply is not stocked (« Sur commande »).
+          const state = cell.counted
+            ? cell.qty > 0
               ? 'available'
               : cell.qty < 0
                 ? 'deficit'
                 : 'rupture'
+            : madeToOrder
+              ? 'order'
+              : 'uncounted'
           return (
             <button
               key={variant.id}
               type="button"
-              data-stock-quantity={cell.counted ? String(cell.qty) : 'uncounted'}
+              data-stock-quantity={
+                cell.counted ? String(cell.qty) : madeToOrder ? 'order' : 'uncounted'
+              }
               onClick={() => onOpen(variant.id, stockId)}
               className={cn(
                 'flex min-h-11 flex-col items-center justify-center gap-0 rounded-xl px-1.5 py-1 text-center transition-transform active:scale-[0.98]',
@@ -405,6 +449,7 @@ const ModelCard = memo(function ModelCard({
                 state === 'deficit' && 'bg-capital-soft',
                 state === 'uncounted' &&
                   'border border-dashed border-muted-foreground/30 bg-transparent',
+                state === 'order' && 'bg-secondary/40',
               )}
             >
               <span
@@ -417,16 +462,19 @@ const ModelCard = memo(function ModelCard({
                 className={cn(
                   'max-w-full text-[0.75rem] leading-tight tabular-nums',
                   state === 'available' && 'font-bold text-foreground',
-                  state === 'rupture' && 'font-semibold text-muted-foreground',
+                  (state === 'rupture' || state === 'uncounted') &&
+                    'font-semibold text-muted-foreground',
                   state === 'deficit' && 'font-bold text-capital',
-                  state === 'uncounted' && 'font-semibold text-muted-foreground',
+                  state === 'order' && 'font-medium text-muted-foreground',
                 )}
               >
                 {state === 'uncounted'
                   ? t('stock.notCounted')
-                  : state === 'available'
-                    ? formatNumber(cell.qty)
-                    : t('stock.rupture')}
+                  : state === 'order'
+                    ? t('sell.surCommande')
+                    : state === 'available'
+                      ? formatNumber(cell.qty)
+                      : t('stock.rupture')}
               </span>
             </button>
           )

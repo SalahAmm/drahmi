@@ -124,14 +124,23 @@ Un seul stock, tenu dans l'application propriétaire, avec **deux réserves phys
 **Invariants à ne jamais casser :**
 
 1. `public.stock_movements` ne contient **aucune colonne monétaire** : ni prix, ni coût. C'est ce qui permet au propriétaire de lire les mouvements de la boutique liée sans faire fuiter un coût (même rôle `authenticated` pour les deux comptes).
-2. Le stock est un **registre de deltas signés**, jamais un compteur absolu : deux appareils hors ligne doivent additionner leurs ventes. Une ligne de vente impacte le stock avec `id = saleLineId` ; `active` passe à faux quand la vente cesse de compter.
+2. Le stock est un **registre de deltas signés**, jamais un compteur absolu : deux appareils hors ligne doivent additionner leurs ventes. Une ligne de vente impacte le stock avec `id = saleLineId` ; `active` passe à faux quand la vente cesse de compter, `deactivated_by` dit pourquoi (`cancel` = rétablissable, `exchange` = jamais ressuscité).
 3. Une quantité à zéro ou « Non compté » **ne bloque jamais une vente**. Le stock n'entre ni dans la Caisse, ni dans la Fayda, ni dans les Bilans.
 4. Le vendeur n'affiche **aucune quantité** et n'écrit jamais chez le propriétaire : il enregistre seulement l'impact de ses propres ventes sous sa boutique, que le propriétaire lit par la policy additive.
 5. Le miroir `linkedStock` de l'IndexedDB propriétaire est un **cache en lecture seule**, jamais poussé dans l'outbox.
+6. Le libellé du catalogue **« En stock » / « Sur Commande » est le mode de vente habituel, pas un portail du stock** : une taille Sur Commande peut être comptée, reçue et vendue depuis une réserve (choix explicite de la réserve à la vente). Une vente « Sur Commande » ne décrémente **jamais** le stock par défaut.
+
+### Compter ou vendre une taille « Sur Commande »
+
+1. L'onglet Stock liste toutes les tailles. Une taille jamais touchée affiche **« Sur commande »** ; touchez-la pour **Compter** (ou **Ajouter** une livraison atelier). Elle affiche alors sa quantité comme les autres.
+2. À la vente d'un lit ou d'un article Sur Commande, le sélecteur « Prendre de » propose **« Sur commande »** (défaut) ou **Stock 1 / Stock 2**. Touchez la réserve **seulement** si la marchandise sort réellement de l'étagère. Le choix vaut pour cette vente, il n'est pas mémorisé.
+3. Un panier qui mélange un article « En stock » et un article « Sur Commande » ne décrémente que l'article « En stock ». Pour sortir le second d'une réserve, faites-le dans une vente séparée (pas de décrément silencieux).
+4. **Les ventes de lits antérieures à cette version ne sont pas recalculées** : aucun mouvement n'existe pour elles, et on ne peut pas savoir de quelle réserve elles sortaient. Le premier **comptage** des lits (quantité absolue lue sur l'étagère) remet la réalité d'aplomb ; les ventes suivantes décrémentent normalement.
+5. Un échange de taille vers une taille « Sur Commande » remet l'article sur l'étagère et libère l'impact (`exchange`) : rétablir ensuite l'ancienne vente ne le retire **pas** deux fois.
 
 **Mise en place :**
 
-1. Sauvegarde nocturne verte, puis appliquer `supabase/migrations/007_stock.sql` (additive, rejouable).
+1. Sauvegarde nocturne verte, puis appliquer `supabase/migrations/007_stock.sql` (additive, rejouable). **La migration a été complétée après sa première application** (colonne `deactivated_by`) : la ré-exécuter est idempotent et ajoute la colonne sans toucher aux lignes.
 2. Déployer l'application : au premier lancement, la base locale passe en **version 2** (nouvelles tables de stock) sans toucher aux lignes existantes. Faire un export JSON avant/après par précaution.
 3. **Déployer `drahmi-vendeur` dans la même fenêtre.** Une ancienne version du vendeur ne connaît pas la réserve choisie : ses ventes n'écrivent aucun impact et la quantité du propriétaire reste trop haute jusqu'au prochain comptage. Vérifier ensuite qu'une vente de la Boutique 2 fait baisser la bonne réserve.
 4. Compter deux ou trois articles depuis l'onglet Stock, vérifier une vente « Prendre de : Stock 2 », puis une vente côté vendeur et son apparition dans le stock du propriétaire.

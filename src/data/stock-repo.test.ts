@@ -278,7 +278,8 @@ describe('sale stock impact', () => {
         lines: [
           // A legacy/absolute sale path: no reserve named.
           saleLine('variant-160'),
-          // A `Sur Commande` size never consumes stock.
+          // A `Sur Commande` size with `null` reserve: the catalogue label is a
+          // sales mode, so this line simply has no provenance, not "no stock".
           saleLine('variant-order', { stockId: null }),
         ],
       }),
@@ -287,6 +288,40 @@ describe('sale stock impact', () => {
 
     expect(await ownLedger()).toHaveLength(0)
     expect(await queuedStockRows()).toHaveLength(0)
+  })
+
+  it('tracks a made-to-order size sold from a reserve, through delete and restore', async () => {
+    // The operator sold a bed that had arrived early: the `commande` label does
+    // not stop it from leaving Stock 2.
+    const saleId = await createSale(
+      saleInput({
+        lines: [saleLine('variant-order', { stockId: 'stock2' })],
+      }),
+      settings,
+    )
+
+    const afterSale = await ownLedger()
+    expect(afterSale).toHaveLength(1)
+    expect(afterSale[0]).toMatchObject({
+      stockId: 'stock2',
+      variantId: 'variant-order',
+      deltaQty: -1,
+      kind: 'vente',
+      active: true,
+    })
+    // A live sale has no close reason (absent is the same as null on read).
+    expect(afterSale[0]?.deactivatedBy ?? null).toBeNull()
+    expect(stockQtyOf(afterSale, 'variant-order', 'stock2')).toBe(-1)
+
+    // A data-entry deletion closes the impact with a restorable reason…
+    await voidMistakenSale(saleId)
+    expect((await ownLedger())[0]).toMatchObject({ active: false, deactivatedBy: 'cancel' })
+    expect(stockQtyOf(await ownLedger(), 'variant-order', 'stock2')).toBe(0)
+
+    // …and restoring the sale re-opens it, exactly once.
+    await restoreVoidedSale(saleId)
+    expect((await ownLedger())[0]).toMatchObject({ active: true, deactivatedBy: null })
+    expect(stockQtyOf(await ownLedger(), 'variant-order', 'stock2')).toBe(-1)
   })
 
   it('never blocks a sale because a reserve is empty or was never counted', async () => {
@@ -378,7 +413,7 @@ describe('cancellation and mistake deletion', () => {
     const snapshot = await loadSnapshot()
     const impacts = snapshot.stockMovements.filter((row) => row.saleId === saleId)
     expect(impacts).toHaveLength(1)
-    expect(impacts[0]?.active).toBe(false)
+    expect(impacts[0]).toMatchObject({ active: false, deactivatedBy: 'cancel' })
     expect(stockQtyOf(snapshot.stockMovements, 'variant-160', 'stock1')).toBe(0)
     // The refund is a money movement, the stock row is not.
     expect(snapshot.movements.filter((row) => row.saleId === saleId)).toHaveLength(1)
@@ -410,14 +445,20 @@ describe('cancellation and mistake deletion', () => {
 
     await voidMistakenSale(saleId)
     let ledger = await ownLedger()
-    expect(ledger.find((row) => row.saleId === saleId)?.active).toBe(false)
+    expect(ledger.find((row) => row.saleId === saleId)).toMatchObject({
+      active: false,
+      deactivatedBy: 'cancel',
+    })
     expect(stockQtyOf(ledger, 'variant-160', 'stock1')).toBe(0)
     expect((await queuedStockRows()).some((row) => row.active === false)).toBe(true)
 
     await restoreVoidedSale(saleId)
     const snapshot = await loadSnapshot()
     ledger = snapshot.stockMovements
-    expect(ledger.find((row) => row.saleId === saleId)?.active).toBe(true)
+    expect(ledger.find((row) => row.saleId === saleId)).toMatchObject({
+      active: true,
+      deactivatedBy: null,
+    })
     expect(stockQtyOf(ledger, 'variant-160', 'stock1')).toBe(-2)
     // A second correction cycle toggles the same row: the ledger never grows a
     // duplicate impact for one sale line.
@@ -505,10 +546,16 @@ describe('cancellation and mistake deletion', () => {
     await restoreVoidedSale(saleId)
 
     // Restoring the sale must not resurrect an impact on a `commande` size: the
-    // line no longer consumes pieces, so the row stays inactive.
+    // exchange already released it, so the row keeps its reason and stays inert.
     const ledger = await ownLedger()
-    expect(ledger.find((row) => row.id === line.id)?.active).toBe(false)
+    expect(ledger.find((row) => row.id === line.id)).toMatchObject({
+      active: false,
+      deactivatedBy: 'exchange',
+    })
     expect(stockQtyOf(ledger, 'variant-order', 'stock1')).toBe(0)
+    // The old size already got its piece back when the exchange happened: the
+    // restore must not return it a second time.
+    expect(stockQtyOf(ledger, 'variant-160', 'stock1')).toBe(0)
   })
 })
 
@@ -571,7 +618,7 @@ describe('a size exchange keeps the impact in phase', () => {
     const snapshot = await loadSnapshot()
     const impact = snapshot.stockMovements.find((row) => row.id === line.id)
     expect(impact?.variantId).toBe('variant-order')
-    expect(impact?.active).toBe(false)
+    expect(impact).toMatchObject({ active: false, deactivatedBy: 'exchange' })
     expect(stockQtyOf(snapshot.stockMovements, 'variant-160', 'stock1')).toBe(0)
   })
 
@@ -592,7 +639,37 @@ describe('a size exchange keeps the impact in phase', () => {
       deltaQty: -2,
       kind: 'vente',
       active: true,
+      deactivatedBy: null,
     })
+  })
+
+  it('keeps a made-to-order impact active when only its quantity or price is edited', async () => {
+    // A bed sold from Stock 1: editing the price or the quantity must not be
+    // mistaken for a size exchange, or the pieces would silently return.
+    const saleId = await createSale(
+      saleInput({ lines: [saleLine('variant-order', { stockId: 'stock1' })] }),
+      settings,
+    )
+    const snapshot = await loadSnapshot()
+    const line = snapshot.lines.find((item) => item.saleId === saleId)
+    if (!line) throw new Error('Sale line missing')
+
+    await updateLine(line.id, { qty: 2, unitPriceDa: 41_000, discountDa: 500 })
+    expect((await ownLedger())[0]).toMatchObject({
+      variantId: 'variant-order',
+      deltaQty: -2,
+      active: true,
+      deactivatedBy: null,
+    })
+
+    await updateLine(line.id, { unitPriceDa: 39_000, discountDa: 0 })
+    expect((await ownLedger())[0]).toMatchObject({
+      variantId: 'variant-order',
+      deltaQty: -2,
+      active: true,
+      deactivatedBy: null,
+    })
+    expect(stockQtyOf(await ownLedger(), 'variant-order', 'stock1')).toBe(-2)
   })
 
   it('never guesses a reserve for a newly stocked line', async () => {

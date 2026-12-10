@@ -256,7 +256,8 @@ describe('StockScreen reserves', () => {
     expect(document.querySelector('[data-stock-tab]')?.getAttribute('data-stock-tab')).toBe(
       'stock1',
     )
-    expect(rowQuantities(PRODUCT_MATELAS.id)).toEqual(['3', 'uncounted', '0', '4'])
+    // Five sizes now: the made-to-order 200×200 is listed too, as `order`.
+    expect(rowQuantities(PRODUCT_MATELAS.id)).toEqual(['3', 'uncounted', 'order', '0', '4'])
 
     await user.click(screen.getByRole('button', { name: /Stock 2/ }))
 
@@ -264,8 +265,9 @@ describe('StockScreen reserves', () => {
       'stock2',
     )
     // The same sizes read differently in the other reserve: a is unknown there,
-    // b is counted, zero was never counted and both still holds 3 pieces.
-    expect(rowQuantities(PRODUCT_MATELAS.id)).toEqual(['uncounted', '2', 'uncounted', '3'])
+    // b is counted, the made-to-order size is still not stocked, zero was never
+    // counted and both still holds 3 pieces.
+    expect(rowQuantities(PRODUCT_MATELAS.id)).toEqual(['uncounted', '2', 'order', 'uncounted', '3'])
   })
 
   it('sums the counted pieces of the selected reserve in the hero number', async () => {
@@ -306,15 +308,65 @@ describe('StockScreen reserves', () => {
     expect(within(row).getAllByText(fr('stock.notCounted')).length).toBeGreaterThanOrEqual(1)
   })
 
-  it('tracks only the sizes that carry stock', () => {
+  it('lists every catalogue size, and labels a made-to-order one « Sur commande »', () => {
     renderStock()
 
     const row = stockRow(PRODUCT_MATELAS.id)
-    // Four tracked sizes: the `Sur Commande` 200×200 is excluded.
-    expect(row.querySelectorAll('[data-stock-quantity]')).toHaveLength(4)
-    expect(plain(row.textContent ?? '')).not.toContain('200×200')
-    // A model with only made-to-order sizes has no card at all.
-    expect(document.querySelector(`[data-stock-row="${PRODUCT_LITS.id}"]`)).toBeNull()
+    // The availability label is a sales mode, not a stock gate: all five sizes
+    // are listed, and a not-yet-counted made-to-order size says so plainly.
+    expect(row.querySelectorAll('[data-stock-quantity]')).toHaveLength(5)
+    expect(plain(row.textContent ?? '')).toContain('200×200')
+    expect(within(row).getByText(fr('sell.surCommande'))).toBeInTheDocument()
+    // A model whose only size is made-to-order now gets a card too.
+    expect(document.querySelector(`[data-stock-row="${PRODUCT_LITS.id}"]`)).not.toBeNull()
+  })
+
+  it('shows a counted made-to-order bed size in the list and in the hero pieces', () => {
+    // The operator received a made-to-order bed early and counted it: it is
+    // physically on the shelf, so it is a real quantity — but it is not part of
+    // the normal assortment he is asked to count.
+    resetStores([...ledger(), movement({ variantId: V_LITS.id, stockId: 'stock1', deltaQty: 2 })])
+    renderStock()
+
+    const bedRow = stockRow(PRODUCT_LITS.id)
+    expect(bedRow.querySelector('[data-stock-quantity]')?.getAttribute('data-stock-quantity')).toBe(
+      '2',
+    )
+    // Hero: 9 stock-assortment pieces + the bed's 2.
+    expect(within(summaryCard()).getByText('11')).toBeInTheDocument()
+    // « À compter » and the progress denominator stay on the stock assortment:
+    // 5 stock sizes, 4 counted, 1 missing — the bed never inflates the obligation.
+    expect(
+      within(summaryCard()).getByText(textIs(fr('stock.toCount', { n: quantity(1) }))),
+    ).toBeInTheDocument()
+    expect(
+      within(summaryCard()).getByText(
+        textIs(fr('stock.progress', { done: quantity(4), total: quantity(5) })),
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('closes the empty state on a counted made-to-order cell and counts its rupture', () => {
+    // One stock size counted, plus the made-to-order display models: the hero and
+    // the ruptures cover every counted cell, made-to-order included.
+    resetStores([
+      movement({ variantId: V_A.id, stockId: 'stock1', deltaQty: 3 }),
+      movement({ variantId: V_LITS.id, stockId: 'stock1', deltaQty: 2 }),
+      movement({ variantId: V_ORDER.id, stockId: 'stock1', deltaQty: 0 }),
+    ])
+    renderStock()
+
+    expect(document.querySelector('[data-stock-empty]')).toBeNull()
+    // The bed that arrived early shows its pieces; the display model at zero is
+    // a rupture, not hidden because its size is `commande`.
+    expect(rowQuantities(PRODUCT_LITS.id)).toEqual(['2'])
+    expect(
+      within(stockRow(PRODUCT_MATELAS.id)).getAllByText(fr('stock.rupture')).length,
+    ).toBeGreaterThanOrEqual(1)
+    // Hero counts 3 + 2 + 0; the rupture pill counts the zero-counted model.
+    expect(within(summaryCard()).getByText('5')).toBeInTheDocument()
+    const rupturePill = within(summaryCard()).getByText(fr('stock.rupture'))
+    expect(plain(rupturePill.textContent ?? '')).toBe(`${fr('stock.rupture')}1`)
   })
 
   it('shows the counted reserve pieces as the tab count', () => {
@@ -340,9 +392,12 @@ describe('StockScreen filters and empty state', () => {
     })
     expect(document.querySelector(`[data-stock-row="${PRODUCT_AUTRE.id}"]`)).not.toBeNull()
 
-    // A category with no stock-carrying model shows the quiet empty row.
+    // A category with only made-to-order models still shows its cards.
     await user.click(screen.getByRole('button', { name: 'Lits & commandes' }))
-    expect(screen.getByText(fr('common.none'))).toBeInTheDocument()
+    await waitFor(() => {
+      expect(document.querySelector(`[data-stock-row="${PRODUCT_MATELAS.id}"]`)).toBeNull()
+    })
+    expect(document.querySelector(`[data-stock-row="${PRODUCT_LITS.id}"]`)).not.toBeNull()
 
     await user.click(screen.getByRole('button', { name: 'Tout' }))
     expect(document.querySelector(`[data-stock-row="${PRODUCT_MATELAS.id}"]`)).not.toBeNull()

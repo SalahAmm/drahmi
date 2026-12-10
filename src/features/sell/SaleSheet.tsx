@@ -64,6 +64,9 @@ const MOTIFS = [
   { id: 'autre', key: 'motif.autre' },
 ] as const
 
+/** Where the pieces of this sale come from: a reserve, or made-to-order. */
+type StockSource = StockId | 'none'
+
 function roundToThousand(value: number): number {
   return Math.max(0, Math.round(value / 1000) * 1000)
 }
@@ -137,7 +140,7 @@ export function SaleSheet({
   const [pickerOpen, setPickerOpen] = useState(false)
   const [costPad, setCostPad] = useState(false)
   const [costDigits, setCostDigits] = useState<string | null>(null)
-  const [stockSource, setStockSource] = useState<StockId>(() => readStockSource())
+  const [stockSource, setStockSource] = useState<StockSource>(() => readStockSource())
   const holdTimer = useRef<number | null>(null)
   const wasOpen = useRef(false)
   // `saving` is not synchronous: the ref stops a same-frame double submit
@@ -161,29 +164,46 @@ export function SaleSheet({
     [variants],
   )
 
-  /** Draft lines that physically take pieces out of a reserve. */
-  const stockLines = useMemo(
+  /**
+   * Assemblage du panier décide des options de provenance :
+   * - au moins une taille « En stock » → Stock 1 / Stock 2, mémorisés ;
+   * - panier 100 % « Sur Commande » → « Sur commande » (par défaut) plus les
+   *   deux réserves, sans mémorisation : une vraie commande ne doit jamais
+   *   décrémenter le stock en silence.
+   */
+  const catalogueLines = useMemo(
+    () => lines.filter((line) => line.variantId != null && variantById.has(line.variantId)),
+    [lines, variantById],
+  )
+  const hasStockLine = useMemo(
     () =>
-      lines.filter(
+      catalogueLines.some(
         (line) =>
           line.variantId != null && variantById.get(line.variantId)?.availability === 'stock',
       ),
-    [lines, variantById],
+    [catalogueLines, variantById],
   )
+  const allMadeToOrder = catalogueLines.length > 0 && !hasStockLine
 
-  const stockSourceOptions = useMemo<FilterOption<StockId>[]>(() => {
-    // The linked shop's employee sees the two reserve names, never a quantity.
-    const counts = vendeur ? null : countsForLines(stockIndex, stockLines)
-    return STOCK_IDS.map((stockId) => {
-      const option: FilterOption<StockId> = {
+  const stockSourceOptions = useMemo<FilterOption<StockSource>[]>(() => {
+    if (catalogueLines.length === 0) return []
+    // The linked shop's employee sees reserve names, never a quantity.
+    const counts = vendeur ? null : countsForLines(stockIndex, catalogueLines)
+    const options: FilterOption<StockSource>[] = []
+    if (allMadeToOrder) {
+      options.push({ value: 'none', label: t('stock.sourceNone') })
+    }
+    for (const stockId of STOCK_IDS) {
+      const option: FilterOption<StockSource> = {
         value: stockId,
         label: t(stockId === 'stock1' ? 'stock.tab1' : 'stock.tab2'),
       }
       const count = counts?.[stockId]
       if (count != null) option.count = count
-      return option
-    })
-  }, [vendeur, stockIndex, stockLines, t])
+      options.push(option)
+    }
+    return options
+  }, [vendeur, stockIndex, catalogueLines, allMadeToOrder, t])
 
   useEffect(() => {
     if (!open) {
@@ -213,6 +233,7 @@ export function SaleSheet({
       setTotalDa(0)
       setKeypad('total')
       setBuffer(null)
+      setStockSource('none')
     } else {
       const found = state.products.find((item) => item.id === productId)
       const owned = state.variants
@@ -232,9 +253,13 @@ export function SaleSheet({
           ),
         ])
         setTotalDa(preferred.sellPriceDa)
+        // A made-to-order size opens on « Sur commande »; a stock size on the
+        // device's remembered reserve. No flash of the wrong choice.
+        setStockSource(preferred.availability === 'stock' ? readStockSource() : 'none')
       } else {
         setLines([])
         setTotalDa(0)
+        setStockSource('none')
       }
       setKeypad(null)
       setBuffer(null)
@@ -251,9 +276,24 @@ export function SaleSheet({
     setSaving(false)
     submitting.current = false
     setHolding(false)
-    // A new sale starts on the device's last reserve: memorised, never a step.
-    setStockSource(readStockSource())
   }, [open, productId, custom])
+
+  /**
+   * Keeps the source control coherent when the cart changes: a cart with a
+   * stock size starts on the remembered reserve; a cart that is entirely
+   * made-to-order starts on « Sur commande », and only a deliberate tap takes a
+   * reserve (never memorised).
+   */
+  const alignStockSource = (nextLines: DraftLine[]) => {
+    const variants = nextLines
+      .map((line) => (line.variantId ? variantById.get(line.variantId) : undefined))
+      .filter((variant): variant is Variant => variant != null)
+    if (variants.length === 0 || variants.every((variant) => variant.availability === 'commande')) {
+      setStockSource('none')
+      return
+    }
+    setStockSource((current) => (current === 'none' ? readStockSource() : current))
+  }
 
   const catalogTotal = lines.reduce((sum, line) => sum + line.catalogUnitDa * line.qty, 0)
   const costKnown = lines.every((line) => line.costDa != null)
@@ -277,28 +317,31 @@ export function SaleSheet({
 
   const changeVariant = (variant: Variant) => {
     const previousPrice = lines[0]?.catalogUnitDa ?? 0
-    setLines((current) =>
-      current.map((line, index) =>
-        index === 0
-          ? {
-              ...line,
-              variantId: variant.id,
-              sizeLabel: variant.sizeLabel,
-              catalogUnitDa: variant.sellPriceDa,
-              costDa: variant.costPriceDa,
-            }
-          : line,
-      ),
+    const nextLines = lines.map((line, index) =>
+      index === 0
+        ? {
+            ...line,
+            variantId: variant.id,
+            sizeLabel: variant.sizeLabel,
+            catalogUnitDa: variant.sellPriceDa,
+            costDa: variant.costPriceDa,
+          }
+        : line,
     )
+    setLines(nextLines)
+    alignStockSource(nextLines)
     // Keep the negotiated total and any other lines; carry over the price delta.
     setTotalDa((current) => Math.max(0, current + variant.sellPriceDa - previousPrice))
     setLossArmed(false)
     setMotif(null)
   }
 
-  const chooseStockSource = (next: StockId) => {
+  const chooseStockSource = (next: StockSource) => {
     setStockSource(next)
-    rememberStockSource(next)
+    // Only a stock assortment choice becomes the device default: memorising a
+    // reserve for a made-to-order cart would silently decrement stock on the
+    // next order.
+    if (next !== 'none' && hasStockLine) rememberStockSource(next)
   }
 
   const addItem = (nextProductId: string) => {
@@ -309,8 +352,8 @@ export function SaleSheet({
       .sort((a, b) => a.sortOrder - b.sortOrder)
     const preferred = owned.find((variant) => variant.isDefault) ?? owned[0]
     if (!found || !preferred) return
-    setLines((current) => [
-      ...current,
+    const nextLines = [
+      ...lines,
       draftFromVariant(
         found.id,
         found.nameFr,
@@ -319,7 +362,9 @@ export function SaleSheet({
         resolveProductCategory(found, resolveCategories(state.settings)),
         preferred,
       ),
-    ])
+    ]
+    setLines(nextLines)
+    alignStockSource(nextLines)
     setTotalDa((current) => current + preferred.sellPriceDa)
     setPickerOpen(false)
     setLossArmed(false)
@@ -327,11 +372,11 @@ export function SaleSheet({
   }
 
   const removeLine = (key: string) => {
-    setLines((current) => {
-      const next = current.filter((line) => line.key !== key)
-      setTotalDa(next.reduce((sum, line) => sum + line.catalogUnitDa * line.qty, 0))
-      return next.length > 0 ? next : current
-    })
+    const next = lines.filter((line) => line.key !== key)
+    if (next.length === 0) return
+    setLines(next)
+    alignStockSource(next)
+    setTotalDa(next.reduce((sum, line) => sum + line.catalogUnitDa * line.qty, 0))
     setLossArmed(false)
     setMotif(null)
   }
@@ -439,10 +484,23 @@ export function SaleSheet({
       }
       allocated += net
       const isCustom = line.productId == null
-      // Only a catalogue line whose size is `stock` draws from a reserve. A free
-      // sale, a `Sur Commande` size and an unknown variant consume no stock.
-      const takesStock =
-        line.variantId != null && variantById.get(line.variantId)?.availability === 'stock'
+      const variant = line.variantId ? variantById.get(line.variantId) : undefined
+      // A catalogue line leaves a reserve when the operator said so:
+      // - a `stock` size always draws from the chosen reserve;
+      // - a made-to-order size draws from a reserve only when the whole cart is
+      //   made-to-order and a reserve was explicitly picked (a mixed cart must
+      //   never decrement a made-to-order line silently).
+      // A free sale and an unknown variant consume nothing.
+      const stockIdForLine: StockId | null =
+        line.variantId == null || !variant
+          ? null
+          : variant.availability === 'stock'
+            ? stockSource === 'none'
+              ? readStockSource()
+              : stockSource
+            : allMadeToOrder && stockSource !== 'none'
+              ? stockSource
+              : null
       return {
         productId: line.productId,
         variantId: line.variantId,
@@ -455,7 +513,7 @@ export function SaleSheet({
         costDa: line.costDa,
         qty: line.qty,
         categoryId: line.categoryId,
-        stockId: takesStock ? stockSource : null,
+        stockId: stockIdForLine,
       }
     })
 
@@ -633,12 +691,12 @@ export function SaleSheet({
             </div>
           )}
 
-          {stockLines.length > 0 && (
+          {catalogueLines.length > 0 && (
             <div className="flex flex-col gap-1.5">
               <SectionLabel
                 trailing={
                   <span className="max-w-[60%] text-end text-[0.625rem] leading-snug text-faint-foreground">
-                    {t('stock.sourceHint')}
+                    {t(allMadeToOrder ? 'stock.sourceNoneHint' : 'stock.sourceHint')}
                   </span>
                 }
               >

@@ -466,14 +466,22 @@ describe('SupabaseAdapter.fetchAll pagination', () => {
         stockRequests.push(url)
         return jsonResponse([
           stockMovementRow(),
-          // A loose/legacy row: missing destination rules, string delta and a
-          // stock id from a future version must not be guessed into a float.
+          // A loose/legacy row: missing destination rules, string delta, an
+          // unknown close reason and a stock id from a future version must not
+          // be guessed into a float or a crash.
           stockMovementRow({
             id: 'legacy-row',
             stock_id: 'stock9',
             active: null,
             delta_qty: '-2.9',
             kind: 'weird',
+            deactivated_by: 'stale',
+          }),
+          stockMovementRow({
+            id: 'closed-row',
+            active: false,
+            delta_qty: -1,
+            deactivated_by: 'exchange',
           }),
         ])
       }
@@ -488,7 +496,7 @@ describe('SupabaseAdapter.fetchAll pagination', () => {
     expect(stockRequests[0]?.searchParams.get('select')).toBe('*')
     expect(stockRequests[0]?.searchParams.get('order')).toBe('id.asc')
 
-    expect(snapshot?.stockMovements).toHaveLength(2)
+    expect(snapshot?.stockMovements).toHaveLength(3)
     expect(snapshot?.stockMovements[0]).toEqual({
       id: 'movement-1',
       stockId: 'stock1',
@@ -496,6 +504,8 @@ describe('SupabaseAdapter.fetchAll pagination', () => {
       deltaQty: -2,
       kind: 'vente',
       active: true,
+      // Legacy rows without the column are live manual rows, never "cancelled".
+      deactivatedBy: null,
       saleId: 'sale-1',
       saleLineId: 'line-1',
       toStockId: null,
@@ -509,6 +519,14 @@ describe('SupabaseAdapter.fetchAll pagination', () => {
       kind: 'inventaire',
       active: true,
       toStockId: null,
+      // An unknown reason from a newer client degrades to null, never crashes.
+      deactivatedBy: null,
+    })
+    // Both closed-by reasons survive the wire round trip.
+    expect(snapshot?.stockMovements[2]).toMatchObject({
+      id: 'closed-row',
+      active: false,
+      deactivatedBy: 'exchange',
     })
     // The ledger carries no amount: nothing the cloud can return becomes money.
     for (const key of Object.keys(snapshot?.stockMovements[0] ?? {})) {
@@ -833,8 +851,9 @@ describe('SupabaseAdapter.pushOutbox', () => {
     expect(posts).toHaveLength(1)
     expect(posts[0]?.url.pathname).toBe('/rest/v1/stock_movements')
     expect(posts[0]?.url.searchParams.get('on_conflict')).toBe('id')
-    // The exact 13 columns of migration 007: quantities, provenance, dates.
-    // `updated_at` is omitted (the DB trigger owns it) and no `*_da` exists.
+    // The exact 14 columns of migration 007: quantities, provenance, dates and
+    // the close reason. `updated_at` is omitted (the DB trigger owns it) and no
+    // `*_da` exists.
     expect(posts[0]?.body[0]).toEqual({
       id: 'movement-1',
       shop_id: 'shop-user',
@@ -843,6 +862,7 @@ describe('SupabaseAdapter.pushOutbox', () => {
       delta_qty: -2,
       kind: 'vente',
       active: true,
+      deactivated_by: null,
       sale_id: 'sale-1',
       sale_line_id: 'line-1',
       to_stock_id: null,
@@ -851,13 +871,14 @@ describe('SupabaseAdapter.pushOutbox', () => {
       created_at: CREATED_AT,
     })
 
-    // A refund must reach the cloud as an update of the same row, and a
-    // transfer must keep its destination: the quantity is derived, not stored.
+    // A refund must reach the cloud as an update of the same row, with the
+    // reason that blocks a later restore, and a transfer must keep its
+    // destination: the quantity is derived, not stored.
     posts.length = 0
     const deactivation = outboxItem({
       entity: 'stock_movement',
       entityId: 'movement-1',
-      payload: stockMovementPayload({ active: false }),
+      payload: stockMovementPayload({ active: false, deactivatedBy: 'cancel' }),
       createdAt: '2026-01-01T11:00:00.000Z',
     })
     const transfer = outboxItem({
@@ -876,12 +897,16 @@ describe('SupabaseAdapter.pushOutbox', () => {
     await new SupabaseAdapter(SUPABASE_URL).pushOutbox([deactivation, transfer])
 
     const rowsById = new Map(posts.map((post) => [String(post.body[0]?.id), post.body[0]]))
-    expect(rowsById.get('movement-1')?.active).toBe(false)
+    expect(rowsById.get('movement-1')).toMatchObject({
+      active: false,
+      deactivated_by: 'cancel',
+    })
     expect(rowsById.get('movement-2')).toMatchObject({
       kind: 'transfert',
       stock_id: 'stock1',
       to_stock_id: 'stock2',
       delta_qty: -3,
+      deactivated_by: null,
       sale_id: null,
       sale_line_id: null,
     })

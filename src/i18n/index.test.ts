@@ -73,6 +73,11 @@ describe('i18n', () => {
     // A transfer read from its destination names the reserve it came from.
     expect(translate('fr', 'stock.moveFrom', { stock: 'Stock 2' })).toBe('Depuis Stock 2')
     expect(translate('ar', 'stock.moveFrom', { stock: 'المخزن 2' })).toBe('من المخزن 2')
+    // The made-to-order source is a first-class option, never a missing label.
+    expect(translate('fr', 'stock.sourceNone')).toBe('Sur commande')
+    expect(translate('ar', 'stock.sourceNone')).toBe('حسب الطلب')
+    expect(translate('fr', 'stock.sourceNoneHint')).toBe('Pas encore dans le stock')
+    expect(translate('ar', 'stock.sourceNoneHint')).toBe('ليس في المخزون بعد')
     // The hero number sits right above this caption: the label is the bare unit,
     // singular or plural, so the number is never repeated or lost.
     expect(translate('fr', 'stock.pieces')).toBe('pièces')
