@@ -19,7 +19,8 @@ Drahmi fonctionne déjà **100 % hors-ligne** sur l'iPhone (mode local, code `12
 7. Nouvelle query : collez `supabase/migrations/003_optional_variant_cost.sql`, puis **Run** (prix d'achat encore inconnu accepté).
 8. Nouvelle query : collez `supabase/migrations/004_shop_credentials.sql`, puis **Run** (code d'accès changeable depuis l'application).
 9. Nouvelle query : collez `supabase/migrations/005_categories_and_family.sql`, puis **Run** (catégories personnalisées).
-10. **Project Settings → API** : notez `Project URL` et `anon public key`.
+10. Nouvelle query : collez `supabase/migrations/007_stock.sql`, puis **Run** (stock partagé, deux réserves).
+11. **Project Settings → API** : notez `Project URL` et `anon public key`.
 
 ## 1 bis. Mettre à jour une base existante (migrations)
 
@@ -33,6 +34,11 @@ Drahmi fonctionne déjà **100 % hors-ligne** sur l'iPhone (mode local, code `12
 | `004_shop_credentials.sql`      | code d'accès changeable                   | table `shop_credentials` lue par `/api/verify-pin` et `/api/change-pin`                                                  |
 | `005_categories_and_family.sql` | catégories et instantané de catégorie     | retire le `check` de `products.family`, ajoute `shop_settings.categories` (`jsonb`) et `sale_lines.category_id` (`text`) |
 | `006_linked_shop.sql`           | boutique liée (vendeur)                   | `shop_links`, `linked_shop_id()`, `linked_catalogue()` (sans prix d'achat), policies `select` additives                  |
+| `007_stock.sql`                 | stock partagé, deux réserves              | table `stock_movements` (quantités seules, aucune colonne monétaire), RLS propriétaire, lecture additive du shop lié     |
+
+**La migration `007` doit être exécutée avant le déploiement de la version qui introduit le Stock.** Sans elle, l'application locale continue de fonctionner (ventes, caisse, bilans, stock local), mais les écritures de stock (mouvements de vente compris) restent en file d'attente : PostgREST refuse la table inconnue, l'outbox les rejoue et rien n'est perdu. L'erreur est visible dans **Réglages → Synchronisation**. Après exécution, touchez **Synchroniser**. En revanche, sans `007`, la lecture cloud complète échoue : un **appareil neuf** ne peut pas importer son snapshot et « Restaurer depuis le cloud » est indisponible — appliquer la migration avant tout changement de téléphone.
+
+**Mise à jour de l'iPhone vers la version Stock.** L'application ouvre la base locale en version 2 : elle est migrée automatiquement au premier lancement et **toutes les données existantes sont conservées** (ventes, journal, catalogue, réglages). Par précaution, faites un **Réglages → Données → Exporter une copie** avant d'installer la nouvelle version. Le stock démarre « Non compté » : rien n'est inventé, le propriétaire fait son premier inventaire depuis l'onglet Stock. Aucune donnée de stock n'existe sur un appareil avant cette version : si un iPhone a servi aux essais d'une version de pré-lancement, **réinitialiser son stock** (Réglages → Données, ou comptage) avant de s'en servir pour de vrai.
 
 **La migration `005` doit être exécutée avant le déploiement de la version qui introduit les catégories.** Sans elle, l'application locale continue de fonctionner (ventes, caisse, bilans, filtres), mais **chaque écriture de réglages** (le client envoie la liste des catégories dès qu'il en a une) et **chaque nouvelle ligne de vente** restent en file d'attente (PostgREST refuse les colonnes `shop_settings.categories` / `sale_lines.category_id` inconnues) ; l'outbox les rejoue et rien n'est perdu. L'erreur est visible dans **Réglages → Synchronisation**. Après exécution, touchez **Synchroniser** : la file repart sans perte. Les lignes de vente anciennes n'ont pas d'instantané de catégorie : elles retombent sur la catégorie actuelle du produit puis sur l'emblème, sans migration de données.
 
@@ -92,7 +98,17 @@ Une application séparée pour l'employé d'un second magasin, sur la **même ba
 4. Vérifier : `WRITE_PROBE=1 npm run verify:linked`.
 5. Installer sur l'iPhone de l'employé, premier déverrouillage **en ligne** (le catalogue arrive du propriétaire), vente d'essai visible dans l'onglet « Boutique 2 ».
 
-Le propriétaire ne change rien à son application : sans lien, elle reste à trois onglets.
+Le propriétaire ne change rien à son application : sans lien, elle reste à quatre onglets.
+
+## 7. Stock partagé (après la mise à jour)
+
+1. Appliquer `007_stock.sql`.
+2. Déployer la nouvelle version ; à la première ouverture, l'iPhone migre sa base locale (les données existantes sont conservées).
+3. **Déployer aussi `drahmi-vendeur` dans la même fenêtre** : une ancienne version du vendeur n'écrit aucun impact de stock et fausse la quantité jusqu'au prochain comptage.
+4. **Réglages → Données → Exporter une copie** avant et après la mise à jour.
+5. Ouvrir l'onglet **Stock**, choisir **Stock 1**, compter deux ou trois articles, puis vérifier que les deux boutiques puisent dans les deux réserves.
+6. Faire une vente en choisissant « Prendre de : Stock 2 » et vérifier que la quantité baisse de la bonne réserve.
+7. Côté vendeur, la feuille de vente affiche le même sélecteur (sans aucune quantité) : une vente de la Boutique 2 apparaît dans le stock du propriétaire à la prochaine connexion.
 
 ## Dépannage
 
@@ -108,6 +124,8 @@ Le propriétaire ne change rien à son application : sans lien, elle reste à tr
 | Catégories personnalisées ou produits bloqués en « En attente de synchro » | migration `005` non exécutée                                  | exécuter `005_categories_and_family.sql`, puis Synchroniser                                |
 | Erreur de synchro sur des lignes de vente                                  | colonne `sale_lines.category_id` absente (`005` non exécutée) | même correction ; les ventes déjà enregistrées restent lisibles                            |
 | Catégorie impossible à supprimer                                           | catégorie de base ou utilisée par un modèle                   | c'est voulu : renommer la catégorie, ou changer la catégorie des modèles avant suppression |
+| Mouvements de stock bloqués en « En attente »                              | migration `007` non exécutée                                  | exécuter `007_stock.sql`, puis Synchroniser                                                |
+| Stock d'une réserve non à jour après une vente de la Boutique 2            | miroir hors ligne                                             | ouvrir l'onglet Stock avec du réseau ; le miroir se rafraîchit (2 min de cache)            |
 
 ## Ce qui reste local par choix
 

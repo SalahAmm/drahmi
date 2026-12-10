@@ -6,17 +6,17 @@ Le niveau de finition attendu est celui d'une application commerciale phare (Sho
 
 ## État du projet
 
-**v1 durcie et vérifiée (suite complète, CI, sauvegardes).** L'application locale-first est complète : 3 onglets, feuille de vente, journal, bilans, catégories personnalisables, prix d'achat, déverrouillage local-first, réglages admin, bilingue FR/AR, PWA installable, tests et QA visuelle. Le cloud est **déployé et branché** : [drahmi-kappa.vercel.app](https://drahmi-kappa.vercel.app), Supabase provisionné via l'intégration Vercel, dépôt GitHub privé `SalahAmm/drahmi` connecté. Le mode local (`123456`) reste disponible sans variables `VITE_SUPABASE_*` (et pour la QA visuelle, qui force ce mode).
+**v1 durcie et vérifiée (suite complète, CI, sauvegardes).** L'application locale-first est complète : 4 onglets (Vendre, Journal, Bilans, Stock ; + « Boutique 2 » si liée), feuille de vente, journal, bilans, catégories personnalisables, prix d'achat, stock partagé en deux réserves, déverrouillage local-first, réglages admin, bilingue FR/AR, PWA installable, tests et QA visuelle. Le cloud est **déployé et branché** : [drahmi-kappa.vercel.app](https://drahmi-kappa.vercel.app), Supabase provisionné via l'intégration Vercel, dépôt GitHub privé `SalahAmm/drahmi` connecté. Le mode local (`123456`) reste disponible sans variables `VITE_SUPABASE_*` (et pour la QA visuelle, qui force ce mode).
 
 Avant toute modification : lire `README.md`, `DESIGN_SYSTEM.md`, `GLOSSARY.md` et les ADR concernés. Ne pas réécrire l'application depuis zéro ; étendre les primitives et les modules existants.
 
 ### Ce qui est déjà livré
 
-- `src/domain/` : argent entier, dates métier, métriques pures, catégories et emblèmes.
-- `src/data/` : IndexedDB, seed algérien, repository, outbox, adaptateurs local et Supabase.
-- `src/features/` : installation iOS, verrouillage 6 chiffres, onboarding bilingue, Vendre, Journal, Bilans, Réglages/catalogue.
+- `src/domain/` : argent entier, dates métier, métriques pures, catégories et emblèmes, stock (registre pur).
+- `src/data/` : IndexedDB, seed algérien, repository, outbox, adaptateurs local et Supabase, miroirs en lecture seule (`linked-shop`, `vendeur-catalogue`, `stock-link`).
+- `src/features/` : installation iOS, verrouillage 6 chiffres, onboarding bilingue, Vendre, Journal, Bilans, Stock, Réglages/catalogue.
 - `src/components/ui/` : primitives coss (button, drawer, toast, scroll-area, spinner, skeleton shimmer) sur Base UI.
-- `supabase/migrations/001_initial_schema.sql` → `005_categories_and_family.sql`, `supabase/seed.sql`, `api/verify-pin.ts`, `scripts/qa-screenshots.mjs`.
+- `supabase/migrations/001_initial_schema.sql` → `007_stock.sql`, `supabase/seed.sql`, `api/verify-pin.ts`, `scripts/qa-screenshots.mjs`.
 
 ## Commandes
 
@@ -44,10 +44,12 @@ Avant toute modification : lire `README.md`, `DESIGN_SYSTEM.md`, `GLOSSARY.md` e
 8. **Couleurs sémantiques.** Émeraude = _Fayda_ / succès ; ambre = _Prix d'achat_ / avance en attente ; cramoisi réservé aux ventes sous le coût (`Perte !`) et aux sorties de caisse.
 9. **Mobile iPhone uniquement d'abord.** 390 × 844 est le viewport de référence. Pas de débordement horizontal, boutons principaux ≥ 48 px (`VENDU` ≥ 56 px), zones de sécurité iOS respectées, pas d'occlusion par la barre d'onglets.
 10. **Aucune suppression dure.** Ventes et paiements sont immuables ; annulation, retour ou échange produisent des événements traçables. Une vente saisie par erreur est marquée supprimée (`cancel_kind = 'mistake'`) : elle sort des bilans et de la caisse sans mouvement de caisse, reste visible dans le Journal comme trace et peut être rétablie. Une vente à perte ne se supprime pas.
+11. **Le stock n'est pas de l'argent.** Un mouvement de stock ne contient ni prix ni coût ; il ne touche ni la Caisse, ni la Fayda, ni les Bilans. Le stock est un registre de quantités entières : il ne se supprime pas (une erreur se corrige par un inventaire), et une quantité à zéro ne bloque jamais une vente. Le vendeur de la boutique liée n'affiche aucune quantité.
 
 ## Architecture cible (décidée dans le brief)
 
-- **3 onglets** : `Vendre` (cockpit + catalogue + feuille de vente), `Journal` (caisse, avances, sorties, corrections), `Bilans` (KPI, graphiques, classements).
+- **4 onglets** : `Vendre` (cockpit + catalogue + feuille de vente), `Journal` (caisse, avances, sorties, corrections), `Bilans` (KPI, graphiques, classements), `Stock` (deux réserves, inventaire, réceptions, transferts) — et un cinquième onglet `Boutique 2` seulement si la boutique est liée.
+- **Stock partagé** : un seul stock dans l'application propriétaire, deux réserves physiques `stock1` / `stock2` utilisées par les deux boutiques. La quantité est la **somme d'un registre de mouvements signés** (jamais un compteur absolu : deux appareils hors ligne doivent additionner leurs ventes). Au moment de la vente, le vendeur choisit la réserve (« Prendre de »). Le stock ne contient **aucun montant** et ne se consulte pas côté vendeur. Voir ADR 0011.
 - **Réglages / Catalogue caché** derrière l'icône d'engrenage protégée par code.
 - **Stockage** : IndexedDB via `idb` + `Repository` + `BackendAdapter`.
   - `LocalDevAdapter` actif automatiquement sans `VITE_SUPABASE_URL` (PIN de test `123456`, données de démarrage réalistes).

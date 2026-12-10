@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react'
 import {
   ChartColumnBigIcon,
+  PackageIcon,
   ReceiptTextIcon,
   Settings2Icon,
   ShoppingBagIcon,
@@ -33,6 +34,10 @@ const LazyInsights = lazy(() =>
     default: module.InsightsScreen,
   })),
 )
+/** The shared stock of the two reserves: owner only, never the vendeur. */
+const LazyStock = lazy(() =>
+  import('@/features/stock/StockScreen').then((module) => ({ default: module.StockScreen })),
+)
 const LazyLinked = lazy(() =>
   import('@/features/linked/LinkedShopScreen').then((module) => ({
     default: module.LinkedShopScreen,
@@ -55,9 +60,10 @@ const SellTab = memo(SellScreen)
 const JournalTab = memo(LazyJournal)
 const VendeurSalesTab = memo(LazyVendeurSales)
 const InsightsTab = memo(LazyInsights)
+const StockTab = memo(LazyStock)
 const LinkedTab = memo(LazyLinked)
 
-type Tab = 'sell' | 'journal' | 'insights' | 'linked'
+type Tab = 'sell' | 'journal' | 'insights' | 'stock' | 'linked'
 
 type TabItem = {
   id: Tab
@@ -95,9 +101,9 @@ function SettingsSkeleton() {
 /**
  * Builds the dock for the current application.
  *
- * The owner keeps the three historical tabs and gains « Boutique 2 » only when
- * a link actually exists. The vendeur build has exactly one tab and no settings
- * gear: its whole job is the catalogue and the sale sheet.
+ * The owner keeps the selling tabs, the shared stock of the two reserves, and
+ * gains « Boutique 2 » only when a link actually exists. The vendeur build has
+ * exactly the catalogue and his own tickets: no Bilans, no stock, no gear.
  */
 function useTabs(): TabItem[] {
   const linked = useLinkedShopStore((state) => state.link)
@@ -113,6 +119,7 @@ function useTabs(): TabItem[] {
     { id: 'sell', icon: ShoppingBagIcon, key: 'nav.sell' },
     { id: 'journal', icon: ReceiptTextIcon, key: 'nav.journal' },
     { id: 'insights', icon: ChartColumnBigIcon, key: 'nav.insights' },
+    { id: 'stock', icon: PackageIcon, key: 'nav.stock' },
     ...(linked
       ? [
           {
@@ -147,6 +154,7 @@ export function AppShell() {
     const tabsTimer = window.setTimeout(() => {
       void import('@/features/journal/JournalScreen')
       void import('@/features/insights/InsightsScreen')
+      void import('@/features/stock/StockScreen')
     }, 1500)
     // Settings is one tap away behind the gear and heavier than the tabs:
     // fetch its chunk early so the panel opens without a placeholder flash.
@@ -194,6 +202,16 @@ export function AppShell() {
           <div hidden={tab !== 'insights'}>
             <Suspense fallback={<TabSkeleton />}>
               <InsightsTab />
+            </Suspense>
+          </div>
+        )}
+        {mounted.stock && (
+          <div hidden={tab !== 'stock'}>
+            <Suspense fallback={<TabSkeleton />}>
+              {/* A broken ledger projection must never white out the shell. */}
+              <ErrorBoundary>
+                <StockTab />
+              </ErrorBoundary>
             </Suspense>
           </div>
         )}

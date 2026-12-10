@@ -55,6 +55,8 @@ async function clearDatabase(): Promise<void> {
       'closings',
       'outbox',
       'settings',
+      'stockMovements',
+      'linkedStock',
     ],
     'readwrite',
   )
@@ -67,6 +69,8 @@ async function clearDatabase(): Promise<void> {
     tx.objectStore('movements').clear(),
     tx.objectStore('closings').clear(),
     tx.objectStore('outbox').clear(),
+    tx.objectStore('stockMovements').clear(),
+    tx.objectStore('linkedStock').clear(),
   ])
   await tx.done
 }

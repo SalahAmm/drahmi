@@ -8,6 +8,8 @@ import type {
   Sale,
   SaleLine,
   Settings,
+  StockId,
+  StockMovement,
   Variant,
 } from '@/domain/types'
 
@@ -247,6 +249,86 @@ export async function seedDemoData(settings: Settings): Promise<void> {
     note: null,
   })
 
+  // Demo stock ledger. Written straight to IndexedDB like the demo sales (no
+  // outbox): the demo is local-only history, it must never reach the cloud.
+  //
+  // Only the articles the demo sales actually use are counted — a full
+  // 114-variant inventory would hide the « Non compté » state everywhere.
+  // Every listed article is counted in both reserves, and one cell is
+  // deliberately zero so the « Rupture » state is visible too.
+  const stockMovements: StockMovement[] = []
+  if ((await db.count('stockMovements')) === 0) {
+    /** Counted quantities per demo article, `[stock1, stock2]`. */
+    const demoCounts: Record<string, readonly [number, number]> = {
+      'Vitality|160×190': [6, 3],
+      'El Assala|180×200': [3, 2],
+      'Soft Wave|140×190': [4, 2],
+      'Magic Life|160×190': [2, 1],
+      'Ortho Best|160×190': [3, 2],
+      'Lombostat|120×190': [4, 2],
+      'Dynamic|90×190': [0, 1],
+      'Vitality|120×190': [5, 3],
+      'Otho Spine|160×190': [2, 1],
+      'El Fakhama|180×200': [2, 1],
+    }
+
+    const countedBusinessDate = addDays(today, -7)
+    const countedAt = isoForDay(countedBusinessDate, 9)
+    const seen = new Set<string>()
+    for (const line of lines) {
+      if (!line.variantId || seen.has(line.variantId)) continue
+      const variantId = line.variantId
+      seen.add(variantId)
+      const [stock1Qty, stock2Qty] = demoCounts[`${line.nameFr}|${line.sizeLabel}`] ?? [1, 1]
+      const addCount = (stockId: StockId, deltaQty: number): void => {
+        stockMovements.push({
+          id: crypto.randomUUID(),
+          stockId,
+          variantId,
+          deltaQty,
+          kind: 'inventaire',
+          active: true,
+          saleId: null,
+          saleLineId: null,
+          toStockId: null,
+          note: 'Inventaire de départ',
+          createdAt: countedAt,
+          businessDate: countedBusinessDate,
+        })
+      }
+      addCount('stock1', stock1Qty)
+      addCount('stock2', stock2Qty)
+    }
+
+    // Two deliveries give the item sheet a real history above the count.
+    const addReception = (
+      productName: string,
+      sizeLabel: string,
+      stockId: StockId,
+      qty: number,
+      dayOffset: number,
+    ): void => {
+      const resolved = resolve(productName, sizeLabel)
+      const businessDate = addDays(today, dayOffset)
+      stockMovements.push({
+        id: crypto.randomUUID(),
+        stockId,
+        variantId: resolved.id,
+        deltaQty: qty,
+        kind: 'reception',
+        active: true,
+        saleId: null,
+        saleLineId: null,
+        toStockId: null,
+        note: 'Réception fournisseur',
+        createdAt: isoForDay(businessDate, 9),
+        businessDate,
+      })
+    }
+    addReception('Vitality', '160×190', 'stock1', 4, -3)
+    addReception('Soft Wave', '140×190', 'stock2', 3, -2)
+  }
+
   const addMovement = (
     category: MovementCategory,
     amountDa: number,
@@ -272,10 +354,14 @@ export async function seedDemoData(settings: Settings): Promise<void> {
   addMovement('retrait', 5_000, -1, 'Retrait propriétaire')
   addMovement('masrouf', 800, 0, 'Essence')
 
-  const tx = db.transaction(['sales', 'lines', 'payments', 'movements'], 'readwrite')
+  const tx = db.transaction(
+    ['sales', 'lines', 'payments', 'movements', 'stockMovements'],
+    'readwrite',
+  )
   for (const sale of sales) tx.objectStore('sales').put(sale)
   for (const line of lines) tx.objectStore('lines').put(line)
   for (const payment of payments) tx.objectStore('payments').put(payment)
   for (const movement of movements) tx.objectStore('movements').put(movement)
+  for (const movement of stockMovements) tx.objectStore('stockMovements').put(movement)
   await tx.done
 }

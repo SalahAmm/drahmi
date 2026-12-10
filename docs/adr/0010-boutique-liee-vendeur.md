@@ -21,3 +21,5 @@ La boutique liée **ne contient aucun coût** : pas de lignes `variants`, `sale_
 - Nouvelle variable de build `VITE_ROLE` (`owner` par défaut) : son absence conserve le comportement actuel. Deux projets Vercel, un seul dépôt.
 - Limites connues : pas de clôture de caisse ni de remboursement pour l'employé ; il ne voit **aucun total** (ni jour, ni mois) — c'est la règle du propriétaire, qui garde les chiffres ; son catalogue est un miroir en lecture seule, rafraîchi à l'ouverture et au retour du réseau ; un catalogue vide côté propriétaire ne doit jamais écraser le miroir local.
 - `docs/runbook.md` documente les deux surfaces, les variables d'environnement et la procédure de provisionnement ; `GLOSSARY.md` définit **Boutique liée** et **Vendeur**.
+
+> **Mise à jour (ADR 0011).** L'application propriétaire a désormais **quatre onglets** (Vendre, Journal, Bilans, Stock) et un cinquième « Boutique 2 » lorsque la boutique est liée. Le reste de cet ADR — boutique liée en lecture seule, aucun coût stocké, deux caisses séparées — reste en vigueur.

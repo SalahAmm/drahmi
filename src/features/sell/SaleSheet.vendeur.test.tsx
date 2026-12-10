@@ -8,7 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getDb } from '@/data/db'
 import { loadSnapshot } from '@/data/repo'
 import { DEFAULT_SETTINGS } from '@/data/seed'
+import type { Product, StockMovement, Variant } from '@/domain/types'
 import { translate } from '@/i18n'
+import { STOCK_SOURCE_KEY } from '@/lib/stock-source'
 import { useAppStore } from '@/state/store'
 
 import { SaleSheet } from './SaleSheet'
@@ -50,6 +52,8 @@ async function clearDatabase(): Promise<void> {
       'closings',
       'outbox',
       'settings',
+      'stockMovements',
+      'linkedStock',
     ],
     'readwrite',
   )
@@ -63,6 +67,8 @@ async function clearDatabase(): Promise<void> {
     tx.objectStore('closings').clear(),
     tx.objectStore('outbox').clear(),
     tx.objectStore('settings').clear(),
+    tx.objectStore('stockMovements').clear(),
+    tx.objectStore('linkedStock').clear(),
   ])
   await tx.done
 }
@@ -109,6 +115,84 @@ async function enterSalePrice(user: ReturnType<typeof userEvent.setup>): Promise
   await pressKey(user, '0')
 }
 
+const PRODUCT: Product = {
+  id: 'product-1',
+  nameFr: 'Matelas Ortho',
+  nameAr: 'مرتبة أورثو',
+  family: 'matelas',
+  emblem: 'ortho',
+  pinned: false,
+  sortOrder: 0,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+}
+
+const STOCK_VARIANT: Variant = {
+  id: 'variant-stock',
+  productId: PRODUCT.id,
+  sizeLabel: '160×190',
+  sellPriceDa: 38_000,
+  // The linked catalogue carries no purchase cost.
+  costPriceDa: null,
+  availability: 'stock',
+  isDefault: true,
+  sortOrder: 0,
+  updatedAt: '2026-01-01T00:00:00.000Z',
+}
+
+const STOCK_VARIANT_2: Variant = {
+  ...STOCK_VARIANT,
+  id: 'variant-stock-2',
+  sizeLabel: '180×200',
+  isDefault: false,
+  sortOrder: 1,
+}
+
+function inventory(
+  variantId: string,
+  stockId: 'stock1' | 'stock2',
+  deltaQty: number,
+): StockMovement {
+  return {
+    id: `inventory-${stockId}-${variantId}`,
+    stockId,
+    variantId,
+    deltaQty,
+    kind: 'inventaire',
+    active: true,
+    saleId: null,
+    saleLineId: null,
+    toStockId: null,
+    note: null,
+    createdAt: '2026-01-01T10:00:00.000Z',
+    businessDate: '2026-01-01',
+  }
+}
+
+function renderStockProduct() {
+  return render(
+    <SaleSheet open productId={PRODUCT.id} custom={false} onClose={vi.fn()} lang="fr" />,
+  )
+}
+
+/** The employee screen has the quantities in its store, but must not show them. */
+function useEmployeeCatalogue(): void {
+  useAppStore.setState({
+    products: [PRODUCT],
+    variants: [STOCK_VARIANT, STOCK_VARIANT_2],
+    // Counted quantities from the owner's ledger, present in the shared store.
+    stockMovements: [
+      inventory(STOCK_VARIANT.id, 'stock1', 12),
+      inventory(STOCK_VARIANT.id, 'stock2', 3),
+    ],
+    linkedStock: [],
+  })
+}
+
+function plain(text: string): string {
+  return text.replace(/[\u200e\u2068\u2069]/g, '')
+}
+
 describe('SaleSheet for the linked shop', () => {
   it('shows no purchase price and no Fayda panel', async () => {
     const user = userEvent.setup()
@@ -137,5 +221,68 @@ describe('SaleSheet for the linked shop', () => {
     expect(snapshot.lines).toHaveLength(1)
     expect(snapshot.lines[0]?.costDa).toBeNull()
     expect(snapshot.lines[0]?.unitPriceDa).toBe(40_000)
+  })
+})
+
+describe('SaleSheet reserve selector for the linked shop', () => {
+  it('names the two reserves without ever showing a quantity', () => {
+    useEmployeeCatalogue()
+    renderStockProduct()
+
+    expect(screen.getByText(fr('stock.source'))).toBeInTheDocument()
+
+    const stock1 = screen.getByRole('button', { name: /Stock 1/ })
+    const stock2 = screen.getByRole('button', { name: /Stock 2/ })
+    // The store really holds 12 and 3 pieces: they must not reach this screen.
+    expect(plain(stock1.textContent ?? '').trim()).toBe(fr('stock.tab1'))
+    expect(plain(stock2.textContent ?? '').trim()).toBe(fr('stock.tab2'))
+  })
+
+  it('defaults to Stock 2 because that is the employee counter', () => {
+    useEmployeeCatalogue()
+    renderStockProduct()
+
+    expect(screen.getByRole('button', { name: /Stock 2/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: /Stock 1/ })).toHaveAttribute('aria-pressed', 'false')
+    expect(localStorage.getItem(STOCK_SOURCE_KEY)).toBeNull()
+  })
+
+  it('remembers and submits the reserve the employee chose', async () => {
+    const user = userEvent.setup()
+    useEmployeeCatalogue()
+    renderStockProduct()
+
+    await user.click(screen.getByRole('button', { name: /Stock 1/ }))
+    expect(localStorage.getItem(STOCK_SOURCE_KEY)).toBe('stock1')
+
+    await user.click(screen.getByRole('button', { name: /VENDU/ }))
+    await waitFor(() => expect(useAppStore.getState().sales).toHaveLength(1))
+
+    const snapshot = await loadSnapshot()
+    expect(snapshot.stockMovements).toHaveLength(1)
+    expect(snapshot.stockMovements[0]).toMatchObject({
+      variantId: STOCK_VARIANT.id,
+      stockId: 'stock1',
+      deltaQty: -1,
+      kind: 'vente',
+      active: true,
+    })
+  })
+
+  it('keeps the reserve on a made-to-order line out of the ledger', async () => {
+    // A `Sur Commande` size has no reserve selector and consumes no stock.
+    useAppStore.setState({
+      products: [PRODUCT],
+      variants: [{ ...STOCK_VARIANT, availability: 'commande' }],
+      stockMovements: [inventory(STOCK_VARIANT.id, 'stock2', 5)],
+    })
+    const user = userEvent.setup()
+    renderStockProduct()
+
+    expect(screen.queryByText(fr('stock.source'))).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /VENDU/ }))
+    await waitFor(() => expect(useAppStore.getState().sales).toHaveLength(1))
+    expect((await loadSnapshot()).stockMovements).toHaveLength(0)
   })
 })

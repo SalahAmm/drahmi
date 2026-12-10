@@ -159,6 +159,45 @@ function linePayload(saleId: string): Record<string, unknown> {
   }
 }
 
+/** A stock ledger row in the local (camelCase) shape the outbox carries. */
+function stockMovementPayload(patch: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: 'movement-1',
+    stockId: 'stock1',
+    variantId: 'variant-1',
+    deltaQty: -2,
+    kind: 'vente',
+    active: true,
+    saleId: 'sale-1',
+    saleLineId: 'line-1',
+    toStockId: null,
+    note: null,
+    createdAt: CREATED_AT,
+    businessDate: '2026-01-01',
+    ...patch,
+  }
+}
+
+/** A `stock_movements` row exactly as PostgREST returns it. */
+function stockMovementRow(patch: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: 'movement-1',
+    shop_id: 'shop-user',
+    stock_id: 'stock1',
+    variant_id: 'variant-1',
+    delta_qty: -2,
+    kind: 'vente',
+    active: true,
+    sale_id: 'sale-1',
+    sale_line_id: 'line-1',
+    to_stock_id: null,
+    note: null,
+    business_date: '2026-01-01',
+    created_at: CREATED_AT,
+    ...patch,
+  }
+}
+
 /** A sale_lines row as PostgREST returns it (snake_case, nullable category). */
 function saleLineRow(saleId: string): Record<string, unknown> {
   return {
@@ -261,7 +300,9 @@ describe('SupabaseAdapter.fetchAll pagination', () => {
 
     await new SupabaseAdapter(SUPABASE_URL).fetchAll()
 
-    expect(requests).toHaveLength(8)
+    // Eight legacy tables plus the stock ledger: `stock_movements` joined the
+    // full snapshot in migration 007.
+    expect(requests).toHaveLength(9)
     for (const request of requests) {
       expect(request.searchParams.get('shop_id')).toBe('eq.shop-user')
     }
@@ -412,6 +453,67 @@ describe('SupabaseAdapter.fetchAll pagination', () => {
 
     await expect(new SupabaseAdapter(SUPABASE_URL).fetchAll()).resolves.toBeNull()
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it("maps the shop's own stock ledger, scoped to the shop", async () => {
+    seedSession()
+    const stockRequests: URL[] = []
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = requestUrl(input)
+      const table = url.pathname.split('/').pop()
+      if (table === 'shop_settings') return jsonResponse([settingsRow()])
+      if (table === 'stock_movements') {
+        stockRequests.push(url)
+        return jsonResponse([
+          stockMovementRow(),
+          // A loose/legacy row: missing destination rules, string delta and a
+          // stock id from a future version must not be guessed into a float.
+          stockMovementRow({
+            id: 'legacy-row',
+            stock_id: 'stock9',
+            active: null,
+            delta_qty: '-2.9',
+            kind: 'weird',
+          }),
+        ])
+      }
+      return jsonResponse([])
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const snapshot = await new SupabaseAdapter(SUPABASE_URL).fetchAll()
+
+    expect(stockRequests).toHaveLength(1)
+    expect(stockRequests[0]?.searchParams.get('shop_id')).toBe('eq.shop-user')
+    expect(stockRequests[0]?.searchParams.get('select')).toBe('*')
+    expect(stockRequests[0]?.searchParams.get('order')).toBe('id.asc')
+
+    expect(snapshot?.stockMovements).toHaveLength(2)
+    expect(snapshot?.stockMovements[0]).toEqual({
+      id: 'movement-1',
+      stockId: 'stock1',
+      variantId: 'variant-1',
+      deltaQty: -2,
+      kind: 'vente',
+      active: true,
+      saleId: 'sale-1',
+      saleLineId: 'line-1',
+      toStockId: null,
+      note: null,
+      createdAt: CREATED_AT,
+      businessDate: '2026-01-01',
+    })
+    expect(snapshot?.stockMovements[1]).toMatchObject({
+      stockId: 'stock1',
+      deltaQty: -2,
+      kind: 'inventaire',
+      active: true,
+      toStockId: null,
+    })
+    // The ledger carries no amount: nothing the cloud can return becomes money.
+    for (const key of Object.keys(snapshot?.stockMovements[0] ?? {})) {
+      expect(key).not.toMatch(/_da$|amount|price|cost/i)
+    }
   })
 })
 
@@ -709,6 +811,86 @@ describe('SupabaseAdapter.pushOutbox', () => {
     expect(saleBodies[1]?.cancel_kind).toBe('mistake')
     expect(saleBodies[2]).not.toHaveProperty('cancel_kind')
   })
+
+  it('serializes a stock movement as quantities only, scoped to the shop', async () => {
+    seedSession()
+    const posts: { url: URL; body: Record<string, unknown>[] }[] = []
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = requestUrl(input)
+      const raw: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : []
+      posts.push({ url, body: Array.isArray(raw) ? (raw as Record<string, unknown>[]) : [] })
+      return jsonResponse([])
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const create = outboxItem({
+      entity: 'stock_movement',
+      entityId: 'movement-1',
+      payload: stockMovementPayload(),
+    })
+    await new SupabaseAdapter(SUPABASE_URL).pushOutbox([create])
+
+    expect(posts).toHaveLength(1)
+    expect(posts[0]?.url.pathname).toBe('/rest/v1/stock_movements')
+    expect(posts[0]?.url.searchParams.get('on_conflict')).toBe('id')
+    // The exact 13 columns of migration 007: quantities, provenance, dates.
+    // `updated_at` is omitted (the DB trigger owns it) and no `*_da` exists.
+    expect(posts[0]?.body[0]).toEqual({
+      id: 'movement-1',
+      shop_id: 'shop-user',
+      stock_id: 'stock1',
+      variant_id: 'variant-1',
+      delta_qty: -2,
+      kind: 'vente',
+      active: true,
+      sale_id: 'sale-1',
+      sale_line_id: 'line-1',
+      to_stock_id: null,
+      note: null,
+      business_date: '2026-01-01',
+      created_at: CREATED_AT,
+    })
+
+    // A refund must reach the cloud as an update of the same row, and a
+    // transfer must keep its destination: the quantity is derived, not stored.
+    posts.length = 0
+    const deactivation = outboxItem({
+      entity: 'stock_movement',
+      entityId: 'movement-1',
+      payload: stockMovementPayload({ active: false }),
+      createdAt: '2026-01-01T11:00:00.000Z',
+    })
+    const transfer = outboxItem({
+      entity: 'stock_movement',
+      entityId: 'movement-2',
+      payload: stockMovementPayload({
+        id: 'movement-2',
+        stockId: 'stock1',
+        kind: 'transfert',
+        deltaQty: -3,
+        saleId: null,
+        saleLineId: null,
+        toStockId: 'stock2',
+      }),
+    })
+    await new SupabaseAdapter(SUPABASE_URL).pushOutbox([deactivation, transfer])
+
+    const rowsById = new Map(posts.map((post) => [String(post.body[0]?.id), post.body[0]]))
+    expect(rowsById.get('movement-1')?.active).toBe(false)
+    expect(rowsById.get('movement-2')).toMatchObject({
+      kind: 'transfert',
+      stock_id: 'stock1',
+      to_stock_id: 'stock2',
+      delta_qty: -3,
+      sale_id: null,
+      sale_line_id: null,
+    })
+    for (const post of posts) {
+      const row = post.body[0] ?? {}
+      for (const key of Object.keys(row)) expect(key).not.toMatch(/_da$|amount|price|cost/i)
+      expect(row).not.toHaveProperty('updated_at')
+    }
+  })
 })
 
 describe('SupabaseAdapter categories sync', () => {
@@ -976,6 +1158,36 @@ describe('coalesceOutboxItems', () => {
     const ordered = coalesceOutboxItems([saleLine, oldSale, newSale])
 
     expect(ordered.map((item) => item.id)).toEqual([newSale.id, saleLine.id])
+  })
+
+  it('pushes a stock movement after its variant and before its sale', () => {
+    // The stock row references a variant (a catalogue parent) and a sale line:
+    // it must sit between them, which is why PUSH_ORDER leaves room around it.
+    const line = outboxItem({
+      entity: 'sale_line',
+      entityId: 'line-1',
+      payload: linePayload('sale-1'),
+    })
+    const sale = outboxItem({ entity: 'sale', entityId: 'sale-1', payload: salePayload('sale-1') })
+    const stock = outboxItem({
+      entity: 'stock_movement',
+      entityId: 'movement-1',
+      payload: stockMovementPayload(),
+    })
+    const variant = outboxItem({
+      entity: 'variant',
+      entityId: 'variant-1',
+      payload: variantPayload('product-1'),
+    })
+
+    const ordered = coalesceOutboxItems([line, sale, stock, variant])
+
+    expect(ordered.map((item) => item.entity)).toEqual([
+      'variant',
+      'stock_movement',
+      'sale',
+      'sale_line',
+    ])
   })
 })
 

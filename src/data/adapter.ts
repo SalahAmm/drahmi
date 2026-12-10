@@ -1,4 +1,5 @@
 import { resolveCategories } from '@/domain/categories'
+import { isStockId } from '@/domain/stock'
 import type {
   CancelKind,
   Category,
@@ -10,6 +11,7 @@ import type {
   Sale,
   SaleLine,
   Settings,
+  StockMovement,
   Variant,
 } from '@/domain/types'
 
@@ -124,6 +126,11 @@ export interface RemoteSnapshot {
   payments: Payment[]
   movements: Movement[]
   closings: Closing[]
+  /**
+   * The shop's own stock ledger. The linked shop's rows are never part of this
+   * snapshot: the owner reads them through the separate `linkedStock` mirror.
+   */
+  stockMovements: StockMovement[]
 }
 
 export interface RemoteSession {
@@ -188,6 +195,7 @@ export type RemoteRow = Record<string, unknown>
 const TABLES = {
   product: 'products',
   variant: 'variants',
+  stock_movement: 'stock_movements',
   sale: 'sales',
   sale_line: 'sale_lines',
   payment: 'sale_payments',
@@ -197,15 +205,21 @@ const TABLES = {
 
 type Entity = keyof typeof TABLES | 'settings'
 
+/**
+ * Parents before children (FK graph). Numbers are spaced by ten so a future
+ * entity can be inserted between two existing ones without renumbering the
+ * whole order and breaking an offline queue's relative ordering.
+ */
 const PUSH_ORDER: Record<Entity, number> = {
   settings: 0,
-  product: 1,
-  variant: 2,
-  sale: 3,
-  sale_line: 4,
-  payment: 5,
-  movement: 6,
-  closing: 7,
+  product: 10,
+  variant: 20,
+  stock_movement: 25,
+  sale: 30,
+  sale_line: 40,
+  payment: 50,
+  movement: 60,
+  closing: 70,
 }
 
 /** PostgREST's default `max-rows`; paging above it would silently truncate. */
@@ -265,6 +279,25 @@ function serialize(entity: Entity, payload: unknown, shopId: string): RemoteRow 
         is_default: value.isDefault,
         sort_order: value.sortOrder,
         updated_at: value.updatedAt,
+      })
+    // The stock ledger carries quantities only — never a price, a cost or an
+    // amount. The table has no monetary column (migration 007), which is what
+    // makes the owner's read-only cross-shop policy safe (ADR 0011).
+    // `updated_at` is omitted on purpose: the DB trigger owns it.
+    case 'stock_movement':
+      return withShop(shopId, {
+        id: value.id,
+        stock_id: value.stockId,
+        variant_id: value.variantId,
+        delta_qty: value.deltaQty,
+        kind: value.kind,
+        active: value.active,
+        sale_id: value.saleId,
+        sale_line_id: value.saleLineId,
+        to_stock_id: value.toStockId,
+        note: value.note,
+        business_date: value.businessDate,
+        created_at: value.createdAt,
       })
     case 'sale': {
       const row = withShop(shopId, {
@@ -432,6 +465,35 @@ export function toPayment(row: RemoteRow): Payment {
     businessDate: String(row.business_date),
     kind: row.kind as Payment['kind'],
     note: toStringOrNull(row.note),
+  }
+}
+
+/**
+ * A stock ledger row. Shared by the full snapshot read and by the read-only
+ * linked-shop mirror so both paths produce exactly the same domain object.
+ * Neither path may ever receive an amount: the table has no monetary column.
+ */
+export function toStockMovement(row: RemoteRow): StockMovement {
+  const kind = row.kind
+  const stockId = row.stock_id
+  const toStockId = row.to_stock_id
+  return {
+    id: String(row.id),
+    stockId: isStockId(stockId) ? stockId : 'stock1',
+    variantId: String(row.variant_id),
+    deltaQty: Math.trunc(toNumber(row.delta_qty)),
+    kind:
+      kind === 'vente' || kind === 'reception' || kind === 'inventaire' || kind === 'transfert'
+        ? kind
+        : 'inventaire',
+    // A legacy row without the column is an active one.
+    active: row.active == null ? true : Boolean(row.active),
+    saleId: toStringOrNull(row.sale_id),
+    saleLineId: toStringOrNull(row.sale_line_id),
+    toStockId: isStockId(toStockId) ? toStockId : null,
+    note: toStringOrNull(row.note),
+    createdAt: String(row.created_at ?? new Date().toISOString()),
+    businessDate: String(row.business_date ?? ''),
   }
 }
 
@@ -775,17 +837,29 @@ export class SupabaseAdapter implements BackendAdapter {
     if (!session) return null
 
     try {
-      const [settingsRows, products, variants, sales, lines, payments, movements, closings] =
-        await Promise.all([
-          this.fetchTable(session, 'shop_settings', { paginated: false }),
-          this.fetchTable(session, 'products'),
-          this.fetchTable(session, 'variants'),
-          this.fetchTable(session, 'sales'),
-          this.fetchTable(session, 'sale_lines'),
-          this.fetchTable(session, 'sale_payments'),
-          this.fetchTable(session, 'cash_movements'),
-          this.fetchTable(session, 'day_closings'),
-        ])
+      const [
+        settingsRows,
+        products,
+        variants,
+        sales,
+        lines,
+        payments,
+        movements,
+        closings,
+        stockMovements,
+      ] = await Promise.all([
+        this.fetchTable(session, 'shop_settings', { paginated: false }),
+        this.fetchTable(session, 'products'),
+        this.fetchTable(session, 'variants'),
+        this.fetchTable(session, 'sales'),
+        this.fetchTable(session, 'sale_lines'),
+        this.fetchTable(session, 'sale_payments'),
+        this.fetchTable(session, 'cash_movements'),
+        this.fetchTable(session, 'day_closings'),
+        // Scoped to the session shop like every other read. The linked shop's
+        // ledger is read by `stock-link.ts` through its own mirror, never here.
+        this.fetchTable(session, 'stock_movements'),
+      ])
 
       const setting = settingsRows[0]
       if (!setting) return null
@@ -855,6 +929,7 @@ export class SupabaseAdapter implements BackendAdapter {
           note: toStringOrNull(row.note),
           createdAt: String(row.created_at),
         })),
+        stockMovements: stockMovements.map(toStockMovement),
       }
     } catch {
       return null

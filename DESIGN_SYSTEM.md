@@ -2,15 +2,15 @@
 
 ## 1. Project overview
 
-| Champ                 | Valeur                                                                          |
-| --------------------- | ------------------------------------------------------------------------------- |
-| Surface profile       | **Mobile / Native** + **App / Product UI** (PWA iPhone, usage au comptoir)      |
-| Produit               | Caisse, ventes, avances et bilans d'une boutique de literie algérienne          |
-| Audience              | Un seul opérateur, non technique, français de base, arabe courant               |
-| Stack                 | React 19 + Tailwind v4 + shadcn/Base UI + coss ui + Motion + Lucide + Hugeicons |
-| Viewport de référence | 390 × 844 (iPhone 15/16), testé aussi 375 × 812 et 430 × 932                    |
-| Langues               | Français (défaut) et arabe RTL complet, bascule immédiate                       |
-| Mode                  | Light + Dark, thème « Système » par défaut                                      |
+| Champ                 | Valeur                                                                                        |
+| --------------------- | --------------------------------------------------------------------------------------------- |
+| Surface profile       | **Mobile / Native** + **App / Product UI** (PWA iPhone, usage au comptoir)                    |
+| Produit               | Caisse, ventes, avances, bilans et stock (deux réserves) d'une boutique de literie algérienne |
+| Audience              | Un seul opérateur, non technique, français de base, arabe courant                             |
+| Stack                 | React 19 + Tailwind v4 + shadcn/Base UI + coss ui + Motion + Lucide + Hugeicons               |
+| Viewport de référence | 390 × 844 (iPhone 15/16), testé aussi 375 × 812 et 430 × 932                                  |
+| Langues               | Français (défaut) et arabe RTL complet, bascule immédiate                                     |
+| Mode                  | Light + Dark, thème « Système » par défaut                                                    |
 
 **Concept de design :** _un carnet de comptoir rendu tactile._ Papier chaud, chiffres à l'encre, un seul signal émeraude pour la _Fayda_, ambre pour le _Prix d'achat_, cramoisi réservé à l'argent perdu. La précision d'une caisse enregistreuse, la douceur d'un carnet de boutique.
 
@@ -100,7 +100,7 @@
 
 - **Mobile d'abord**, une seule colonne, grille 4/8 px. Padding horizontal 16 px.
 - **Zones sûres iOS** : `safe-top`, `pb-dock` (6,25 rem), dock translucide en bas, feuilles avec `env(safe-area-inset-bottom)`.
-- **Dock** : 3 onglets (Vendre / Journal / Bilans), icône + libellé, indicateur animé `layoutId`, 48 px de haut minimum.
+- **Dock** : 4 onglets (Vendre / Journal / Bilans / Stock) et un 5e « Boutique 2 » seulement si elle est liée ; icône + libellé, indicateur animé `layoutId`, 48 px de haut minimum. Le Stock n'utilise **aucun cramoisi** : une quantité n'est pas de l'argent perdu ; « Rupture » et « Non compté » sont neutres, l'attention (ambre) est réservée à un déficit constaté.
 - **Feuilles** : coss Drawer, hauteur max 94 svh, barre de préhension, bouton fermer visible, footer sticky avec action primaire 64 px.
 - **Radii** : 6/10/12/14/20/26/28 px. Cartes 16 px, feuilles 28 px, contrôles 12 px, pastilles 999.
 - **Élévation** : `--shadow-card` (2 couches, teinte encre) ; `--shadow-float` pour dock et feuilles. Aucune carte dans une carte dans une carte.

@@ -1,16 +1,18 @@
 import 'fake-indexeddb/auto'
 
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getDb } from '@/data/db'
 import { DEFAULT_SETTINGS } from '@/data/seed'
-import { I18nProvider } from '@/i18n'
+import { I18nProvider, translate } from '@/i18n'
 import { useLinkedShopStore } from '@/state/linked-shop'
 import { useAppStore } from '@/state/store'
 
 import { AppShell } from './AppShell'
+
+const fr = (key: Parameters<typeof translate>[1]): string => translate('fr', key)
 
 const role = vi.hoisted(() => ({ vendeur: false }))
 
@@ -38,13 +40,18 @@ vi.mock('@/components/ui/drawer', () => {
 
 async function clearDatabase(): Promise<void> {
   const db = await getDb()
-  const tx = db.transaction(['products', 'variants', 'sales', 'lines', 'outbox'], 'readwrite')
+  const tx = db.transaction(
+    ['products', 'variants', 'sales', 'lines', 'outbox', 'stockMovements', 'linkedStock'],
+    'readwrite',
+  )
   await Promise.all([
     tx.objectStore('products').clear(),
     tx.objectStore('variants').clear(),
     tx.objectStore('sales').clear(),
     tx.objectStore('lines').clear(),
     tx.objectStore('outbox').clear(),
+    tx.objectStore('stockMovements').clear(),
+    tx.objectStore('linkedStock').clear(),
   ])
   await tx.done
 }
@@ -84,16 +91,32 @@ function renderShell() {
 }
 
 describe('AppShell roles', () => {
-  it('keeps the three historical tabs and the settings gear for the owner', () => {
+  /** The dock's tabs, in the order the operator reads them. */
+  function dockLabels(): string[] {
+    const nav = screen.getByRole('navigation', { name: fr('nav.label') })
+    return within(nav)
+      .getAllByRole('button')
+      .map((button) => (button.textContent ?? '').trim())
+  }
+
+  it('keeps the historical tabs, adds Stock, and the settings gear for the owner', () => {
     renderShell()
 
     expect(screen.getByRole('button', { name: /Vendre/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Journal/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Bilans/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Stock/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Réglages' })).toBeInTheDocument()
   })
 
-  it('adds « Boutique 2 » only when a link exists', () => {
+  it('orders the owner dock Vendre, Journal, Bilans, Stock', () => {
+    renderShell()
+
+    // « Boutique 2 » only exists when a link exists, so Stock is last here.
+    expect(dockLabels()).toEqual(['Vendre', 'Journal', 'Bilans', 'Stock'])
+  })
+
+  it('adds « Boutique 2 » after Stock only when a link exists', () => {
     useLinkedShopStore.setState({
       link: { id: 'linked-shop', label: 'Boutique 2', shopName: 'Magasin 2' },
       discovered: true,
@@ -102,9 +125,10 @@ describe('AppShell roles', () => {
 
     expect(screen.getByRole('button', { name: /Boutique 2/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Bilans/ })).toBeInTheDocument()
+    expect(dockLabels()).toEqual(['Vendre', 'Journal', 'Bilans', 'Stock', 'Boutique 2'])
   })
 
-  it('gives the vendeur his two tabs and no settings', () => {
+  it('gives the vendeur his two tabs and no settings, no stock', () => {
     role.vendeur = true
     useLinkedShopStore.setState({
       link: { id: 'linked-shop', label: 'Boutique 2', shopName: null },
@@ -115,7 +139,10 @@ describe('AppShell roles', () => {
     expect(screen.getByRole('button', { name: /Vendre/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Mes ventes/ })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Bilans/ })).not.toBeInTheDocument()
+    // The shared stock belongs to the owner: the employee never gets the tab.
+    expect(screen.queryByRole('button', { name: /Stock/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Boutique 2/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Réglages' })).not.toBeInTheDocument()
+    expect(dockLabels()).toEqual(['Vendre', 'Mes ventes'])
   })
 })

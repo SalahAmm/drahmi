@@ -34,20 +34,51 @@ C'est enregistré, même sans réseau. Pour négocier, utilise −1 000 / −2 0
 
 **العربية باختصار:** في أعلى الكتالوج اختر الصنف (الكل، مراتب، أسرّة وطلبات، أخرى أو صنف أضفته) فتتصرّف القائمة وحدها. وفي « البيع الحر » اختر سعر الشراء من المبالغ المقترحة أو « مبلغ آخر » أو « تحديد لاحقاً ».
 
-## 4. Avance / Reste
+## 4. Le stock — Stock 1 et Stock 2
+
+Ton stock est dans **une seule application**, mais il a **deux endroits physiques** : **Stock 1** et **Stock 2**. Les deux boutiques vendent à partir des deux.
+
+**Compter (la première fois).**
+
+1. Touche l'onglet **Stock** en bas.
+2. Choisis **Stock 1** (ou **Stock 2**).
+3. Touche un modèle, puis la taille.
+4. Touche **Compter**, tape la quantité réellement présente, puis **Enregistrer le comptage**.
+
+Un article que tu n'as pas encore compté affiche **« Non compté »** : ce n'est pas zéro, c'est inconnu. Le compteur **« à compter »** te dit combien il reste à faire dans la réserve affichée. Seuls les articles vendus au comptoir (les tailles **En stock**) sont suivis : une taille **Sur Commande** n'a pas de stock.
+
+**Quand tu vends.**
+
+Dans la feuille de vente, une ligne **« Prendre de »** apparaît : **Stock 1** ou **Stock 2**. Elle est déjà remplie (Stock 1 pour toi, Stock 2 pour l'employé) : tu ne touches rien pour une vente normale. Si la marchandise sort de l'autre réserve, touche-la une fois — le choix reste mémorisé sur ton téléphone. La quantité baisse exactement dans la réserve choisie.
+
+**Ajouter et déplacer.**
+
+- **Ajouter** : une livraison, un retour, un réassort.
+- **Déplacer** : tu passes des pièces de Stock 1 à Stock 2 (ou l'inverse). Il faut que les deux côtés soient comptés.
+- Une erreur ne se supprime pas : touche **Compter** et saisis la bonne quantité.
+
+**Rupture.** Une quantité à zéro (ou en dessous après une vente) affiche **« Rupture »**. L'application **ne bloque jamais une vente** : tu peux toujours vendre, puis recompter.
+
+**Ce que le stock ne fait pas.** Il ne change jamais la Caisse, la Fayda ni les Bilans. Ce n'est pas de l'argent : c'est de la marchandise.
+
+**Le vendeur de la Boutique 2** choisit aussi la réserve d'où sort la marchandise, mais **il ne voit aucune quantité** : c'est toi qui tiens le stock.
+
+**العربية باختصار:** المخزون واحد لكن له مكانان: المخزن 1 والمخزن 2. من تبويب « المخزون » اضغط منتجاً ثم مقاساً ثم « جرد » وأدخل الكمية الحقيقية. أي صنف غير مجرود يظهر « غير محسوب ». عند البيع تختار « من » أياً من المخزنين، والاختيار محفوظ في الهاتف. « إضافة » للاستلام، و« نقل » بين المخزنين (بعد جرد الاثنين). « نفد » لا يمنع البيع أبداً. المخزون لا يمس الصندوق ولا الفايدة. العامل في المحل 2 لا يرى أي كمية.
+
+## 5. Avance / Reste
 
 - **Comptant total** : le client paie tout.
 - **Avance** : il paie une partie ; le **Reste (El Baki)** apparaît dans **Journal → À encaisser**.
 - Quand il paie le reste : Journal → À encaisser → **Encaisser**.
 
-## 5. Fermer la journée
+## 6. Fermer la journée
 
 1. **Journal**.
 2. Regarde **Caisse attendue**.
 3. **Clôturer**, compte l'argent, saisis le montant.
 4. L'écart s'affiche : c'est normal, c'est pour vérifier.
 
-## 6. Bilans
+## 7. Bilans
 
 - **Aujourd'hui / 7 jours / Ce mois / Tout**.
 - La grande phrase dit combien tu as gagné.
@@ -65,7 +96,7 @@ C'est enregistré, même sans réseau. Pour négocier, utilise −1 000 / −2 0
 
 **العربية باختصار:** من « اليومية » اضغط على البيع ثم « حذف البيع »، أو من « الحسابات ← كل قطعة انباعت ». تختفي من الحسابات ومن الصندوق، وتبقى في اليومية مع إمكانية الاسترجاع. البيع بخسارة لا يُحذف: استعمل « إرجاع / استرداد » في اليومية.
 
-## 7. Changer les catégories
+## 8. Changer les catégories
 
 1. **Réglages** (l'engrenage en haut), puis **Catégories**.
 2. Les trois catégories de base — **Matelas**, **Lits & commandes**, **Autres** — se renomment mais ne se suppriment jamais.
@@ -76,7 +107,7 @@ C'est enregistré, même sans réseau. Pour négocier, utilise −1 000 / −2 0
 
 **العربية باختصار:** من « الإعدادات ← الفئات » غيّر اسم الفئات الثلاث أو أضف فئة جديدة (بالفرنسية والعربية). لا تُحذف فئة إلا إذا لم يستعملها أي منتج. وفي بطاقة المنتج اختر الفئة والرمز.
 
-## 8. Bilan des ventes en PDF
+## 9. Bilan des ventes en PDF
 
 1. **Bilans → Bilan des ventes**.
 2. Choisis l'année en haut de l'écran.
@@ -86,7 +117,7 @@ C'est enregistré, même sans réseau. Pour négocier, utilise −1 000 / −2 0
 
 **العربية باختصار:** من « الحسابات » افتح « حصيلة المبيعات »، اختر السنة، ثم « تحميل ملف PDF ». الملف يعمل دون شبكة ويكون بلغة التطبيق.
 
-## 9. Les prix d'achat (important)
+## 10. Les prix d'achat (important)
 
 Au début, les prix d'achat sont **vides** : l'application connaît le prix de vente, pas ton prix d'achat.
 Tant que le prix d'achat n'est pas saisi :
@@ -102,7 +133,7 @@ Le prix d'achat s'appelle **سعر الشراء** en arabe. C'est le même monta
 
 **العربية باختصار:** أسعار الشراء تُدخل من « الإعدادات ← أسعار الشراء » أو من « اليومية ← البيع »، وكذلك في « البيع الحر ». هو نفس المبلغ السابق: تغيّر الاسم فقط. بدون سعر الشراء تبقى الفايدة غير محسوبة.
 
-## 10. Sauvegarde et synchronisation
+## 11. Sauvegarde et synchronisation
 
 - En haut : **Synchronisé** = tout est dans Supabase.
 - **En attente de synchro** = garde l'application ouverte quelques secondes.
@@ -112,7 +143,7 @@ Le prix d'achat s'appelle **سعر الشراء** en arabe. C'est le même monta
 
 **العربية باختصار:** التطبيق يحفظ كل بيعة محلياً ويرسلها إلى السحابة عند الاتصال. إن ظهر « في انتظار المزامنة » اتركه متصلاً قليلاً. لا تحذف الأيقونة ولا بيانات Safari.
 
-## 11. Pourquoi c'est facile — Alex Hormozi
+## 12. Pourquoi c'est facile — Alex Hormozi
 
 > **Valeur = (résultat rêvé × certitude) ÷ (délai × effort)**
 
@@ -123,9 +154,10 @@ Le prix d'achat s'appelle **سعر الشراء** en arabe. C'est le même monta
 
 C'est pour ça que l'application ne demande pas de calcul mental : elle enlève le temps et l'effort, et rend le résultat certain. C'est exactement ce qui fait qu'on l'utilise tous les jours.
 
-## 12. Ce qu'il ne faut pas faire
+## 13. Ce qu'il ne faut pas faire
 
 - Ne pas l'utiliser dans un onglet Safari.
 - Ne pas laisser une journée se terminer avec **« En attente de synchro »** sans la remettre en ligne.
 - Ne pas vendre à un prix inférieur au prix d'achat sans le garde-fou **Perte**.
 - Ne pas oublier de saisir les prix d'achat : sans eux, la Fayda ne peut pas être juste.
+- Ne pas confondre **Stock** et **Catalogue** : le Catalogue a les modèles, les tailles et les prix ; le Stock a les pièces réellement présentes dans Stock 1 et Stock 2.

@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { MinusIcon, PlusIcon, XIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { Numpad, SectionLabel } from '@/components/controls'
+import { FilterTabs, Numpad, SectionLabel, type FilterOption } from '@/components/controls'
 import { ProductEmblem } from '@/components/brand'
 import { resolveCategories, resolveProductCategory } from '@/domain/categories'
 import {
@@ -26,10 +26,20 @@ import {
   sizeText,
 } from '@/domain/money'
 import { buildSaleViews, canVoidSale } from '@/domain/metrics'
-import type { CategoryId, Emblem, NewSaleInput, NewSaleLineInput, Variant } from '@/domain/types'
+import { cellOf, STOCK_IDS, type StockIndex } from '@/domain/stock'
+import type {
+  CategoryId,
+  Emblem,
+  NewSaleInput,
+  NewSaleLineInput,
+  StockId,
+  Variant,
+} from '@/domain/types'
 import { useI18n } from '@/i18n'
 import { isVendeur } from '@/lib/role'
+import { readStockSource, rememberStockSource } from '@/lib/stock-source'
 import { cn } from '@/lib/utils'
+import { useStockIndex } from '@/state/hooks'
 import { useAppStore } from '@/state/store'
 
 interface DraftLine {
@@ -58,6 +68,39 @@ function roundToThousand(value: number): number {
   return Math.max(0, Math.round(value / 1000) * 1000)
 }
 
+/**
+ * Owner-only pieces per reserve for the lines being sold.
+ *
+ * A number is shown only when **every** stock line of the sale is counted in
+ * that reserve: a partial sum would look like it covers an unknown size. The
+ * vendeur never reaches this function.
+ */
+function countsForLines(
+  index: StockIndex,
+  lines: readonly DraftLine[],
+): Record<StockId, number | null> {
+  const counts: Record<StockId, number | null> = { stock1: null, stock2: null }
+  if (lines.length === 0) return counts
+  for (const stockId of STOCK_IDS) {
+    let total = 0
+    let complete = true
+    for (const line of lines) {
+      if (!line.variantId) {
+        complete = false
+        break
+      }
+      const cell = cellOf(index, line.variantId, stockId)
+      if (!cell.counted) {
+        complete = false
+        break
+      }
+      total += cell.qty
+    }
+    if (complete) counts[stockId] = total
+  }
+  return counts
+}
+
 export function SaleSheet({
   open,
   productId,
@@ -75,6 +118,7 @@ export function SaleSheet({
   const createSale = useAppStore((state) => state.createSale)
   const products = useAppStore((state) => state.products)
   const variants = useAppStore((state) => state.variants)
+  const stockIndex = useStockIndex()
   /** The linked shop's employee never sees a purchase price or a Fayda. */
   const vendeur = isVendeur()
 
@@ -93,6 +137,7 @@ export function SaleSheet({
   const [pickerOpen, setPickerOpen] = useState(false)
   const [costPad, setCostPad] = useState(false)
   const [costDigits, setCostDigits] = useState<string | null>(null)
+  const [stockSource, setStockSource] = useState<StockId>(() => readStockSource())
   const holdTimer = useRef<number | null>(null)
   const wasOpen = useRef(false)
   // `saving` is not synchronous: the ref stops a same-frame double submit
@@ -110,6 +155,35 @@ export function SaleSheet({
   const selectedVariant = lines[0]?.variantId
     ? productVariants.find((variant) => variant.id === lines[0]?.variantId)
     : undefined
+
+  const variantById = useMemo(
+    () => new Map(variants.map((variant) => [variant.id, variant])),
+    [variants],
+  )
+
+  /** Draft lines that physically take pieces out of a reserve. */
+  const stockLines = useMemo(
+    () =>
+      lines.filter(
+        (line) =>
+          line.variantId != null && variantById.get(line.variantId)?.availability === 'stock',
+      ),
+    [lines, variantById],
+  )
+
+  const stockSourceOptions = useMemo<FilterOption<StockId>[]>(() => {
+    // The linked shop's employee sees the two reserve names, never a quantity.
+    const counts = vendeur ? null : countsForLines(stockIndex, stockLines)
+    return STOCK_IDS.map((stockId) => {
+      const option: FilterOption<StockId> = {
+        value: stockId,
+        label: t(stockId === 'stock1' ? 'stock.tab1' : 'stock.tab2'),
+      }
+      const count = counts?.[stockId]
+      if (count != null) option.count = count
+      return option
+    })
+  }, [vendeur, stockIndex, stockLines, t])
 
   useEffect(() => {
     if (!open) {
@@ -177,6 +251,8 @@ export function SaleSheet({
     setSaving(false)
     submitting.current = false
     setHolding(false)
+    // A new sale starts on the device's last reserve: memorised, never a step.
+    setStockSource(readStockSource())
   }, [open, productId, custom])
 
   const catalogTotal = lines.reduce((sum, line) => sum + line.catalogUnitDa * line.qty, 0)
@@ -218,6 +294,11 @@ export function SaleSheet({
     setTotalDa((current) => Math.max(0, current + variant.sellPriceDa - previousPrice))
     setLossArmed(false)
     setMotif(null)
+  }
+
+  const chooseStockSource = (next: StockId) => {
+    setStockSource(next)
+    rememberStockSource(next)
   }
 
   const addItem = (nextProductId: string) => {
@@ -358,6 +439,10 @@ export function SaleSheet({
       }
       allocated += net
       const isCustom = line.productId == null
+      // Only a catalogue line whose size is `stock` draws from a reserve. A free
+      // sale, a `Sur Commande` size and an unknown variant consume no stock.
+      const takesStock =
+        line.variantId != null && variantById.get(line.variantId)?.availability === 'stock'
       return {
         productId: line.productId,
         variantId: line.variantId,
@@ -370,6 +455,7 @@ export function SaleSheet({
         costDa: line.costDa,
         qty: line.qty,
         categoryId: line.categoryId,
+        stockId: takesStock ? stockSource : null,
       }
     })
 
@@ -544,6 +630,26 @@ export function SaleSheet({
                   )
                 })}
               </div>
+            </div>
+          )}
+
+          {stockLines.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <SectionLabel
+                trailing={
+                  <span className="max-w-[60%] text-end text-[0.625rem] leading-snug text-faint-foreground">
+                    {t('stock.sourceHint')}
+                  </span>
+                }
+              >
+                {t('stock.source')}
+              </SectionLabel>
+              <FilterTabs
+                layoutId="sale-stock-source"
+                options={stockSourceOptions}
+                value={stockSource}
+                onChange={chooseStockSource}
+              />
             </div>
           )}
 

@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { Trash2Icon, XIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { Numpad, SectionLabel } from '@/components/controls'
+import { FilterTabs, Numpad, SectionLabel, type FilterOption } from '@/components/controls'
 import { ProductEmblem } from '@/components/brand'
 import {
   Drawer,
@@ -17,9 +17,10 @@ import { toastManager } from '@/components/ui/toast'
 import { formatTime, todayKey } from '@/domain/dates'
 import { buildSaleViews, voidSaleBlock } from '@/domain/metrics'
 import { digitsToAmount, formatDa, formatPct, sizeText } from '@/domain/money'
-import type { MovementCategory, SaleView } from '@/domain/types'
+import type { MovementCategory, SaleView, StockId } from '@/domain/types'
 import { useVoidSale } from '@/features/sales/useVoidSale'
 import { useI18n } from '@/i18n'
+import { readStockSource, rememberStockSource } from '@/lib/stock-source'
 import { cn } from '@/lib/utils'
 import { useAppStore } from '@/state/store'
 
@@ -323,6 +324,7 @@ export function SaleDetailSheet({
   const lines = useAppStore((state) => state.lines)
   const payments = useAppStore((state) => state.payments)
   const variants = useAppStore((state) => state.variants)
+  const stockMovements = useAppStore((state) => state.stockMovements)
   const addPayment = useAppStore((state) => state.addPayment)
   const addMovement = useAppStore((state) => state.addMovement)
   const setLineCost = useAppStore((state) => state.setLineCost)
@@ -354,6 +356,14 @@ export function SaleDetailSheet({
   const [reason, setReason] = useState<string | null>(null)
   const [refundNote, setRefundNote] = useState('')
   const [busy, setBusy] = useState(false)
+  const [exchangeStockSource, setExchangeStockSource] = useState<StockId>(() => readStockSource())
+  const exchangeStockOptions = useMemo<FilterOption<StockId>[]>(
+    () => [
+      { value: 'stock1', label: t('stock.tab1') },
+      { value: 'stock2', label: t('stock.tab2') },
+    ],
+    [t],
+  )
 
   useEffect(() => {
     if (open) {
@@ -363,6 +373,8 @@ export function SaleDetailSheet({
       setExchangeVariantId(null)
       setCostLineId(null)
       setBusy(false)
+      // The exchange starts from the device's memorised reserve, same as a sale.
+      setExchangeStockSource(readStockSource())
     }
   }, [open, saleId])
 
@@ -391,9 +403,34 @@ export function SaleDetailSheet({
     : []
   const exchangeVariant = productVariants.find((variant) => variant.id === exchangeVariantId)
   const oldNet = firstLine ? firstLine.unitPriceDa * firstLine.qty - firstLine.discountDa : 0
+  const firstLineMovement = firstLine
+    ? stockMovements.find((movement) => movement.id === firstLine.id)
+    : undefined
+  // A discreet caption only, no quantity: the owner and the vendeur both read
+  // which reserve the goods came out of.
+  const saleFrom = firstLineMovement
+    ? t('stock.saleFrom', {
+        stock: t(firstLineMovement.stockId === 'stock1' ? 'stock.tab1' : 'stock.tab2'),
+      })
+    : null
+  /**
+   * A line sold `Sur Commande` never had a stock impact: exchanging it for a
+   * `stock` size creates one, so the reserve has to be chosen. A line that
+   * already moves stock keeps its original reserve.
+   */
+  const exchangeTakesStock =
+    firstLine !== undefined &&
+    exchangeVariant !== undefined &&
+    firstLineMovement === undefined &&
+    exchangeVariant.availability === 'stock'
   // A live sale may still be undeletable: a loss or a line sold under its cost
   // keeps the refund flow, so profit is never quietly hidden.
   const deleteBlocked = voidSaleBlock(view)
+
+  const chooseExchangeStockSource = (next: StockId) => {
+    setExchangeStockSource(next)
+    rememberStockSource(next)
+  }
 
   const collect = async () => {
     const amount = digitsToAmount(collectDigits)
@@ -422,12 +459,21 @@ export function SaleDetailSheet({
     const newUnit = exchangeVariant.sellPriceDa
     const newTotal = view.totalDa - oldNet + newUnit
     const wasFullyPaid = view.paidDa >= view.totalDa
-    await updateLine(firstLine.id, {
+    const patch = {
+      // The line must point at the new variant, not only at its label: the stock
+      // impact follows the variant, so a label-only exchange would leave it on
+      // the old size.
+      variantId: exchangeVariant.id,
       sizeLabel: exchangeVariant.sizeLabel,
       unitPriceDa: newUnit,
       discountDa: 0,
       costDa: exchangeVariant.costPriceDa,
-    })
+    }
+    if (exchangeTakesStock) {
+      await updateLine(firstLine.id, patch, { stockId: exchangeStockSource })
+    } else {
+      await updateLine(firstLine.id, patch)
+    }
     if (wasFullyPaid && newTotal > view.totalDa) {
       await addPayment(view.sale.id, newTotal - view.totalDa, 'reste')
     }
@@ -495,6 +541,7 @@ export function SaleDetailSheet({
                 <p className="text-caption text-muted-foreground">
                   {formatTime(view.sale.createdAt, lang)}
                   {view.sale.clientName ? ` · ${view.sale.clientName}` : ''}
+                  {saleFrom ? ` · ${saleFrom}` : ''}
                 </p>
               </div>
             </div>
@@ -728,6 +775,17 @@ export function SaleDetailSheet({
                         </button>
                       ))}
                     </div>
+                    {exchangeTakesStock && (
+                      <div className="flex flex-col gap-1.5">
+                        <p className="text-caption font-semibold">{t('stock.source')}</p>
+                        <FilterTabs
+                          layoutId="journal-exchange-stock-source"
+                          options={exchangeStockOptions}
+                          value={exchangeStockSource}
+                          onChange={chooseExchangeStockSource}
+                        />
+                      </div>
+                    )}
                     {exchangeVariant && (
                       <div className="flex items-center justify-between rounded-xl bg-card px-3 py-2 text-caption">
                         <span className="text-muted-foreground">{t('journal.reste')}</span>

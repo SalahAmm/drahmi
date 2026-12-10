@@ -10,12 +10,13 @@ import { toastManager } from '@/components/ui/toast'
 import { categoryLabel, categoryName, resolveCategories } from '@/domain/categories'
 import { formatDual, formatNumber, formatPct, sizeText } from '@/domain/money'
 import { variationPct } from '@/domain/metrics'
+import { cellOf, STOCK_IDS } from '@/domain/stock'
 import type { CategoryId, Product } from '@/domain/types'
 import { syncVendeurCatalogue } from '@/data/vendeur-catalogue'
 import { useI18n } from '@/i18n'
 import { isVendeur } from '@/lib/role'
 import { cn } from '@/lib/utils'
-import { usePeriodMetrics } from '@/state/hooks'
+import { usePeriodMetrics, useStockIndex } from '@/state/hooks'
 import { useAppStore } from '@/state/store'
 
 import { SaleSheet } from './SaleSheet'
@@ -39,6 +40,8 @@ export function SellScreen() {
   const { t, lang } = useI18n()
   const products = useAppStore((state) => state.products)
   const settings = useAppStore((state) => state.settings)
+  const variants = useAppStore((state) => state.variants)
+  const stockIndex = useStockIndex()
   const vendeur = isVendeur()
   const [period, setPeriod] = useState<'today' | 'month'>('today')
   const { metrics, previous } = usePeriodMetrics(period)
@@ -147,6 +150,31 @@ export function SellScreen() {
       return a.sortOrder - b.sortOrder
     })
   }, [products, categoryId])
+
+  /**
+   * Pieces the owner can see on a card: every `stock` size of the model, both
+   * reserves summed. A model with nothing counted yet has no entry — unknown is
+   * not zero, so the card stays silent. The vendeur never gets this map.
+   */
+  const stockByProduct = useMemo(() => {
+    const map = new Map<string, number>()
+    if (vendeur) return map
+    for (const product of products) {
+      let qty = 0
+      let counted = false
+      for (const variant of variants) {
+        if (variant.productId !== product.id || variant.availability !== 'stock') continue
+        for (const stockId of STOCK_IDS) {
+          const cell = cellOf(stockIndex, variant.id, stockId)
+          if (!cell.counted) continue
+          counted = true
+          qty += cell.qty
+        }
+      }
+      if (counted) map.set(product.id, qty)
+    }
+    return map
+  }, [vendeur, products, variants, stockIndex])
 
   return (
     <div className="flex flex-col gap-5 px-4 pb-6 pt-4">
@@ -409,6 +437,7 @@ export function SellScreen() {
                 key={product.id}
                 product={product}
                 category={categoryName(categories, product.family, lang)}
+                stockQty={stockByProduct.get(product.id)}
                 index={index}
                 onOpen={openProduct}
               />
@@ -450,12 +479,19 @@ export function SellScreen() {
 const ProductCard = memo(function ProductCard({
   product,
   category,
+  stockQty,
   index,
   onOpen,
 }: {
   product: Product
   /** Parent category label, shown before the size so "Autres" is visible. */
   category: string | null
+  /**
+   * Counted pieces for the model, both reserves summed; `undefined` when nothing
+   * is counted yet (unknown is not zero) or for the vendeur, who never sees a
+   * quantity.
+   */
+  stockQty?: number
   index: number
   onOpen: (productId: string) => void
 }) {
@@ -469,6 +505,14 @@ const ProductCard = memo(function ProductCard({
   const defaultVariant = owned.find((variant) => variant.isDefault) ?? owned[0]
   const name = lang === 'ar' ? product.nameAr : product.nameFr
   const isOrder = owned.some((variant) => variant.availability === 'commande')
+  const stockLabel =
+    stockQty === undefined
+      ? null
+      : stockQty <= 0
+        ? t('stock.rupture')
+        : stockQty === 1
+          ? t('sell.inStockOne')
+          : t('sell.inStock', { n: stockQty })
 
   return (
     <motion.button
@@ -481,19 +525,26 @@ const ProductCard = memo(function ProductCard({
       whileTap={{ scale: 0.98 }}
       className="flex min-h-[10.5rem] flex-col rounded-2xl bg-card p-3.5 text-start shadow-card"
     >
-      <div className="flex w-full items-start justify-between">
-        <span className="grid size-11 place-items-center rounded-xl bg-fayda-soft/70">
+      <div className="flex w-full items-start justify-between gap-2">
+        <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-fayda-soft/70">
           <ProductEmblem emblem={product.emblem} className="size-9" />
         </span>
-        {product.pinned ? (
-          <span className="rounded-full bg-capital-soft px-2 py-0.5 text-[0.5625rem] font-bold uppercase tracking-[0.06em] text-capital">
-            {t('sell.bestseller')}
-          </span>
-        ) : isOrder ? (
-          <span className="rounded-full bg-secondary px-2 py-0.5 text-[0.5625rem] font-semibold text-muted-foreground">
-            {t('sell.surCommande')}
-          </span>
-        ) : null}
+        <span className="flex flex-col items-end gap-1">
+          {product.pinned ? (
+            <span className="rounded-full bg-capital-soft px-2 py-0.5 text-[0.5625rem] font-bold uppercase tracking-[0.06em] text-capital">
+              {t('sell.bestseller')}
+            </span>
+          ) : isOrder ? (
+            <span className="rounded-full bg-secondary px-2 py-0.5 text-[0.5625rem] font-semibold text-muted-foreground">
+              {t('sell.surCommande')}
+            </span>
+          ) : null}
+          {stockLabel ? (
+            <span className="rounded-full bg-secondary px-2 py-0.5 text-[0.5625rem] font-semibold tabular-nums text-muted-foreground">
+              {stockLabel}
+            </span>
+          ) : null}
+        </span>
       </div>
 
       <p className="mt-3 line-clamp-2 text-body font-semibold leading-snug">{name}</p>

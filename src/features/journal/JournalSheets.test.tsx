@@ -7,12 +7,16 @@ import { getDb } from '@/data/db'
 import { createSale, loadSnapshot } from '@/data/repo'
 import { DEFAULT_SETTINGS } from '@/data/seed'
 import { addDays, todayKey } from '@/domain/dates'
-import type { NewSaleInput, Payment, Sale, SaleLine } from '@/domain/types'
-import { I18nProvider } from '@/i18n'
+import type { NewSaleInput, Payment, Product, Sale, SaleLine, Variant } from '@/domain/types'
+import { I18nProvider, translate } from '@/i18n'
+import { STOCK_SOURCE_KEY } from '@/lib/stock-source'
 import { useAppStore } from '@/state/store'
 
 import { JournalScreen } from './JournalScreen'
 import { ClosingSheet, SaleDetailSheet, SortieSheet } from './JournalSheets'
+
+const fr = (key: Parameters<typeof translate>[1], vars?: Parameters<typeof translate>[2]): string =>
+  translate('fr', key, vars)
 
 // The toasts are visual only here; the sheet behaviour is what this file tests.
 vi.mock('@/components/ui/toast', () => ({
@@ -141,6 +145,11 @@ beforeEach(async () => {
   await db.clear('lines')
   await db.clear('payments')
   await db.clear('outbox')
+  await db.clear('stockMovements')
+  await db.clear('linkedStock')
+  await db.clear('products')
+  await db.clear('variants')
+  localStorage.clear()
   resetStore()
 })
 
@@ -266,5 +275,167 @@ describe('Journal sheet double-tap guard', () => {
     fireEvent.click(submit)
 
     await waitFor(() => expect(closeDay).toHaveBeenCalledTimes(1))
+  })
+})
+
+describe('SaleDetailSheet stock provenance and size exchange', () => {
+  const product: Product = {
+    id: 'product-1',
+    nameFr: 'Matelas Ortho',
+    nameAr: 'مرتبة أورثو',
+    family: 'matelas',
+    emblem: 'ortho',
+    pinned: false,
+    sortOrder: 0,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  }
+
+  function variant(
+    id: string,
+    sizeLabel: string,
+    availability: Variant['availability'],
+    sortOrder: number,
+  ): Variant {
+    return {
+      id,
+      productId: product.id,
+      sizeLabel,
+      sellPriceDa: 38_000,
+      costPriceDa: 28_000,
+      availability,
+      isDefault: sortOrder === 0,
+      sortOrder,
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    }
+  }
+
+  const stockA = variant('variant-a', '160×190', 'stock', 0)
+  const stockB = variant('variant-b', '180×200', 'stock', 1)
+  const orderC = variant('variant-c', 'Sur mesure', 'commande', 2)
+
+  /**
+   * Stores a sale whose first line already points at a catalogue size, so the
+   * sheet can offer an exchange. The reserve impact only exists for `stock`
+   * sizes, exactly like a real sale.
+   */
+  async function seedSale(
+    soldVariant: Variant,
+    stockId: 'stock1' | 'stock2' | null,
+  ): Promise<{ saleId: string; lineId: string }> {
+    const db = await getDb()
+    await db.put('products', product)
+    for (const item of [stockA, stockB, orderC]) await db.put('variants', item)
+
+    const saleId = await createSale(
+      saleInput({
+        lines: [
+          {
+            productId: product.id,
+            variantId: soldVariant.id,
+            nameFr: product.nameFr,
+            nameAr: product.nameAr,
+            emblem: 'ortho',
+            sizeLabel: soldVariant.sizeLabel,
+            unitPriceDa: 38_000,
+            discountDa: 0,
+            costDa: 28_000,
+            qty: 1,
+            categoryId: 'matelas',
+            stockId,
+          },
+        ],
+        paymentDa: 38_000,
+        paymentKind: 'total',
+      }),
+      DEFAULT_SETTINGS,
+    )
+    await useAppStore.getState().refresh()
+    const line = (await loadSnapshot()).lines.find((item) => item.saleId === saleId)
+    if (!line) throw new Error('Sale line missing')
+    return { saleId, lineId: line.id }
+  }
+
+  async function openExchange(): Promise<void> {
+    fireEvent.click(await screen.findByRole('button', { name: fr('journal.exchange') }))
+    // Pick the other 180×200 size from the exchange panel.
+    fireEvent.click(await screen.findByRole('button', { name: /180×200/ }))
+  }
+
+  it('shows which reserve the goods were taken from', async () => {
+    const { saleId } = await seedSale(stockA, 'stock2')
+
+    renderSheet(saleId)
+
+    expect(
+      await screen.findByText(new RegExp(fr('stock.saleFrom', { stock: fr('stock.tab2') }))),
+    ).toBeInTheDocument()
+  })
+
+  it('shows no provenance caption for a sale with no stock impact', async () => {
+    const { saleId } = await seedSale(orderC, null)
+
+    renderSheet(saleId)
+
+    // The header is rendered before the caption would be: wait for the sheet
+    // itself, then assert the absence.
+    expect(await screen.findByText(fr('journal.lines'))).toBeInTheDocument()
+    expect(
+      screen.queryByText(new RegExp(fr('stock.saleFrom', { stock: fr('stock.tab1') }))),
+    ).not.toBeInTheDocument()
+  })
+
+  it('moves the stock impact to the exchanged size on the same reserve', async () => {
+    const { saleId, lineId } = await seedSale(stockA, 'stock1')
+
+    renderSheet(saleId)
+    await openExchange()
+
+    // The line already consumes stock: its reserve is kept, never re-asked.
+    expect(screen.queryByText(fr('stock.source'))).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: fr('common.confirm') }))
+
+    // The exchange ends with the note trace: wait for it, so the sheet's async
+    // work is finished before the test ends.
+    await waitFor(() => {
+      const sale = useAppStore.getState().sales.find((item) => item.id === saleId)
+      expect(sale?.note ?? '').toContain('Échange')
+    })
+    const snapshot = await loadSnapshot()
+    expect(snapshot.lines.find((item) => item.id === lineId)?.variantId).toBe(stockB.id)
+    expect(snapshot.stockMovements.find((row) => row.id === lineId)).toMatchObject({
+      variantId: stockB.id,
+      stockId: 'stock1',
+      deltaQty: -1,
+      active: true,
+    })
+  })
+
+  it('creates the impact of a commande line with the chosen reserve', async () => {
+    const { saleId, lineId } = await seedSale(orderC, null)
+
+    renderSheet(saleId)
+    await openExchange()
+
+    // A `Sur Commande` line had no impact: the new stock size needs a reserve.
+    expect(screen.getByText(fr('stock.source'))).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Stock 2/ }))
+    expect(localStorage.getItem(STOCK_SOURCE_KEY)).toBe('stock2')
+
+    fireEvent.click(screen.getByRole('button', { name: fr('common.confirm') }))
+
+    await waitFor(() => {
+      const sale = useAppStore.getState().sales.find((item) => item.id === saleId)
+      expect(sale?.note ?? '').toContain('Échange')
+    })
+    const snapshot = await loadSnapshot()
+    expect(snapshot.stockMovements.find((row) => row.id === lineId)).toMatchObject({
+      variantId: stockB.id,
+      stockId: 'stock2',
+      deltaQty: -1,
+      kind: 'vente',
+      active: true,
+    })
   })
 })

@@ -21,12 +21,17 @@ const NIVA_180_ID = '00000000-0000-4000-8000-000000000262'
 
 async function clearDatabase(): Promise<void> {
   const db = await getDb()
-  const tx = db.transaction(['products', 'variants', 'outbox', 'settings'], 'readwrite')
+  const tx = db.transaction(
+    ['products', 'variants', 'outbox', 'settings', 'stockMovements', 'linkedStock'],
+    'readwrite',
+  )
   await Promise.all([
     tx.objectStore('products').clear(),
     tx.objectStore('variants').clear(),
     tx.objectStore('outbox').clear(),
     tx.objectStore('settings').clear(),
+    tx.objectStore('stockMovements').clear(),
+    tx.objectStore('linkedStock').clear(),
   ])
   await tx.done
 }

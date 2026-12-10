@@ -60,5 +60,16 @@ export default defineConfig({
     setupFiles: ['./src/test/setup.ts'],
     css: false,
     restoreMocks: true,
+    // `.scratch/` is the local issue tracker and may hold throwaway probes
+    // (audits, one-off reproductions). It is never part of the application and
+    // never committed: a probe must not turn the delivery suite red.
+    exclude: [
+      '**/node_modules/**',
+      '**/dist/**',
+      '**/cypress/**',
+      '**/.{idea,git,cache,output,temp}/**',
+      '**/{karma,rollup,webpack,vite,vitest,jest,ava,babel,nyc,cypress,tsup,build,eslint,prettier}.config.*',
+      '.scratch/**',
+    ],
   },
 })

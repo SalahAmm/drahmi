@@ -9,7 +9,9 @@ import { getDb } from '@/data/db'
 import { loadSnapshot } from '@/data/repo'
 import { DEFAULT_SETTINGS } from '@/data/seed'
 import { formatDa } from '@/domain/money'
+import type { Product, StockMovement, Variant } from '@/domain/types'
 import { translate } from '@/i18n'
+import { STOCK_SOURCE_KEY } from '@/lib/stock-source'
 import { useAppStore } from '@/state/store'
 
 import { SaleSheet } from './SaleSheet'
@@ -75,6 +77,8 @@ async function clearDatabase(): Promise<void> {
       'closings',
       'outbox',
       'settings',
+      'stockMovements',
+      'linkedStock',
     ],
     'readwrite',
   )
@@ -88,6 +92,8 @@ async function clearDatabase(): Promise<void> {
     tx.objectStore('closings').clear(),
     tx.objectStore('outbox').clear(),
     tx.objectStore('settings').clear(),
+    tx.objectStore('stockMovements').clear(),
+    tx.objectStore('linkedStock').clear(),
   ])
   await tx.done
 }
@@ -130,6 +136,108 @@ function renderFreeSale() {
   const onClose = vi.fn()
   render(<SaleSheet open productId={null} custom onClose={onClose} lang="fr" />)
   return { onClose }
+}
+
+const STOCK_PRODUCT: Product = {
+  id: 'product-stock',
+  nameFr: 'Matelas Ortho',
+  nameAr: 'مرتبة أورثو',
+  family: 'matelas',
+  emblem: 'ortho',
+  pinned: false,
+  sortOrder: 0,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+}
+
+const ORDER_PRODUCT: Product = {
+  id: 'product-order',
+  nameFr: 'Lit Niva',
+  nameAr: 'سرير نيفا',
+  family: 'lits',
+  emblem: 'lit',
+  pinned: false,
+  sortOrder: 1,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+}
+
+const STOCK_VARIANT: Variant = {
+  id: 'variant-stock',
+  productId: STOCK_PRODUCT.id,
+  sizeLabel: '160×190',
+  sellPriceDa: 38_000,
+  costPriceDa: 28_000,
+  availability: 'stock',
+  isDefault: true,
+  sortOrder: 0,
+  updatedAt: '2026-01-01T00:00:00.000Z',
+}
+
+const ORDER_VARIANT: Variant = {
+  id: 'variant-order',
+  productId: ORDER_PRODUCT.id,
+  sizeLabel: 'Sur mesure',
+  sellPriceDa: 50_000,
+  costPriceDa: 38_000,
+  availability: 'commande',
+  isDefault: true,
+  sortOrder: 0,
+  updatedAt: '2026-01-01T00:00:00.000Z',
+}
+
+/** A second stocked model, used to build a two-line cart. */
+const STOCK_PRODUCT_2: Product = {
+  id: 'product-stock-2',
+  nameFr: 'Matelas Vitality',
+  nameAr: 'مرتبة فيتاليتي',
+  family: 'matelas',
+  emblem: 'springs',
+  pinned: false,
+  sortOrder: 2,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+}
+
+const STOCK_VARIANT_2: Variant = {
+  id: 'variant-stock-2',
+  productId: STOCK_PRODUCT_2.id,
+  sizeLabel: '140×190',
+  sellPriceDa: 32_000,
+  costPriceDa: 24_000,
+  availability: 'stock',
+  isDefault: true,
+  sortOrder: 0,
+  updatedAt: '2026-01-01T00:00:00.000Z',
+}
+
+/** An inventory row that counts Stock 1 at 12 pieces for the stock variant. */
+function countedStock(): StockMovement {
+  return {
+    id: 'movement-count',
+    stockId: 'stock1',
+    variantId: STOCK_VARIANT.id,
+    deltaQty: 12,
+    kind: 'inventaire',
+    active: true,
+    saleId: null,
+    saleLineId: null,
+    toStockId: null,
+    note: null,
+    createdAt: '2026-01-01T10:00:00.000Z',
+    businessDate: '2026-01-01',
+  }
+}
+
+function renderStockProduct() {
+  return render(
+    <SaleSheet open productId={STOCK_PRODUCT.id} custom={false} onClose={vi.fn()} lang="fr" />,
+  )
+}
+
+/** Visible text without the bidi isolates that wrap quantities. */
+function plain(text: string): string {
+  return text.replace(/[\u200e\u2068\u2069]/g, '')
 }
 
 /**
@@ -278,5 +386,132 @@ describe('SaleSheet loss confirmation', () => {
     // A loss cannot be deleted: no undo action is offered, and no fake refund
     // movement is ever written.
     expect(lastToast().actionProps).toBeUndefined()
+  })
+})
+
+describe('SaleSheet reserve selector', () => {
+  function useStockCatalogue(stockMovements: StockMovement[] = [countedStock()]): void {
+    useAppStore.setState({
+      products: [STOCK_PRODUCT, ORDER_PRODUCT],
+      variants: [STOCK_VARIANT, ORDER_VARIANT],
+      stockMovements,
+      linkedStock: [],
+    })
+  }
+
+  it('shows the two reserves with the owner count for the sold stock size', () => {
+    useStockCatalogue()
+    renderStockProduct()
+
+    expect(screen.getByText(fr('stock.source'))).toBeInTheDocument()
+
+    const stock1 = screen.getByRole('button', { name: /Stock 1/ })
+    expect(plain(stock1.textContent ?? '')).toContain('12')
+    expect(stock1).toHaveAttribute('aria-pressed', 'true')
+
+    // Stock 2 was never counted: no guessed zero is shown next to its name.
+    const stock2 = screen.getByRole('button', { name: /Stock 2/ })
+    expect(plain(stock2.textContent ?? '').trim()).toBe(fr('stock.tab2'))
+  })
+
+  it('hides every reserve count as soon as one cart line is still uncounted', async () => {
+    const user = userEvent.setup()
+    useAppStore.setState({
+      products: [STOCK_PRODUCT, STOCK_PRODUCT_2],
+      variants: [STOCK_VARIANT, STOCK_VARIANT_2],
+      // Only the first line's size is counted anywhere.
+      stockMovements: [countedStock()],
+      linkedStock: [],
+    })
+    renderStockProduct()
+
+    // Alone, the counted line displays its reserve count.
+    expect(plain(screen.getByRole('button', { name: /Stock 1/ }).textContent ?? '')).toContain('12')
+
+    await user.click(screen.getByRole('button', { name: fr('sheet.addItem') }))
+    await user.click(screen.getByRole('button', { name: /Matelas Vitality/ }))
+
+    // A partial sum would look like it covers the unknown size: no number at all.
+    const stock1 = screen.getByRole('button', { name: /Stock 1/ })
+    const stock2 = screen.getByRole('button', { name: /Stock 2/ })
+    expect(plain(stock1.textContent ?? '').trim()).toBe(fr('stock.tab1'))
+    expect(plain(stock2.textContent ?? '').trim()).toBe(fr('stock.tab2'))
+  })
+
+  it('remembers the chosen reserve on the device, never in the cloud', async () => {
+    const user = userEvent.setup()
+    useStockCatalogue()
+    renderStockProduct()
+
+    await user.click(screen.getByRole('button', { name: /Stock 2/ }))
+    expect(localStorage.getItem(STOCK_SOURCE_KEY)).toBe('stock2')
+
+    cleanup()
+    renderStockProduct()
+
+    expect(screen.getByRole('button', { name: /Stock 2/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: /Stock 1/ })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('submits the chosen reserve with the sale', async () => {
+    const user = userEvent.setup()
+    useStockCatalogue()
+    renderStockProduct()
+
+    await user.click(screen.getByRole('button', { name: /Stock 2/ }))
+    await user.click(screen.getByRole('button', { name: /VENDU/ }))
+    await waitFor(() => expect(useAppStore.getState().sales).toHaveLength(1))
+
+    const snapshot = await loadSnapshot()
+    expect(snapshot.stockMovements).toHaveLength(1)
+    expect(snapshot.stockMovements[0]).toMatchObject({
+      variantId: STOCK_VARIANT.id,
+      stockId: 'stock2',
+      deltaQty: -1,
+      kind: 'vente',
+      active: true,
+    })
+  })
+
+  it('never blocks a sale when the selected reserve holds zero pieces', async () => {
+    useStockCatalogue([{ ...countedStock(), deltaQty: 0 }])
+    const user = userEvent.setup()
+    renderStockProduct()
+
+    await user.click(screen.getByRole('button', { name: /VENDU/ }))
+    await waitFor(() => expect(useAppStore.getState().sales).toHaveLength(1))
+
+    const snapshot = await loadSnapshot()
+    expect(snapshot.stockMovements).toHaveLength(1)
+    expect(snapshot.stockMovements[0]).toMatchObject({ deltaQty: -1, active: true })
+  })
+
+  it('hides the selector for a made-to-order size and consumes no stock', async () => {
+    useAppStore.setState({
+      products: [ORDER_PRODUCT],
+      variants: [ORDER_VARIANT],
+      stockMovements: [],
+    })
+    const user = userEvent.setup()
+    render(
+      <SaleSheet open productId={ORDER_PRODUCT.id} custom={false} onClose={vi.fn()} lang="fr" />,
+    )
+
+    expect(screen.queryByText(fr('stock.source'))).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /VENDU/ }))
+    await waitFor(() => expect(useAppStore.getState().sales).toHaveLength(1))
+    expect((await loadSnapshot()).stockMovements).toHaveLength(0)
+  })
+
+  it('consumes no stock for a free sale', async () => {
+    const user = userEvent.setup()
+    renderFreeSale()
+
+    await enterSalePrice(user)
+    await user.click(screen.getByRole('button', { name: /^20\s*000$/ }))
+    await confirmSale(user)
+
+    expect((await loadSnapshot()).stockMovements).toHaveLength(0)
   })
 })

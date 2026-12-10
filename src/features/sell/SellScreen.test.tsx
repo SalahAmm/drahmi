@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DEFAULT_SETTINGS } from '@/data/seed'
-import type { Product, Variant } from '@/domain/types'
+import type { Product, StockMovement, Variant } from '@/domain/types'
 import { I18nProvider, translate } from '@/i18n'
 import { useAppStore } from '@/state/store'
 
@@ -22,7 +22,8 @@ vi.mock('@/data/vendeur-catalogue', () => ({
   syncVendeurCatalogue: catalogue.sync,
 }))
 
-const fr = (key: Parameters<typeof translate>[1]): string => translate('fr', key)
+const fr = (key: Parameters<typeof translate>[1], vars?: Parameters<typeof translate>[2]): string =>
+  translate('fr', key, vars)
 
 const product: Product = {
   id: 'p-aut',
@@ -211,5 +212,66 @@ describe('SellScreen vendeur catalogue', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('SellScreen stock badge', () => {
+  function inventory(stockId: 'stock1' | 'stock2', deltaQty: number): StockMovement {
+    return {
+      id: `inventory-${stockId}`,
+      stockId,
+      variantId: variant.id,
+      deltaQty,
+      kind: 'inventaire',
+      active: true,
+      saleId: null,
+      saleLineId: null,
+      toStockId: null,
+      note: null,
+      createdAt: '2026-01-01T10:00:00.000Z',
+      businessDate: '2026-01-01',
+    }
+  }
+
+  it('sums both reserves into the badge the owner reads on the card', () => {
+    useAppStore.setState({
+      stockMovements: [inventory('stock1', 4), inventory('stock2', 3)],
+      linkedStock: [],
+    })
+    renderSellScreen()
+
+    const card = screen.getByRole('button', { name: /Table de chevet/ })
+    expect(within(card).getByText(fr('sell.inStock', { n: 7 }))).toBeInTheDocument()
+  })
+
+  it('keeps the card silent until something is counted', () => {
+    useAppStore.setState({ stockMovements: [], linkedStock: [] })
+    renderSellScreen()
+
+    expect(screen.queryByText(fr('sell.inStock', { n: 0 }))).not.toBeInTheDocument()
+    expect(screen.queryByText(fr('sell.inStockOne'))).not.toBeInTheDocument()
+    expect(screen.queryByText(fr('stock.rupture'))).not.toBeInTheDocument()
+  })
+
+  it('flags a counted zero as a rupture', () => {
+    useAppStore.setState({ stockMovements: [inventory('stock1', 0)], linkedStock: [] })
+    renderSellScreen()
+
+    const card = screen.getByRole('button', { name: /Table de chevet/ })
+    expect(within(card).getByText(fr('stock.rupture'))).toBeInTheDocument()
+  })
+
+  it('never shows a quantity to the linked shop employee', () => {
+    role.vendeur = true
+    useAppStore.setState({
+      stockMovements: [inventory('stock1', 4), inventory('stock2', 3)],
+      linkedStock: [],
+    })
+    renderSellScreen()
+
+    expect(screen.queryByText(fr('sell.inStock', { n: 7 }))).not.toBeInTheDocument()
+    expect(screen.queryByText(fr('stock.rupture'))).not.toBeInTheDocument()
+    const card = screen.getByRole('button', { name: /Table de chevet/ })
+    expect(within(card).queryByText(/en stock/)).not.toBeInTheDocument()
   })
 })

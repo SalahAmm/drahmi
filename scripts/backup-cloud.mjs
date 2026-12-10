@@ -31,6 +31,9 @@ const TABLES = [
   { table: 'shop_settings', order: 'shop_id' },
   { table: 'products', order: 'id' },
   { table: 'variants', order: 'id' },
+  // The stock ledger carries quantities only (no monetary column), but a
+  // backup that skipped it would silently lose every inventory count.
+  { table: 'stock_movements', order: 'id' },
   { table: 'sales', order: 'id' },
   { table: 'sale_lines', order: 'id' },
   { table: 'sale_payments', order: 'id' },

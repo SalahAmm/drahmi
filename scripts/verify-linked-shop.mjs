@@ -175,6 +175,38 @@ async function main() {
     `status ${linkedPaymentsAsOwner.status}`,
   )
 
+  // --- Stock partagé (migration 007) ---------------------------------------
+  // Aucun montant dans le registre : c'est ce qui rend la lecture croisée sûre.
+  const linkedStockAsOwner = await rest(
+    `stock_movements?select=*&shop_id=eq.${encodeURIComponent(linked.id)}&limit=1`,
+    owner.token,
+  )
+  const linkedStockRows = linkedStockAsOwner.ok ? await linkedStockAsOwner.json() : []
+  const linkedStockRow = Array.isArray(linkedStockRows) ? linkedStockRows[0] : null
+  check(
+    'owner may read linked-shop stock',
+    linkedStockAsOwner.ok,
+    `status ${linkedStockAsOwner.status}`,
+  )
+  check(
+    'stock ledger has no monetary column',
+    linkedStockRow
+      ? !hasCostKey(linkedStockRow) && !Object.keys(linkedStockRow).some((key) => /_da$/.test(key))
+      : linkedStockAsOwner.ok,
+    linkedStockRow ? Object.keys(linkedStockRow).join(',') : 'no row to inspect yet',
+  )
+
+  const ownerStockAsLinked = await rest(
+    `stock_movements?select=id&shop_id=eq.${encodeURIComponent(owner.id)}&limit=1`,
+    linked.token,
+  )
+  const ownerStockRows = ownerStockAsLinked.ok ? await ownerStockAsLinked.json() : []
+  check(
+    'linked shop cannot read owner stock',
+    ownerStockAsLinked.ok && Array.isArray(ownerStockRows) && ownerStockRows.length === 0,
+    `status ${ownerStockAsLinked.status}, ${Array.isArray(ownerStockRows) ? ownerStockRows.length : 'n/a'} rows`,
+  )
+
   // --- Aucune écriture directe --------------------------------------------
   // The probe omits a required column on purpose: if RLS ever let it through,
   // PostgreSQL would still reject the row on NOT NULL (400) — nothing is stored.
@@ -213,6 +245,32 @@ async function main() {
         body: JSON.stringify([{ owner_id: owner.id, linked_id: owner.id, label: 'x' }]),
       }),
       'owner session created a link',
+    )
+    await probe(
+      'owner cannot write linked stock rows',
+      await rest('stock_movements', owner.token, {
+        method: 'POST',
+        body: JSON.stringify([{ id: randomUUID(), shop_id: linked.id }]),
+      }),
+      'owner session inserted a stock row into the linked shop',
+    )
+    await probe(
+      'linked shop cannot write owner stock rows',
+      await rest('stock_movements', linked.token, {
+        method: 'POST',
+        body: JSON.stringify([
+          {
+            id: randomUUID(),
+            shop_id: owner.id,
+            stock_id: 'stock1',
+            variant_id: randomUUID(),
+            delta_qty: -1,
+            kind: 'vente',
+            business_date: '2020-01-01',
+          },
+        ]),
+      }),
+      'linked session inserted a stock row into the owner shop',
     )
   }
 

@@ -71,7 +71,7 @@ Un employé vend dans un second magasin sur une **application séparée**, sans 
 1. La boutique liée **ne contient aucun prix d'achat** : pas de lignes `variants`, `sale_lines.cost_da` nul. C'est ce qui garantit qu'aucun coût ne peut fuir, même avec la clé `anon`.
 2. Le propriétaire **n'écrit jamais** dans la boutique liée : son onglet est en lecture seule, aucune policy d'écriture n'existe pour lui. C'est l'employé qui encaisse et corrige, dans sa propre application.
 3. Le projet Vercel « drahmi » (propriétaire) ne porte **jamais** `VITE_ROLE` ; le projet « drahmi-vendeur » ne porte **jamais** les identifiants du propriétaire.
-4. Sans `shop_links`, l'application du propriétaire est identique à avant : trois onglets.
+4. Sans `shop_links`, l'application du propriétaire est identique à avant : quatre onglets (Vendre, Journal, Bilans, Stock).
 
 **Mise en place (une fois) :**
 
@@ -108,19 +108,61 @@ Un employé vend dans un second magasin sur une **application séparée**, sans 
 
 **Bilan PDF de la boutique 2 :** Boutique 2 → Bilans → **Bilan PDF**. Généré sur le téléphone (canvas → PDF), hors ligne depuis le cache, FR/AR ; il contient les KPI, le détail mensuel (année) ou journalier, les classements, le nombre de ventes annulées exclues et l'heure de lecture des données. **Aucun prix d'achat, aucune Fayda** — cette boutique n'en stocke pas. Disponible uniquement si la fenêtre contient au moins une vente.
 
-**Repartir de zéro sur la boutique liée** (utile après des ventes de test) : sauvegarder d'abord (`select * from public.sales where shop_id = '<uid>'` et tables liées), puis supprimer uniquement ses ventes — les lignes et paiements suivent par cascade :
+**Repartir de zéro sur la boutique liée** (utile après des ventes de test) : sauvegarder d'abord (`select * from public.sales where shop_id = '<uid>'` et tables liées), puis supprimer uniquement ses ventes — les lignes et paiements suivent par cascade — **et son registre de stock**, qui n'a volontairement aucune clé étrangère vers les ventes :
 
 ```sql
 delete from public.sales where shop_id = '<uid vendeur>';
+delete from public.stock_movements where shop_id = '<uid vendeur>';
 ```
 
-Contrôler ensuite : `sales`, `sale_lines`, `sale_payments` de cette boutique à 0, les ventes du propriétaire inchangées, la ligne `shop_links` toujours présente (l'onglet reste). Le téléphone de l'employé n'a jamais reçu ces tickets s'ils ont été créés côté cloud ; sinon, il faut aussi les retirer localement en réinitialisant son application.
+Contrôler ensuite : `sales`, `sale_lines`, `sale_payments` et `stock_movements` de cette boutique à 0, les ventes et le stock du propriétaire inchangés, la ligne `shop_links` toujours présente (l'onglet reste). Le téléphone de l'employé n'a jamais reçu ces tickets s'ils ont été créés côté cloud ; sinon, il faut aussi les retirer localement en réinitialisant son application — sans quoi il rejouera ses propres lignes de stock à la prochaine synchronisation. Le propriétaire peut **Synchroniser** depuis Réglages, ou rouvrir l'onglet Stock, pour que son miroir oublie les lignes supprimées.
+
+## Stock partagé (deux réserves)
+
+Un seul stock, tenu dans l'application propriétaire, avec **deux réserves physiques** (`stock1` / `stock2`) que les deux boutiques partagent. Décision et raisons : [ADR 0011](./adr/0011-stock-deux-reserves.md).
+
+**Invariants à ne jamais casser :**
+
+1. `public.stock_movements` ne contient **aucune colonne monétaire** : ni prix, ni coût. C'est ce qui permet au propriétaire de lire les mouvements de la boutique liée sans faire fuiter un coût (même rôle `authenticated` pour les deux comptes).
+2. Le stock est un **registre de deltas signés**, jamais un compteur absolu : deux appareils hors ligne doivent additionner leurs ventes. Une ligne de vente impacte le stock avec `id = saleLineId` ; `active` passe à faux quand la vente cesse de compter.
+3. Une quantité à zéro ou « Non compté » **ne bloque jamais une vente**. Le stock n'entre ni dans la Caisse, ni dans la Fayda, ni dans les Bilans.
+4. Le vendeur n'affiche **aucune quantité** et n'écrit jamais chez le propriétaire : il enregistre seulement l'impact de ses propres ventes sous sa boutique, que le propriétaire lit par la policy additive.
+5. Le miroir `linkedStock` de l'IndexedDB propriétaire est un **cache en lecture seule**, jamais poussé dans l'outbox.
+
+**Mise en place :**
+
+1. Sauvegarde nocturne verte, puis appliquer `supabase/migrations/007_stock.sql` (additive, rejouable).
+2. Déployer l'application : au premier lancement, la base locale passe en **version 2** (nouvelles tables de stock) sans toucher aux lignes existantes. Faire un export JSON avant/après par précaution.
+3. **Déployer `drahmi-vendeur` dans la même fenêtre.** Une ancienne version du vendeur ne connaît pas la réserve choisie : ses ventes n'écrivent aucun impact et la quantité du propriétaire reste trop haute jusqu'au prochain comptage. Vérifier ensuite qu'une vente de la Boutique 2 fait baisser la bonne réserve.
+4. Compter deux ou trois articles depuis l'onglet Stock, vérifier une vente « Prendre de : Stock 2 », puis une vente côté vendeur et son apparition dans le stock du propriétaire.
+
+> Sans `007`, l'application locale continue de fonctionner et le registre reste en file d'attente. En revanche `fetchAll` renvoie `null` (une table manquante fait échouer la lecture complète) : un appareil **neuf** ne peut donc pas importer son snapshot cloud, et « Restaurer depuis le cloud » est indisponible. Appliquer la migration avant tout changement d'appareil.
+
+**Retour arrière :** l'onglet Stock disparaît avec le déploiement précédent ; les lignes `stock_movements` peuvent rester en base (inertes) ou être supprimées : `drop table public.stock_movements;`. Aucune vente, aucun paiement et aucun réglage n'est touché.
+
+**Repartir de zéro sur le stock :** supprimer les mouvements de la boutique propriétaire (les agents de vente n'écrivent pas dedans) :
+
+```sql
+delete from public.stock_movements where shop_id = '<uid propriétaire>';
+delete from public.stock_movements where shop_id = '<uid vendeur>';
+```
+
+L'application réaffiche alors tout en « Non compté » puis se resynchronise au prochain lancement ; le téléphone du propriétaire doit être synchronisé avant pour ne pas rejouer ses lignes locales.
+
+**Limites connues :**
+
+- Le miroir du stock de la boutique liée se rafraîchit à l'ouverture de l'onglet Stock, au retour du réseau et au retour au premier plan, avec un TTL de 2 minutes. Hors ligne, le propriétaire voit le dernier état connu (« Hors ligne — dernière mise à jour … »).
+- **Règle de comptage :** un inventaire enregistre la **quantité réellement comptée**, et l'application ignore tout mouvement antérieur à ce comptage. Une vente de la Boutique 2 faite avant le comptage mais synchronisée après ne décale donc plus le chiffre. La seule limite restante est l'ordre des horloges des deux téléphones : compter de préférence quand les deux appareils sont à jour (ou recompter après la synchro), et garder les deux iPhone à l'heure automatique.
+- Aucun décrément rétroactif : les ventes antérieures à la version Stock n'ont pas de mouvement. Un rétablissement de vente n'écrit rien s'il n'y a pas de mouvement d'origine.
+- Passer une taille de « En stock » à « Sur Commande » (ou supprimer le modèle) retire sa quantité des totaux de stock sans écrire de mouvement : la taille n'est plus suivie, mais ses mouvements restent en base et réapparaissent si elle repasse en « En stock ». À faire en connaissance de cause.
+- Les mouvements sont immuables côté application : une erreur se corrige par un nouvel inventaire, jamais par une suppression.
+- Le miroir lit au plus 50 000 lignes du registre lié (des décennies de ventes). Au-delà, il faudra afficher une bannière « tronqué » plutôt que de couper en silence.
 
 ## Synchronisation (les deux applications)
 
 La file d'envoi (outbox) est vidée, **sans action de l'opérateur**, dans ces cas :
 
-- après chaque écriture (vente, paiement, sortie, produit) — une file qui vient de grossir est poussée immédiatement, même dans la fenêtre de 15 s ;
+- après chaque écriture (vente, paiement, sortie, produit, mouvement de stock) — une file qui vient de grossir est poussée immédiatement, même dans la fenêtre de 15 s ;
 - au retour au premier plan et au retour du réseau (`online`) ;
 - après chaque déverrouillage ;
 - **repise automatique toutes les 15 s** tant qu'il reste des lignes en attente (échec, réseau mort), tant que l'app est ouverte ;
@@ -170,7 +212,8 @@ node scripts/hash-pin.mjs <6 chiffres>
   téléphone du propriétaire.
 - Pas de PITR base (plan gratuit) : la sauvegarde JSON nocturne est la protection.
 - L'échange de taille trace l'événement par une note de vente, pas par une table
-  d'audit complète.
+  d'audit complète ; l'impact de stock, lui, suit la ligne et change de variante.
+- **Stock :** le registre est hors argent ; une cellule comptée vaut « quantité comptée + mouvements plus récents que ce comptage » (aucun compteur stocké). Le miroir du stock de la boutique liée a un TTL de 2 min et reste périmé hors ligne ; l'inventaire reste juste parce qu'il est absolu, seul l'écart affiché avant validation peut être périmé.
 - Le branch protection GitHub est indisponible sur un dépôt privé gratuit ; la CI
   et la revue de code sont les garde-fous.
 - **Boutique liée :** l'employé n'a **aucun total** (ni jour, ni mois), aucune Fayda, aucun Prix

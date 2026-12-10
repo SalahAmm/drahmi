@@ -12,9 +12,12 @@ import * as repo from '@/data/repo'
 import type { Snapshot } from '@/data/repo'
 import { DEFAULT_SETTINGS } from '@/data/seed'
 import { ensureSeeded, mergeCatalogue } from '@/data/seed-runner'
+import { loadLinkedStock, syncLinkedStock } from '@/data/stock-link'
 import { syncVendeurCatalogue } from '@/data/vendeur-catalogue'
 import { categoriesAreDefault } from '@/domain/categories'
 import { isVendeur } from '@/lib/role'
+import { clearStockSource } from '@/lib/stock-source'
+import { useLinkedShopStore } from '@/state/linked-shop'
 import type {
   Closing,
   Movement,
@@ -27,6 +30,8 @@ import type {
   Sale,
   SaleLine,
   Settings,
+  StockId,
+  StockMovement,
   Variant,
 } from '@/domain/types'
 
@@ -130,6 +135,9 @@ function canAutoImportRemote(snapshot: Snapshot): boolean {
   return (
     snapshot.outboxPending === 0 &&
     snapshot.sales.length === 0 &&
+    // A local stock ledger would be wiped by an import that replaces the whole
+    // database: treat it as local data, exactly like a sale.
+    snapshot.stockMovements.length === 0 &&
     // `remoteImportedAt` is stamped on every imported snapshot: a device that
     // already pulled once must never pull again just because the cloud settings
     // still look untouched (e.g. a shop that kept every default).
@@ -182,6 +190,31 @@ function applyRemoteSnapshot(remote: RemoteSnapshot): Promise<void> {
  */
 export type AuthNotice = 'network' | 'changed'
 
+/** What `countStock` needs: the quantity really on the shelf of one reserve. */
+export interface CountStockInput {
+  variantId: string
+  stockId: StockId
+  countedQty: number
+  note?: string | null
+}
+
+/** What `receiveStock` needs: a positive quantity entering one reserve. */
+export interface ReceiveStockInput {
+  variantId: string
+  stockId: StockId
+  qty: number
+  note?: string | null
+}
+
+/** What `moveStock` needs: a positive quantity leaving one reserve for the other. */
+export interface MoveStockInput {
+  variantId: string
+  fromStockId: StockId
+  toStockId: StockId
+  qty: number
+  note?: string | null
+}
+
 export interface AppState {
   ready: boolean
   loadError: string | null
@@ -193,6 +226,15 @@ export interface AppState {
   payments: Payment[]
   movements: Movement[]
   closings: Closing[]
+  /** The device's own stock ledger. Quantities are the sum of these rows. */
+  stockMovements: StockMovement[]
+  /**
+   * Read-only mirror of the linked shop's ledger. Derived cache: never queued,
+   * never written back to that shop and never part of a backup.
+   */
+  linkedStock: StockMovement[]
+  /** ISO timestamp of the last mirror refresh; null while never synced. */
+  stockSyncedAt: string | null
   outboxPending: number
   /** ISO timestamp of the last row the cloud acknowledged, if any. */
   lastSyncedAt: string | null
@@ -244,7 +286,10 @@ export interface AppState {
   setLineCost: (lineId: string, costDa: number | null) => Promise<void>
   updateLine: (
     lineId: string,
-    patch: Partial<Pick<SaleLine, 'sizeLabel' | 'unitPriceDa' | 'costDa' | 'qty' | 'discountDa'>>,
+    patch: Partial<
+      Pick<SaleLine, 'sizeLabel' | 'unitPriceDa' | 'costDa' | 'qty' | 'discountDa' | 'variantId'>
+    >,
+    options?: repo.UpdateLineOptions,
   ) => Promise<void>
   closeDay: (input: {
     businessDate: string
@@ -254,6 +299,20 @@ export interface AppState {
   }) => Promise<void>
   saveProduct: (product: Product, variants: Variant[]) => Promise<void>
   deleteProduct: (productId: string) => Promise<void>
+  /** Counts a reserve: records the gap between the shelf and the ledger. */
+  countStock: (input: CountStockInput) => Promise<StockMovement>
+  /** Receives goods into a reserve; the first entry on a cell counts it. */
+  receiveStock: (input: ReceiveStockInput) => Promise<StockMovement>
+  /** Moves pieces between both reserves; both cells must be counted. */
+  moveStock: (input: MoveStockInput) => Promise<StockMovement>
+  /**
+   * Refreshes the read-only mirror of the linked shop's stock.
+   *
+   * Local-first: the screen renders the current mirror and calls this after the
+   * first paint. It never throws, and the employee's app never mirrors anything
+   * (the shared stock belongs to the owner).
+   */
+  syncStock: (options?: { force?: boolean }) => Promise<void>
   syncNow: () => Promise<void>
   /**
    * Pushes a pending queue immediately, ignoring the auto-sync cooldown. Wired
@@ -278,6 +337,8 @@ export const selectAuthNotice = (state: AppState): AuthNotice | null => state.au
 export const useAppStore = create<AppState>()((set, get) => {
   const reload = async (): Promise<Snapshot> => {
     const snapshot = await repo.loadSnapshot()
+    // `linkedStock` is not part of the snapshot (it is a derived mirror, not a
+    // cloud table): the shallow `set` keeps the current mirror in place.
     set(snapshot)
     return snapshot
   }
@@ -483,6 +544,8 @@ export const useAppStore = create<AppState>()((set, get) => {
                 // device here keeps the first online unlock consistent with `init`.
                 await mergeCatalogue()
                 await reload()
+                // The import replaced every table, the linked-shop mirror included.
+                set({ linkedStock: [], stockSyncedAt: null })
               } else {
                 // An empty cloud is still an answer: stamp it so a catalogue-only
                 // shop does not pull all eight tables again on every unlock.
@@ -528,6 +591,9 @@ export const useAppStore = create<AppState>()((set, get) => {
     payments: [],
     movements: [],
     closings: [],
+    stockMovements: [],
+    linkedStock: [],
+    stockSyncedAt: null,
     outboxPending: 0,
     lastSyncedAt: null,
     syncError: null,
@@ -582,8 +648,13 @@ export const useAppStore = create<AppState>()((set, get) => {
         if ((await mergeCatalogue()) > 0) {
           snapshot = await repo.loadSnapshot()
         }
+        // The linked-shop mirror is a cache, not part of the snapshot: load it
+        // so the Stock screen can render the last known quantities before any
+        // network round-trip (local-first).
+        const linkedStock = await loadLinkedStock()
         set({
           ...snapshot,
+          linkedStock,
           ready: true,
           loadError: null,
           unlocked: localStorage.getItem(SESSION_KEY) === '1',
@@ -769,8 +840,13 @@ export const useAppStore = create<AppState>()((set, get) => {
       await get().refresh()
     },
 
-    updateLine: async (lineId, patch) => {
-      await repo.updateLine(lineId, patch)
+    updateLine: async (lineId, patch, options) => {
+      // The repo dates any stock impact it creates with today's business day:
+      // give it the shop's day boundary without making the UI pass it.
+      await repo.updateLine(lineId, patch, {
+        dayStartHour: get().settings.dayStartHour,
+        ...options,
+      })
       await get().refresh()
     },
 
@@ -787,6 +863,40 @@ export const useAppStore = create<AppState>()((set, get) => {
     deleteProduct: async (productId) => {
       await repo.deleteProduct(productId)
       await get().refresh()
+    },
+
+    countStock: async (input) => {
+      const movement = await repo.countStock(input, get().settings)
+      await get().refresh()
+      return movement
+    },
+
+    receiveStock: async (input) => {
+      const movement = await repo.receiveStock(input, get().settings)
+      await get().refresh()
+      return movement
+    },
+
+    moveStock: async (input) => {
+      const movement = await repo.moveStock(input, get().settings)
+      await get().refresh()
+      return movement
+    },
+
+    syncStock: async (options) => {
+      // The employee's app never owns the shared stock, and the owner has no
+      // mirror to read when no shop is linked: both are silent no-ops.
+      if (isVendeur()) return
+      const linkedId = useLinkedShopStore.getState().link?.id
+      if (!linkedId) return
+      try {
+        if ((await syncLinkedStock(linkedId, options)) !== 'updated') return
+        const linkedStock = await loadLinkedStock()
+        set({ linkedStock, stockSyncedAt: new Date().toISOString() })
+      } catch {
+        // A cache refresh must never surface an error: the screen keeps the
+        // last mirror and the next call retries.
+      }
     },
 
     syncNow: async () => {
@@ -850,6 +960,9 @@ export const useAppStore = create<AppState>()((set, get) => {
         // everything else. The caller (UI) must have asked for confirmation.
         await applyRemoteSnapshot(remote)
         await reload()
+        // A cloud restore rebuilds every local table: the linked-shop mirror is
+        // derived data and will be fetched again.
+        set({ linkedStock: [], stockSyncedAt: null })
         return true
       } catch (error) {
         set({ syncError: errorMessage(error, 'Restauration impossible') })
@@ -862,13 +975,18 @@ export const useAppStore = create<AppState>()((set, get) => {
     importBackup: async (raw) => {
       await repo.importBackup(raw)
       await get().refresh()
+      // The restore replaced the whole database, `linkedStock` included: the
+      // mirror is derived data and must be fetched again.
+      set({ linkedStock: [], stockSyncedAt: null })
     },
     resetData: async () => {
       await repo.resetEverything(get().settings)
       // A destructive reset drops device-trusted auth material: the next
       // unlock must be confirmed online before offline unlock is available.
       clearPinVerifier()
+      clearStockSource()
       await get().refresh()
+      set({ linkedStock: [], stockSyncedAt: null })
     },
   }
 })

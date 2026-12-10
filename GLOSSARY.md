@@ -72,6 +72,32 @@ La boutique d'un second magasin rattachée à un propriétaire. Elle partage la 
 **Vendeur** :
 L'employé qui tient une **Boutique liée**. Il vend, reçoit des **Avances** et laisse des **Restes** ; il ne voit ni **Fayda**, ni **Prix d'achat**, ni **Caisse**, ni **Bilans**. Le propriétaire lit ses **Ventes** en lecture seule.
 
+## Le stock
+
+**Stock** :
+La marchandise finie disponible à la vente, suivie par **réserve** et par **Taille (variant)**, en pièces entières. Il vit dans l'application propriétaire et couvre les deux boutiques : les deux magasins puisent dans les deux réserves. Le stock ne contient jamais de montant.
+
+**Stock 1 / Stock 2** :
+Les deux réserves physiques de la boutique. Elles sont fixes : « Stock 1 » et « Stock 2 ». Une vente précise toujours de quelle réserve sort l'article.
+
+**Prendre de** :
+Le choix, au moment de la vente, de la réserve d'où sort la marchandise. Défaut : Stock 1 pour le propriétaire, Stock 2 pour le vendeur ; le dernier choix reste mémorisé sur l'appareil.
+
+**Mouvement de stock** :
+Une écriture signée du registre de stock. Quatre natures : **Vente** (négative), **Réception** (positive), **Inventaire** (quantité absolue comptée) et **Transfert** (négatif sur la réserve d'origine, positif sur la destination). Un mouvement ne se supprime jamais ; une erreur se corrige par un nouvel inventaire.
+
+**Réception** :
+Une entrée de marchandise dans une réserve : livraison du fournisseur, retour d'un client, réassort.
+
+**Inventaire** :
+Le comptage réel d'un article dans une réserve. L'inventaire enregistre **la quantité comptée elle-même**, pas un écart : tout ce qui a bougé avant lui est déjà dans ce nombre, donc seuls les mouvements **plus récents** s'y ajoutent. Cela marque la cellule comme **Comptée**. Tant qu'un article n'a pas été compté, il est affiché **« Non compté »**.
+
+**Rupture** :
+Une quantité de stock à zéro ou en dessous après comptage. Elle s'affiche sans bloquer la vente. Le cramoisi n'est pas employé pour le stock : c'est une quantité, pas de l'argent perdu.
+
+**Transfert** :
+Le déplacement de pièces d'une réserve vers l'autre, sans vente ni dépense. Il exige que les deux réserves de l'article soient comptées.
+
 ## Termes évités
 
 - Ne pas dire « profit », « bénéfice » ni « marge » : le terme du domaine est **Fayda**.
@@ -80,3 +106,4 @@ L'employé qui tient une **Boutique liée**. Il vend, reçoit des **Avances** et
 - Ne pas appeler « famille » une **Catégorie** : le champ `Product.family` porte bien l'identifiant de la **Catégorie**, mais le terme affiché et documenté est **Catégorie**.
 - Ne pas dire « acompte » : le terme du domaine est **Avance**.
 - Ne pas dire « commande » pour une **Vente** : une **Vente** est conclue, une commande peut encore être **Sur Commande**.
+- Ne pas confondre **Stock** et **Catalogue** : le Catalogue porte les modèles, les tailles et les prix ; le Stock porte les pièces disponibles par réserve. Ne pas dire « stock » pour parler d'une rupture de prix ou d'un modèle absent du catalogue.

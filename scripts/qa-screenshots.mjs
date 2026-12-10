@@ -187,7 +187,7 @@ async function downloadReportPdf(page, filename) {
 }
 
 async function runPass(browser, options) {
-  const { width, height, theme, lang = 'fr', canonical } = options
+  const { width, height, theme, lang = 'fr', canonical, demo = true } = options
   const context = await browser.newContext({
     viewport: { width, height },
     deviceScaleFactor: 2,
@@ -198,7 +198,7 @@ async function runPass(browser, options) {
   const page = await context.newPage()
   const suffix = canonical ? '' : `-${width}`
 
-  await page.goto(`${BASE}/?preview=1&demo=1`, { waitUntil: 'domcontentloaded' })
+  await page.goto(`${BASE}/?preview=1${demo ? '&demo=1' : ''}`, { waitUntil: 'domcontentloaded' })
   await page.getByText('Entrez votre code').waitFor({ timeout: 20_000 })
 
   if (canonical) {
@@ -225,6 +225,20 @@ async function runPass(browser, options) {
     await shot(page, `11-bilans-overview-${width}`)
     await measure(page, `bilans-${width}`)
     await page.evaluate(() => window.scrollTo(0, 0))
+
+    // Stock is a dock tab, not a route: reach it the way the operator does.
+    await page.getByRole('button', { name: 'Stock', exact: true }).click()
+    await page.waitForTimeout(900)
+    await shot(page, `20-stock-${width}`)
+    await measure(page, `stock-${width}`)
+    if (!demo) {
+      // A device that never counted: the empty state must be the first thing
+      // the owner sees, never a grid of invented zeros.
+      const empty = page.locator('[data-stock-empty]')
+      results.push({ label: 'stock-empty-visible', height: (await empty.count()) > 0 ? 1 : 0 })
+      await shot(page, '20d-stock-empty')
+      await page.evaluate(() => window.scrollTo(0, 0))
+    }
   }
 
   if (canonical && theme === 'light') {
@@ -346,6 +360,26 @@ async function runPass(browser, options) {
     await page.keyboard.press('Escape')
     await page.waitForTimeout(5200)
 
+    // Stock: both reserves, then the item sheet with its numeric panel. Reached
+    // from the dock while no overlay is open (the settings panel comes later).
+    await page.getByRole('button', { name: 'Stock', exact: true }).click()
+    await page.waitForTimeout(900)
+    await shot(page, '20-stock-light')
+    await measure(page, 'stock-390-light')
+    // The reserve tabs carry a piece count in their accessible name
+    // (« Stock 2 21 »), so the match is a prefix, not an exact label.
+    await page.getByRole('button', { name: /^Stock 2/ }).click()
+    await page.waitForTimeout(600)
+    await shot(page, '20b-stock-reserve2')
+    const stockChip = page.locator('[data-stock-row] button').first()
+    if ((await stockChip.count()) > 0) {
+      await stockChip.click()
+      await page.waitForTimeout(700)
+      await shot(page, '20c-stock-item-sheet')
+      await page.getByRole('button', { name: 'Fermer', exact: true }).first().click()
+      await page.waitForTimeout(400)
+    }
+
     // Free-sale purchase price: presets plus a custom numpad entry. The sale
     // price is typed first so the sheet shows a realistic positive margin.
     await page.getByRole('button', { name: 'Vendre', exact: true }).click()
@@ -424,6 +458,13 @@ async function runPass(browser, options) {
     await shot(page, '12c-bilan-ventes-dark')
     await page.keyboard.press('Escape')
     await page.waitForTimeout(400)
+
+    // Stock in the dark theme: the same screen, no invented fade or grid.
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await page.getByRole('button', { name: 'Stock', exact: true }).click()
+    await page.waitForTimeout(900)
+    await shot(page, '20-stock-dark')
+    await measure(page, 'stock-390-dark')
   }
 
   if (canonical && theme === 'light' && lang === 'fr') {
@@ -464,6 +505,10 @@ async function runPass(browser, options) {
     await page.getByRole('button', { name: 'إغلاق', exact: true }).first().click()
     await page.waitForTimeout(400)
     await page.evaluate(() => window.scrollTo(0, 0))
+    await page.getByRole('button', { name: 'المخزون', exact: true }).click()
+    await page.waitForTimeout(900)
+    await shot(page, '20-stock-ar')
+    await measure(page, 'stock-390-ar')
     await page.getByRole('button', { name: 'البيع', exact: true }).click()
     await page.waitForTimeout(500)
     await openProduct(page, 'فيتاليتي')
@@ -512,6 +557,15 @@ async function main() {
     await runPass(browser, { width: 390, height: 844, theme: 'dark', canonical: true })
     await runPass(browser, { width: 375, height: 812, theme: 'light', canonical: false })
     await runPass(browser, { width: 430, height: 932, theme: 'light', canonical: false })
+    // A device that never ran an inventory: the Stock screen must show its
+    // empty state, not a catalogue of invented zeros.
+    await runPass(browser, {
+      width: 390,
+      height: 844,
+      theme: 'light',
+      canonical: false,
+      demo: false,
+    })
 
     await browser.close()
 
@@ -520,6 +574,7 @@ async function main() {
         row.overflowX > 0 ||
         row.clippedHeadings > 0 ||
         (row.label === 'vendu-button' && row.height < 56) ||
+        (row.label === 'stock-empty-visible' && row.height < 1) ||
         (String(row.label).startsWith('pdf-') &&
           (row.bytes < 20_000 ||
             row.header !== '%PDF-' ||

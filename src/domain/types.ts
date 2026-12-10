@@ -197,6 +197,60 @@ export interface OutboxItem {
   syncedAt: string | null
 }
 
+/**
+ * The two physical reserves. They are fixed on purpose: the shop has exactly
+ * two places where merchandise sits, and both boutiques draw from both. A sale
+ * always names the reserve the goods came out of.
+ */
+export type StockId = 'stock1' | 'stock2'
+
+/**
+ * What a ledger row means: a sale took goods out (`vente`, negative), a
+ * delivery put them in (`reception`), an inventory reconciled the count
+ * (`inventaire`, the delta between counted and displayed) or a transfer moved
+ * them to the other reserve (`transfert`, negative on the source).
+ */
+export type StockMovementKind = 'vente' | 'reception' | 'inventaire' | 'transfert'
+
+/**
+ * One row of the stock ledger. Quantities are derived from the sum of the
+ * rows, never from a stored balance: two devices can sell offline and the
+ * deltas add up instead of overwriting each other.
+ *
+ * No amount, cost or price ever lives here — the stock is not money.
+ */
+export interface StockMovement {
+  /**
+   * A sale impact reuses the sale line id (`saleLineId`), which makes the write
+   * deterministic and idempotent: retrying or coalescing an outbox push can
+   * never double-count. A manual row uses a random uuid.
+   */
+  id: string
+  stockId: StockId
+  variantId: string
+  /**
+   * Signed integer for a real movement (a sale is negative, a reception
+   * positive, a transfer negative on its source). For `inventaire` this field
+   * carries the **absolute quantity counted on the shelf**, never a delta: the
+   * reader (`cellQtyOf`) ignores every row older than the count.
+   */
+  deltaQty: number
+  kind: StockMovementKind
+  /**
+   * Sale impacts flip to false when the sale stops counting (refund or
+   * data-entry deletion) and back to true when it is restored. Manual rows
+   * stay true forever.
+   */
+  active: boolean
+  saleId: string | null
+  saleLineId: string | null
+  /** Destination of a `transfert`; null for every other kind. */
+  toStockId: StockId | null
+  note: string | null
+  createdAt: string
+  businessDate: string
+}
+
 export interface SaleView {
   sale: Sale
   lines: SaleLine[]
@@ -226,6 +280,13 @@ export interface NewSaleLineInput {
   qty: number
   /** Category snapshot, resolved from the product at sale time. */
   categoryId: string
+  /**
+   * Reserve the goods come out of. Present for a catalogue line whose variant
+   * is `availability: 'stock'`; null/absent for a free sale, a `Sur Commande`
+   * line and a legacy caller. Its presence is the single signal that the line
+   * consumes stock — the repository never guesses.
+   */
+  stockId?: StockId | null
 }
 
 export interface NewSaleInput {

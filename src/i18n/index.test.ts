@@ -52,4 +52,50 @@ describe('i18n', () => {
     expect(translate('fr', 'journal.deleteSale')).toBe('Supprimer la vente')
     expect(translate('ar', 'journal.deleteSale')).toBe('حذف البيع')
   })
+
+  it('has the shared-stock copy in both languages', () => {
+    // The dock and the screen speak the merchant's words, not "inventory".
+    expect(translate('fr', 'nav.stock')).toBe('Stock')
+    expect(translate('ar', 'nav.stock')).toBe('المخزون')
+    expect(translate('fr', 'stock.title')).toBe('Stock')
+    expect(translate('fr', 'stock.tab1')).toBe('Stock 1')
+    expect(translate('fr', 'stock.tab2')).toBe('Stock 2')
+    expect(translate('ar', 'stock.rupture')).toBe('نفد')
+    expect(translate('fr', 'stock.rupture')).toBe('Rupture')
+    expect(translate('ar', 'stock.notCounted')).toBe('غير محسوب')
+    expect(translate('fr', 'stock.notCounted')).toBe('Non compté')
+
+    // Both counters share the same reserve vocabulary and the same sentences.
+    expect(translate('fr', 'stock.source')).toBe('Prendre de')
+    expect(translate('ar', 'stock.source')).toBe('من')
+    expect(translate('fr', 'stock.saleFrom', { stock: 'Stock 2' })).toBe('Pris de Stock 2')
+    expect(translate('ar', 'stock.saleFrom', { stock: 'المخزن 2' })).toBe('من المخزن 2')
+    // A transfer read from its destination names the reserve it came from.
+    expect(translate('fr', 'stock.moveFrom', { stock: 'Stock 2' })).toBe('Depuis Stock 2')
+    expect(translate('ar', 'stock.moveFrom', { stock: 'المخزن 2' })).toBe('من المخزن 2')
+    // The hero number sits right above this caption: the label is the bare unit,
+    // singular or plural, so the number is never repeated or lost.
+    expect(translate('fr', 'stock.pieces')).toBe('pièces')
+    expect(translate('fr', 'stock.pieceOne')).toBe('pièce')
+    expect(translate('ar', 'stock.pieces')).toBe('قطعة')
+    expect(translate('ar', 'stock.pieceOne')).toBe('قطعة')
+    // Sentences that embed a count really interpolate it.
+    expect(translate('fr', 'stock.toCount', { n: '3' })).toBe('3 à compter')
+    expect(translate('ar', 'stock.toCount', { n: '3' })).toBe('3 بحاجة إلى جرد')
+    expect(translate('fr', 'sell.inStock', { n: 3 })).toBe('3 en stock')
+    expect(translate('ar', 'sell.inStock', { n: 3 })).toBe('3 في المخزون')
+    expect(translate('fr', 'sell.inStockOne')).toBe('En stock')
+
+    // The Arabic stock screen is fully Arabic: no leftover Latin sentence.
+    for (const key of [
+      'stock.title',
+      'stock.rupture',
+      'stock.notCounted',
+      'stock.emptyTitle',
+      'stock.emptyBody',
+      'stock.moveNeedsCount',
+    ] as const) {
+      expect(translate('ar', key)).not.toMatch(/[A-Za-z]/)
+    }
+  })
 })

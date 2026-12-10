@@ -1,5 +1,6 @@
 import { businessDateOf } from '@/domain/dates'
 import { buildSaleViews, canVoidSale } from '@/domain/metrics'
+import { isCounted } from '@/domain/stock'
 import type {
   Closing,
   Movement,
@@ -11,11 +12,14 @@ import type {
   Sale,
   SaleLine,
   Settings,
+  StockId,
+  StockMovement,
   Variant,
 } from '@/domain/types'
 import { isVendeur } from '@/lib/role'
 
 import { getDb, SETTINGS_KEY } from './db'
+import { monotonicIso } from './clock'
 import { outboxItem } from './outbox'
 import { DEFAULT_SETTINGS } from './seed'
 import { seedCatalog } from './seed-runner'
@@ -29,6 +33,8 @@ export interface Snapshot {
   payments: Payment[]
   movements: Movement[]
   closings: Closing[]
+  /** The device's own stock ledger. The linked-shop mirror is not part of it. */
+  stockMovements: StockMovement[]
   outboxPending: number
   /** ISO timestamp of the last outbox row accepted by the cloud, if any. */
   lastSyncedAt: string | null
@@ -45,18 +51,29 @@ export interface ImportBackupOptions {
 
 export async function loadSnapshot(): Promise<Snapshot> {
   const db = await getDb()
-  const [settings, products, variants, sales, lines, payments, movements, closings, outbox] =
-    await Promise.all([
-      db.get('settings', SETTINGS_KEY),
-      db.getAll('products'),
-      db.getAll('variants'),
-      db.getAll('sales'),
-      db.getAll('lines'),
-      db.getAll('payments'),
-      db.getAll('movements'),
-      db.getAll('closings'),
-      db.getAll('outbox'),
-    ])
+  const [
+    settings,
+    products,
+    variants,
+    sales,
+    lines,
+    payments,
+    movements,
+    closings,
+    stockMovements,
+    outbox,
+  ] = await Promise.all([
+    db.get('settings', SETTINGS_KEY),
+    db.getAll('products'),
+    db.getAll('variants'),
+    db.getAll('sales'),
+    db.getAll('lines'),
+    db.getAll('payments'),
+    db.getAll('movements'),
+    db.getAll('closings'),
+    db.getAll('stockMovements'),
+    db.getAll('outbox'),
+  ])
 
   return {
     settings: settings ?? DEFAULT_SETTINGS,
@@ -67,6 +84,7 @@ export async function loadSnapshot(): Promise<Snapshot> {
     payments,
     movements,
     closings,
+    stockMovements,
     outboxPending: outbox.filter((item) => item.syncedAt == null).length,
     lastSyncedAt: outbox.reduce<string | null>(
       (latest, item) =>
@@ -126,7 +144,33 @@ export async function createSale(input: NewSaleInput, settings: Settings): Promi
     })
   }
 
-  const tx = db.transaction(['sales', 'lines', 'payments', 'outbox'], 'readwrite')
+  // The seller picked which reserve the goods come out of; a line without a
+  // source (free sale, `Sur Commande`, legacy caller) consumes no stock.
+  // The movement id is the line id: deterministic, idempotent, immune to
+  // outbox coalescing and retries.
+  const stockMovements: StockMovement[] = []
+  for (const [index, line] of lines.entries()) {
+    const stockId = input.lines[index]?.stockId ?? null
+    if (!stockId || !line.variantId) continue
+    stockMovements.push({
+      id: line.id,
+      stockId,
+      variantId: line.variantId,
+      deltaQty: -line.qty,
+      kind: 'vente',
+      active: true,
+      saleId,
+      saleLineId: line.id,
+      toStockId: null,
+      note: null,
+      // Strictly increasing on this device: the ledger orders a count against
+      // the sales it supersedes by `createdAt`.
+      createdAt: monotonicIso(),
+      businessDate,
+    })
+  }
+
+  const tx = db.transaction(['sales', 'lines', 'payments', 'stockMovements', 'outbox'], 'readwrite')
   tx.objectStore('sales').put(sale)
   tx.objectStore('outbox').put(outboxItem('sale', saleId, 'upsert', sale))
   for (const line of lines) {
@@ -136,6 +180,10 @@ export async function createSale(input: NewSaleInput, settings: Settings): Promi
   for (const payment of payments) {
     tx.objectStore('payments').put(payment)
     tx.objectStore('outbox').put(outboxItem('payment', payment.id, 'upsert', payment))
+  }
+  for (const movement of stockMovements) {
+    tx.objectStore('stockMovements').put(movement)
+    tx.objectStore('outbox').put(outboxItem('stock_movement', movement.id, 'upsert', movement))
   }
   await tx.done
   return saleId
@@ -203,9 +251,22 @@ export async function cancelSale(
   const now = new Date()
   const iso = now.toISOString()
   const businessDate = businessDateOf(now, settings.dayStartHour)
-  const tx = db.transaction(['sales', 'movements', 'outbox'], 'readwrite')
+  const tx = db.transaction(
+    ['sales', 'lines', 'movements', 'stockMovements', 'outbox'],
+    'readwrite',
+  )
   const sale = await tx.objectStore('sales').get(saleId)
   if (!sale) throw new Error('Vente introuvable')
+  // A deleted-by-mistake sale has its payments out of the drawer: refunding it
+  // directly would write a cash outflow that was never counted. The clean path
+  // is "restore, then refund". A refunded sale must not be refunded twice.
+  if (sale.canceledAt != null) {
+    throw new Error(
+      sale.cancelKind === 'mistake'
+        ? 'Rétablissez la vente avant de la rembourser'
+        : 'Vente déjà annulée',
+    )
+  }
 
   const canceled: Sale = {
     ...sale,
@@ -218,6 +279,20 @@ export async function cancelSale(
   }
   tx.objectStore('sales').put(canceled)
   tx.objectStore('outbox').put(outboxItem('sale', saleId, 'upsert', canceled))
+
+  // A live sale puts its goods back on the shelf. A mistake-voided sale has
+  // already been restored to stock by `voidMistakenSale`, so only the live
+  // transition moves the ledger.
+  if (sale.canceledAt == null) {
+    const saleLines = await tx.objectStore('lines').index('by-sale').getAll(saleId)
+    for (const line of saleLines) {
+      const movement = await tx.objectStore('stockMovements').get(line.id)
+      if (!movement) continue
+      const restored: StockMovement = { ...movement, active: false }
+      tx.objectStore('stockMovements').put(restored)
+      tx.objectStore('outbox').put(outboxItem('stock_movement', restored.id, 'upsert', restored))
+    }
+  }
 
   if (refundDa > 0) {
     const movement: Movement = {
@@ -250,7 +325,7 @@ export async function cancelSale(
  */
 export async function voidMistakenSale(saleId: string): Promise<void> {
   const db = await getDb()
-  const tx = db.transaction(['sales', 'lines', 'payments', 'outbox'], 'readwrite')
+  const tx = db.transaction(['sales', 'lines', 'payments', 'stockMovements', 'outbox'], 'readwrite')
   const sale = await tx.objectStore('sales').get(saleId)
   if (!sale) throw new Error('Vente introuvable')
   if (sale.canceledAt != null) throw new Error('Vente déjà annulée')
@@ -272,13 +347,24 @@ export async function voidMistakenSale(saleId: string): Promise<void> {
   }
   tx.objectStore('sales').put(voided)
   tx.objectStore('outbox').put(outboxItem('sale', saleId, 'upsert', voided))
+
+  // The goods come back to the reserve they left: the sale stops counting, so
+  // its stock impact stops counting too.
+  for (const line of saleLines) {
+    const movement = await tx.objectStore('stockMovements').get(line.id)
+    if (!movement) continue
+    const restored: StockMovement = { ...movement, active: false }
+    tx.objectStore('stockMovements').put(restored)
+    tx.objectStore('outbox').put(outboxItem('stock_movement', restored.id, 'upsert', restored))
+  }
+
   await tx.done
 }
 
-/** Puts a sale deleted by mistake back into the totals and the drawer. */
+/** Puts a sale deleted by mistake back into the totals, the drawer and the stock. */
 export async function restoreVoidedSale(saleId: string): Promise<void> {
   const db = await getDb()
-  const tx = db.transaction(['sales', 'outbox'], 'readwrite')
+  const tx = db.transaction(['sales', 'lines', 'variants', 'stockMovements', 'outbox'], 'readwrite')
   const sale = await tx.objectStore('sales').get(saleId)
   if (!sale) throw new Error('Vente introuvable')
   if (sale.cancelKind !== 'mistake') {
@@ -294,6 +380,26 @@ export async function restoreVoidedSale(saleId: string): Promise<void> {
   }
   tx.objectStore('sales').put(restored)
   tx.objectStore('outbox').put(outboxItem('sale', saleId, 'upsert', restored))
+
+  // Legacy sales (recorded before the stock feature) have no movement: nothing
+  // is invented for them. A line exchanged to a `Sur Commande` size keeps its
+  // impact inactive even once the sale counts again — only a `stock` size
+  // consumes pieces.
+  const saleLines = await tx.objectStore('lines').index('by-sale').getAll(saleId)
+  for (const line of saleLines) {
+    const movement = await tx.objectStore('stockMovements').get(line.id)
+    if (!movement) continue
+    const variantId = line.variantId ?? movement.variantId
+    const variant = variantId ? await tx.objectStore('variants').get(variantId) : undefined
+    const active: StockMovement = {
+      ...movement,
+      variantId,
+      active: variant?.availability === 'stock',
+    }
+    tx.objectStore('stockMovements').put(active)
+    tx.objectStore('outbox').put(outboxItem('stock_movement', active.id, 'upsert', active))
+  }
+
   await tx.done
 }
 
@@ -319,18 +425,232 @@ export async function setLineCost(lineId: string, costDa: number | null): Promis
   await tx.done
 }
 
+/**
+ * Fields an operator may correct on a sold line. `variantId` is part of the
+ * patch because a size exchange must move the stock impact to the new size —
+ * rewriting `sizeLabel` alone would leave the line pointing at the old variant.
+ */
+export type LinePatch = Partial<
+  Pick<SaleLine, 'sizeLabel' | 'unitPriceDa' | 'costDa' | 'qty' | 'discountDa' | 'variantId'>
+>
+
+export interface UpdateLineOptions {
+  /**
+   * Reserve the goods come out of. Only used when the line had no stock impact
+   * yet (a `Sur Commande` line exchanged for a stock size); an existing impact
+   * keeps its original reserve.
+   */
+  stockId?: StockId | null
+  /**
+   * The shop's day boundary, so an impact created by an exchange today is dated
+   * with today's business day and not the sale's original one. Defaults to 0.
+   */
+  dayStartHour?: number
+}
+
 export async function updateLine(
   lineId: string,
-  patch: Partial<Pick<SaleLine, 'sizeLabel' | 'unitPriceDa' | 'costDa' | 'qty' | 'discountDa'>>,
+  patch: LinePatch,
+  options: UpdateLineOptions = {},
 ): Promise<void> {
   const db = await getDb()
-  const tx = db.transaction(['lines', 'outbox'], 'readwrite')
+  const tx = db.transaction(['lines', 'sales', 'variants', 'stockMovements', 'outbox'], 'readwrite')
   const line = await tx.objectStore('lines').get(lineId)
   if (!line) throw new Error('Ligne introuvable')
   const updated: SaleLine = { ...line, ...patch }
   tx.objectStore('lines').put(updated)
   tx.objectStore('outbox').put(outboxItem('sale_line', lineId, 'upsert', updated))
+
+  // Keep the stock impact in phase with the line. The sale still counts only
+  // while it is live, and only a `stock` variant consumes stock at all.
+  const sale = line.saleId ? await tx.objectStore('sales').get(line.saleId) : undefined
+  const variantId = updated.variantId
+  const variant = variantId ? await tx.objectStore('variants').get(variantId) : undefined
+  const counting = sale == null || sale.canceledAt == null
+  const tracked = variant != null && variant.availability === 'stock'
+  const movement = await tx.objectStore('stockMovements').get(lineId)
+
+  if (movement) {
+    const next: StockMovement = {
+      ...movement,
+      variantId: variantId ?? movement.variantId,
+      deltaQty: -updated.qty,
+      active: counting && tracked,
+    }
+    tx.objectStore('stockMovements').put(next)
+    tx.objectStore('outbox').put(outboxItem('stock_movement', next.id, 'upsert', next))
+  } else if (counting && tracked && variantId && options.stockId) {
+    const createdAt = monotonicIso()
+    const next: StockMovement = {
+      id: lineId,
+      stockId: options.stockId,
+      variantId,
+      deltaQty: -updated.qty,
+      kind: 'vente',
+      active: true,
+      saleId: line.saleId,
+      saleLineId: lineId,
+      toStockId: null,
+      note: null,
+      createdAt,
+      // The physical movement happens today, even when the sale being corrected
+      // is older: dating it with the sale would place it before shelf counts it
+      // did not influence.
+      businessDate: businessDateOf(new Date(), options.dayStartHour ?? 0),
+    }
+    tx.objectStore('stockMovements').put(next)
+    tx.objectStore('outbox').put(outboxItem('stock_movement', next.id, 'upsert', next))
+  }
+
   await tx.done
+}
+
+/**
+ * Manual stock operations. Only the owner manages stock: the vendeur app
+ * records its sales' impacts automatically and never adjusts a quantity.
+ *
+ * A count is absolute and reads nothing (see `countStock`). A reception and a
+ * transfer do read the device's own ledger **and** the linked-shop mirror in
+ * the same transaction, because the counted / not-counted state they check is
+ * the sum of both sources. Writing one own row is enough: the ledger is
+ * additive.
+ */
+
+interface StockOperationBase {
+  variantId: string
+  stockId: StockId
+  note?: string | null
+}
+
+/**
+ * Counts what is really on the shelf.
+ *
+ * A count is an **absolute** fact, not a correction of what the app believed:
+ * `deltaQty` stores the quantity itself. At read time the ledger ignores every
+ * row older than this count (`cellQtyOf` in domain/stock.ts), which is what
+ * keeps a delivery made on the employee's phone *before* the count but synced
+ * *after* it from being subtracted twice. The operator still sees a gap in the
+ * sheet ("D'après l'application : n / Écart : d"), computed by the UI, not
+ * stored.
+ */
+export async function countStock(
+  input: StockOperationBase & { countedQty: number },
+  settings: Settings,
+): Promise<StockMovement> {
+  if (isVendeur()) throw new Error('Le stock se gère depuis la boutique propriétaire.')
+  const db = await getDb()
+  const now = new Date()
+  const counted = Math.max(0, Math.trunc(input.countedQty))
+
+  const movement: StockMovement = {
+    id: crypto.randomUUID(),
+    stockId: input.stockId,
+    variantId: input.variantId,
+    deltaQty: counted,
+    kind: 'inventaire',
+    active: true,
+    saleId: null,
+    saleLineId: null,
+    toStockId: null,
+    note: input.note ?? null,
+    createdAt: monotonicIso(),
+    businessDate: businessDateOf(now, settings.dayStartHour),
+  }
+  const tx = db.transaction(['stockMovements', 'outbox'], 'readwrite')
+  tx.objectStore('stockMovements').put(movement)
+  tx.objectStore('outbox').put(outboxItem('stock_movement', movement.id, 'upsert', movement))
+  await tx.done
+  return movement
+}
+
+/**
+ * Adds goods to a reserve. On a cell that was never counted this is the first
+ * inventory (the quantity becomes the baseline), so a reception never shows up
+ * in a reserve the operator has not counted yet.
+ */
+export async function receiveStock(
+  input: StockOperationBase & { qty: number },
+  settings: Settings,
+): Promise<StockMovement> {
+  if (isVendeur()) throw new Error('Le stock se gère depuis la boutique propriétaire.')
+  const qty = Math.trunc(input.qty)
+  if (qty <= 0) throw new Error('Quantité invalide')
+
+  const db = await getDb()
+  const now = new Date()
+  const tx = db.transaction(['stockMovements', 'linkedStock', 'outbox'], 'readwrite')
+  const [ownRows, linkedRows] = await Promise.all([
+    tx.objectStore('stockMovements').index('by-variant').getAll(input.variantId),
+    tx.objectStore('linkedStock').index('by-variant').getAll(input.variantId),
+  ])
+  const movements = [...ownRows, ...linkedRows]
+  const counted = isCounted(movements, input.variantId, input.stockId)
+
+  const movement: StockMovement = {
+    id: crypto.randomUUID(),
+    stockId: input.stockId,
+    variantId: input.variantId,
+    // On an uncounted cell this is the baseline count; otherwise it adds up.
+    deltaQty: qty,
+    kind: counted ? 'reception' : 'inventaire',
+    active: true,
+    saleId: null,
+    saleLineId: null,
+    toStockId: null,
+    note: input.note ?? null,
+    createdAt: monotonicIso(),
+    businessDate: businessDateOf(now, settings.dayStartHour),
+  }
+  tx.objectStore('stockMovements').put(movement)
+  tx.objectStore('outbox').put(outboxItem('stock_movement', movement.id, 'upsert', movement))
+  await tx.done
+  return movement
+}
+
+/** Moves pieces from one reserve to the other, atomically, in one ledger row. */
+export async function moveStock(
+  input: Omit<StockOperationBase, 'stockId'> & {
+    fromStockId: StockId
+    toStockId: StockId
+    qty: number
+  },
+  settings: Settings,
+): Promise<StockMovement> {
+  if (isVendeur()) throw new Error('Le stock se gère depuis la boutique propriétaire.')
+  if (input.fromStockId === input.toStockId) throw new Error('Réserve identique')
+  const qty = Math.trunc(input.qty)
+  if (qty <= 0) throw new Error('Quantité invalide')
+
+  const db = await getDb()
+  const now = new Date()
+  const tx = db.transaction(['stockMovements', 'linkedStock', 'outbox'], 'readwrite')
+  const [ownRows, linkedRows] = await Promise.all([
+    tx.objectStore('stockMovements').index('by-variant').getAll(input.variantId),
+    tx.objectStore('linkedStock').index('by-variant').getAll(input.variantId),
+  ])
+  const movements = [...ownRows, ...linkedRows]
+  const countedFrom = isCounted(movements, input.variantId, input.fromStockId)
+  const countedTo = isCounted(movements, input.variantId, input.toStockId)
+  if (!countedFrom || !countedTo) throw new Error('Comptez les deux stocks avant de déplacer.')
+
+  const movement: StockMovement = {
+    id: crypto.randomUUID(),
+    stockId: input.fromStockId,
+    variantId: input.variantId,
+    deltaQty: -qty,
+    kind: 'transfert',
+    active: true,
+    saleId: null,
+    saleLineId: null,
+    toStockId: input.toStockId,
+    note: input.note ?? null,
+    createdAt: monotonicIso(),
+    businessDate: businessDateOf(now, settings.dayStartHour),
+  }
+  tx.objectStore('stockMovements').put(movement)
+  tx.objectStore('outbox').put(outboxItem('stock_movement', movement.id, 'upsert', movement))
+  await tx.done
+  return movement
 }
 
 export async function addClosing(input: {
@@ -474,7 +794,9 @@ export async function exportBackup(): Promise<string> {
   return JSON.stringify(
     {
       app: 'drahmi',
-      version: 1,
+      // Version 2 added the stock ledger. A version-1 backup restores into a
+      // device without touching its stock (see `importBackup`).
+      version: 2,
       exportedAt: new Date().toISOString(),
       settings: snapshot.settings,
       products: snapshot.products,
@@ -484,6 +806,7 @@ export async function exportBackup(): Promise<string> {
       payments: snapshot.payments,
       movements: snapshot.movements,
       closings: snapshot.closings,
+      stockMovements: snapshot.stockMovements,
     },
     null,
     2,
@@ -504,10 +827,16 @@ export async function importBackup(raw: string, options: ImportBackupOptions = {
       'payments',
       'movements',
       'closings',
+      'stockMovements',
+      'linkedStock',
       'outbox',
     ],
     'readwrite',
   )
+  // A backup written before the stock feature has no `stockMovements` key.
+  // Clearing the ledger then would erase a count the operator made after that
+  // backup: preserve the local stock and only replace what the file carries.
+  const hasStock = Array.isArray(parsed.stockMovements)
   await Promise.all([
     tx.objectStore('settings').clear(),
     tx.objectStore('products').clear(),
@@ -518,7 +847,10 @@ export async function importBackup(raw: string, options: ImportBackupOptions = {
     tx.objectStore('movements').clear(),
     tx.objectStore('closings').clear(),
     tx.objectStore('outbox').clear(),
+    // The linked-shop mirror is derived data: always safe to drop and re-pull.
+    tx.objectStore('linkedStock').clear(),
   ])
+  if (hasStock) await tx.objectStore('stockMovements').clear()
   if (parsed.settings) tx.objectStore('settings').put(parsed.settings, SETTINGS_KEY)
   for (const product of parsed.products ?? []) tx.objectStore('products').put(product)
   for (const variant of parsed.variants ?? []) tx.objectStore('variants').put(variant)
@@ -527,6 +859,9 @@ export async function importBackup(raw: string, options: ImportBackupOptions = {
   for (const payment of parsed.payments ?? []) tx.objectStore('payments').put(payment)
   for (const movement of parsed.movements ?? []) tx.objectStore('movements').put(movement)
   for (const closing of parsed.closings ?? []) tx.objectStore('closings').put(closing)
+  for (const movement of parsed.stockMovements ?? []) {
+    tx.objectStore('stockMovements').put(movement)
+  }
   await tx.done
   // A cloud snapshot is already the source of truth: re-queueing it would push
   // every remote row back to Postgres. Only a user backup needs the re-upload.
@@ -536,17 +871,27 @@ export async function importBackup(raw: string, options: ImportBackupOptions = {
 /** After a restore, every record must reach the cloud again. */
 async function requeueAllLocalRecords(): Promise<void> {
   const db = await getDb()
-  const [settings, products, variants, sales, lines, payments, movements, closings] =
-    await Promise.all([
-      db.get('settings', SETTINGS_KEY),
-      db.getAll('products'),
-      db.getAll('variants'),
-      db.getAll('sales'),
-      db.getAll('lines'),
-      db.getAll('payments'),
-      db.getAll('movements'),
-      db.getAll('closings'),
-    ])
+  const [
+    settings,
+    products,
+    variants,
+    sales,
+    lines,
+    payments,
+    movements,
+    closings,
+    stockMovements,
+  ] = await Promise.all([
+    db.get('settings', SETTINGS_KEY),
+    db.getAll('products'),
+    db.getAll('variants'),
+    db.getAll('sales'),
+    db.getAll('lines'),
+    db.getAll('payments'),
+    db.getAll('movements'),
+    db.getAll('closings'),
+    db.getAll('stockMovements'),
+  ])
 
   const tx = db.transaction('outbox', 'readwrite')
   if (settings) tx.store.put(outboxItem('settings', SETTINGS_KEY, 'upsert', settings))
@@ -557,6 +902,11 @@ async function requeueAllLocalRecords(): Promise<void> {
   for (const payment of payments) tx.store.put(outboxItem('payment', payment.id, 'upsert', payment))
   for (const movement of movements) {
     tx.store.put(outboxItem('movement', movement.id, 'upsert', movement))
+  }
+  // Only the device's own ledger is re-uploaded: the linked-shop mirror belongs
+  // to the employee and must never enter the owner's outbox.
+  for (const movement of stockMovements) {
+    tx.store.put(outboxItem('stock_movement', movement.id, 'upsert', movement))
   }
   for (const closing of closings) tx.store.put(outboxItem('closing', closing.id, 'upsert', closing))
   await tx.done
@@ -573,6 +923,8 @@ export async function resetEverything(settings: Settings): Promise<void> {
       'payments',
       'movements',
       'closings',
+      'stockMovements',
+      'linkedStock',
       'outbox',
       'settings',
     ],
@@ -586,6 +938,8 @@ export async function resetEverything(settings: Settings): Promise<void> {
     tx.objectStore('payments').clear(),
     tx.objectStore('movements').clear(),
     tx.objectStore('closings').clear(),
+    tx.objectStore('stockMovements').clear(),
+    tx.objectStore('linkedStock').clear(),
     tx.objectStore('outbox').clear(),
   ])
   const resetAt = new Date().toISOString()

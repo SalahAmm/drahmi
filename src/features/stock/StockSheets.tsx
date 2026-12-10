@@ -1,0 +1,472 @@
+import { AnimatePresence, motion } from 'motion/react'
+import { XIcon } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+
+import { ProductEmblem } from '@/components/brand'
+import { Numpad, SectionLabel } from '@/components/controls'
+import {
+  Drawer,
+  DrawerClose,
+  DrawerFooter,
+  DrawerHeader,
+  DrawerPanel,
+  DrawerPopup,
+  DrawerTitle,
+} from '@/components/ui/drawer'
+import { toastManager } from '@/components/ui/toast'
+import { formatDateShort } from '@/domain/dates'
+import { formatNumber, sizeText } from '@/domain/money'
+import { OTHER_STOCK, cellOf, contributionTo, type StockIndex } from '@/domain/stock'
+import type { StockId } from '@/domain/types'
+import { useI18n } from '@/i18n'
+import { cn } from '@/lib/utils'
+import { useStockIndex } from '@/state/hooks'
+import { useAppStore } from '@/state/store'
+
+import { MOVEMENT_KIND_KEY, quantityText, signedQuantityText, stockLabelKey } from './stock-ui'
+
+type Panel = 'count' | 'receive' | 'move'
+
+/** Stock is whole pieces: a typed field can never exceed this. */
+const MAX_QTY = 9999
+
+/** Digits from the pad become a quantity, never a money amount. */
+function digitToQuantity(digits: string): number | null {
+  if (digits === '') return null
+  return Math.min(MAX_QTY, Number(digits))
+}
+
+function appendDigit(digits: string, digit: string): string {
+  // Strip the padding zeros of `000` / `0` presses, then clamp.
+  const next = `${digits}${digit}`.replace(/^0+(?=\d)/, '')
+  return String(Math.min(MAX_QTY, Number(next)))
+}
+
+/**
+ * One article of one reserve: its quantity, its three ledger operations and
+ * its recent history. Identical chrome to the sale sheet (handle, header,
+ * scrolling panel, sticky action).
+ *
+ * The sheet counts, receives and moves pieces. It never shows an amount and
+ * never lets a short or uncounted shelf block anything: an operation is only
+ * disabled while its own quantity field is unusable.
+ */
+export function StockItemSheet({
+  open,
+  onClose,
+  variantId,
+  stockId,
+}: {
+  open: boolean
+  onClose: () => void
+  variantId: string | null
+  stockId: StockId
+}) {
+  const { t, lang } = useI18n()
+  const variants = useAppStore((state) => state.variants)
+  const products = useAppStore((state) => state.products)
+  const countStock = useAppStore((state) => state.countStock)
+  const receiveStock = useAppStore((state) => state.receiveStock)
+  const moveStock = useAppStore((state) => state.moveStock)
+  const stockIndex: StockIndex = useStockIndex()
+
+  const [panel, setPanel] = useState<Panel | null>(null)
+  const [digits, setDigits] = useState('')
+  const [busy, setBusy] = useState(false)
+  // A state update is not synchronous: the ref stops a same-frame double tap
+  // from writing two ledger rows.
+  const pending = useRef(false)
+
+  const variant = variantId ? variants.find((item) => item.id === variantId) : undefined
+  const product = variant ? products.find((item) => item.id === variant.productId) : undefined
+  const otherStockId = OTHER_STOCK[stockId]
+
+  /**
+   * The rows that actually moved this reserve, newest first. A sale made from
+   * the other reserve, or a transfer that does not touch this one, is not
+   * "how this shelf got its quantity" and stays out. A cancelled sale keeps
+   * its trace, struck through.
+   */
+  const history = useMemo(() => {
+    if (!variant) return []
+    return (stockIndex.historyByVariant.get(variant.id) ?? [])
+      .map((movement) => ({ movement, qty: contributionTo(movement, stockId) }))
+      .filter(({ movement, qty }) => {
+        // A count belongs to the reserve it was read in: the other reserve's
+        // inventory contributes 0 to this one and must not appear in its
+        // history.
+        if (movement.kind === 'inventaire') {
+          return movement.active && movement.stockId === stockId
+        }
+        // A cancelled sale keeps its trace only in the reserve it left.
+        return movement.active ? qty !== 0 : movement.stockId === stockId
+      })
+      .slice(0, 8)
+  }, [stockIndex, variant, stockId])
+
+  // Another article or another reserve is another operation: start clean.
+  useEffect(() => {
+    if (!open) return
+    setPanel(null)
+    setDigits('')
+  }, [open, variantId, stockId])
+
+  const qty = digitToQuantity(digits)
+
+  if (!variant) return null
+
+  const cell = cellOf(stockIndex, variant.id, stockId)
+  const otherCell = cellOf(stockIndex, variant.id, otherStockId)
+  const otherLabel = t(stockLabelKey(otherStockId))
+  const moveReady = cell.counted && otherCell.counted
+  const difference = qty === null ? null : qty - cell.qty
+
+  const canSubmit =
+    panel !== null &&
+    qty !== null &&
+    !busy &&
+    (panel === 'count' || (qty > 0 && (panel !== 'move' || moveReady)))
+
+  const panelTitle =
+    panel === 'count'
+      ? t('stock.count')
+      : panel === 'receive'
+        ? t('stock.add')
+        : t('stock.moveTitle', { stock: otherLabel })
+
+  const panelHint =
+    panel === 'count'
+      ? t('stock.countHint')
+      : panel === 'receive'
+        ? t('stock.receptionHint')
+        : t('stock.moveHint')
+
+  const ctaLabel =
+    panel === 'receive' ? t('stock.add') : panel === 'move' ? t('stock.move') : t('stock.saveCount')
+
+  const openPanel = (next: Panel) => {
+    if (next === 'count') {
+      // The gap shown beside the count is computed from the linked-shop mirror.
+      // Refresh it first so the number the operator compares is the freshest
+      // known one; the count itself is absolute, so a stale mirror can no
+      // longer skew it.
+      void useAppStore.getState().syncStock({ force: true })
+    }
+    setPanel((current) => (current === next ? null : next))
+    setDigits('')
+  }
+
+  const closePanel = () => {
+    setPanel(null)
+    setDigits('')
+  }
+
+  const onDigit = (digit: string) => setDigits((current) => appendDigit(current, digit))
+  const onBackspace = () => setDigits((current) => current.slice(0, -1))
+
+  const submit = async () => {
+    if (!canSubmit || pending.current || qty === null) return
+    pending.current = true
+    setBusy(true)
+    try {
+      if (panel === 'count') {
+        await countStock({ variantId: variant.id, stockId, countedQty: qty })
+      } else if (panel === 'receive') {
+        await receiveStock({ variantId: variant.id, stockId, qty })
+      } else {
+        await moveStock({
+          variantId: variant.id,
+          fromStockId: stockId,
+          toStockId: otherStockId,
+          qty,
+        })
+      }
+      toastManager.add({ title: t('stock.saved'), type: 'success' })
+      // The store refreshed: the quantity below is already the new one. Keep
+      // the sheet open so the operator sees the result of his tap.
+      closePanel()
+    } catch {
+      toastManager.add({ title: t('stock.error'), type: 'error' })
+    } finally {
+      pending.current = false
+      setBusy(false)
+    }
+  }
+
+  const productName = product ? (lang === 'ar' ? product.nameAr : product.nameFr) : ''
+  const reserveLabel = t(stockLabelKey(stockId))
+  const showNumpad = !(panel === 'move' && !moveReady)
+
+  return (
+    <Drawer
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose()
+      }}
+    >
+      <DrawerPopup showBar className="max-h-[94svh]">
+        <DrawerHeader className="gap-1 px-5 pb-2 pt-1">
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-secondary">
+                <ProductEmblem emblem={product?.emblem ?? 'custom'} className="size-8" />
+              </span>
+              <div className="min-w-0">
+                <DrawerTitle className="truncate text-h3">
+                  {productName || t('stock.title')}
+                </DrawerTitle>
+                <p className="mt-0.5 text-caption text-muted-foreground">
+                  <span dir="ltr" className="tabular-nums">
+                    {sizeText(variant.sizeLabel)}
+                  </span>{' '}
+                  · {reserveLabel}
+                </p>
+              </div>
+            </div>
+            <DrawerClose
+              className="grid size-11 shrink-0 place-items-center rounded-full bg-secondary text-muted-foreground"
+              aria-label={t('common.close')}
+            >
+              <XIcon className="size-4.5" aria-hidden="true" />
+            </DrawerClose>
+          </div>
+        </DrawerHeader>
+
+        <DrawerPanel className="flex flex-col gap-4 px-5 pb-28 pt-0">
+          <div className="rounded-2xl bg-secondary/60 px-4 py-3.5">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-[0.6875rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                {reserveLabel}
+              </p>
+              {cell.counted && (
+                <span className="rounded-full bg-card px-2 py-0.5 text-[0.5625rem] font-bold uppercase tracking-[0.06em] text-muted-foreground">
+                  {t('stock.countedAt')}
+                </span>
+              )}
+            </div>
+            <div className="mt-1.5 flex items-baseline gap-2">
+              {cell.counted ? (
+                <span
+                  dir="ltr"
+                  className="text-[2.375rem] font-bold leading-none tracking-[-0.04em] tabular-nums"
+                >
+                  {formatNumber(cell.qty)}
+                </span>
+              ) : (
+                <span className="text-h2 font-semibold leading-none text-muted-foreground">
+                  {t('stock.notCounted')}
+                </span>
+              )}
+            </div>
+            <p className="mt-1.5 text-caption font-medium tabular-nums text-muted-foreground">
+              {otherCell.counted
+                ? t('stock.inOther', {
+                    stock: otherLabel,
+                    n: quantityText(otherCell.qty),
+                  })
+                : t('stock.notCountedShort')}
+            </p>
+          </div>
+
+          {!cell.counted && panel === null && (
+            <p className="text-caption leading-snug text-muted-foreground">
+              {t('stock.uncountedHint')}
+            </p>
+          )}
+
+          <AnimatePresence initial={false} mode="wait">
+            {panel !== null && (
+              <motion.div
+                key={panel}
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                className="overflow-hidden"
+              >
+                <div role="group" aria-label={panelTitle} className="flex flex-col gap-3">
+                  <SectionLabel>{panelTitle}</SectionLabel>
+                  <p className="text-caption leading-snug text-muted-foreground">{panelHint}</p>
+
+                  {panel === 'count' && (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption tabular-nums">
+                      {cell.counted ? (
+                        <>
+                          <span className="text-muted-foreground">
+                            {t('stock.expected', { n: quantityText(cell.qty) })}
+                          </span>
+                          {difference !== null && (
+                            <span
+                              className={cn(
+                                'font-semibold',
+                                difference < 0
+                                  ? 'text-capital'
+                                  : difference > 0
+                                    ? 'text-foreground'
+                                    : 'text-muted-foreground',
+                              )}
+                            >
+                              {t('stock.difference', { n: signedQuantityText(difference) })}
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        // The app does not know this cell's quantity: showing "0"
+                        // would make the operator believe a gap against a number.
+                        <span className="text-muted-foreground">{t('stock.notCounted')}</span>
+                      )}
+                    </div>
+                  )}
+
+                  {panel === 'move' && !moveReady && (
+                    <p className="rounded-xl bg-secondary/60 px-3 py-2 text-caption leading-snug text-muted-foreground">
+                      {t('stock.moveNeedsCount')}
+                    </p>
+                  )}
+
+                  {showNumpad && (
+                    <>
+                      <div className="flex items-center justify-between gap-3 rounded-xl bg-secondary/60 px-4 py-3">
+                        <span className="text-caption font-medium text-muted-foreground">
+                          {t('stock.entryTitle')}
+                        </span>
+                        <span dir="ltr" className="text-h2 font-semibold tabular-nums">
+                          {qty === null ? '—' : formatNumber(qty)}
+                        </span>
+                      </div>
+                      <Numpad onDigit={onDigit} onBackspace={onBackspace} disabled={busy} />
+                    </>
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* While a quantity is being entered the history is secondary: it
+              would only be clipped behind the sticky action. */}
+          {panel === null && (
+            <div className="flex flex-col gap-2">
+              <SectionLabel
+                trailing={
+                  history.length > 0 ? (
+                    <span className="text-[0.625rem] tabular-nums text-faint-foreground">
+                      {history.length}
+                    </span>
+                  ) : undefined
+                }
+              >
+                {t('stock.history')}
+              </SectionLabel>
+              {history.length === 0 ? (
+                <p className="rounded-xl bg-secondary/40 px-3 py-2.5 text-caption text-muted-foreground">
+                  {t('common.none')}
+                </p>
+              ) : (
+                <ul className="flex flex-col gap-1.5">
+                  {history.map(({ movement, qty: movedQty }) => (
+                    <li
+                      key={movement.id}
+                      className="flex items-center justify-between gap-3 rounded-xl bg-secondary/50 px-3 py-2"
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate text-caption font-semibold">
+                          {t(MOVEMENT_KIND_KEY[movement.kind])}
+                          {!movement.active && (
+                            <span className="ms-1.5 text-[0.625rem] font-medium text-muted-foreground">
+                              {t('stock.canceledSale')}
+                            </span>
+                          )}
+                        </span>
+                        <span className="block truncate text-[0.625rem] tabular-nums text-faint-foreground">
+                          {formatDateShort(movement.businessDate, lang)}
+                          {movement.toStockId && (
+                            <>
+                              {' · '}
+                              {movement.toStockId === stockId
+                                ? t('stock.moveFrom', {
+                                    stock: t(stockLabelKey(movement.stockId)),
+                                  })
+                                : t('stock.moveTitle', {
+                                    stock: t(stockLabelKey(movement.toStockId)),
+                                  })}
+                            </>
+                          )}
+                        </span>
+                      </span>
+                      <span
+                        dir="ltr"
+                        className={cn(
+                          'shrink-0 text-caption font-semibold tabular-nums',
+                          movement.active
+                            ? movedQty > 0
+                              ? 'text-foreground'
+                              : 'text-muted-foreground'
+                            : 'text-faint-foreground line-through',
+                        )}
+                      >
+                        {/* A count is an absolute quantity, not a delta. */}
+                        {movement.kind === 'inventaire'
+                          ? quantityText(movement.deltaQty)
+                          : signedQuantityText(movement.active ? movedQty : movement.deltaQty)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </DrawerPanel>
+
+        <DrawerFooter
+          variant="bare"
+          className="flex flex-col border-t border-hairline bg-card px-5 pb-[calc(env(safe-area-inset-bottom)+1rem)] pt-3"
+        >
+          {panel === null ? (
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => openPanel('count')}
+                className="flex min-h-12 items-center justify-center rounded-xl bg-primary text-caption font-semibold text-primary-foreground transition-transform active:scale-[0.99]"
+              >
+                {t('stock.count')}
+              </button>
+              <button
+                type="button"
+                onClick={() => openPanel('receive')}
+                className="flex min-h-12 items-center justify-center rounded-xl bg-secondary text-caption font-semibold text-foreground transition-transform active:scale-[0.99]"
+              >
+                {t('common.add')}
+              </button>
+              <button
+                type="button"
+                onClick={() => openPanel('move')}
+                className="flex min-h-12 items-center justify-center rounded-xl bg-secondary text-caption font-semibold text-foreground transition-transform active:scale-[0.99]"
+              >
+                {t('stock.move')}
+              </button>
+            </div>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={!canSubmit}
+                aria-busy={busy}
+                onClick={() => void submit()}
+                className="flex h-16 w-full items-center justify-center rounded-2xl bg-primary text-body-lg font-semibold text-primary-foreground shadow-card transition-transform active:scale-[0.99] disabled:opacity-50"
+              >
+                {ctaLabel}
+              </button>
+              <button
+                type="button"
+                onClick={closePanel}
+                className="mt-1 min-h-11 w-full rounded-xl text-caption font-semibold text-muted-foreground"
+              >
+                {t('common.cancel')}
+              </button>
+            </>
+          )}
+        </DrawerFooter>
+      </DrawerPopup>
+    </Drawer>
+  )
+}

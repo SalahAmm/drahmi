@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 
 import { buildSaleViews, computeMetrics, computeTop, type PeriodMetrics } from '@/domain/metrics'
 import { addDays, previousRange, rangeFor } from '@/domain/dates'
+import { buildStockIndex, type StockIndex } from '@/domain/stock'
 import type { Period } from '@/domain/types'
 import { useAppStore } from '@/state/store'
 
@@ -49,4 +50,16 @@ export function useTopEntries(period: Period, mode: 'product' | 'size') {
     const range = rangeFor(period, settings.dayStartHour)
     return computeTop(views, range.from, range.to, mode)
   }, [views, settings, period, mode])
+}
+
+/**
+ * The stock projection: the device's own ledger plus the read-only mirror of
+ * the linked shop, deduplicated by id. Memoised on the two source arrays so a
+ * render never rebuilds the index unless a row actually changed.
+ */
+export function useStockIndex(): StockIndex {
+  const stockMovements = useAppStore((state) => state.stockMovements)
+  const linkedStock = useAppStore((state) => state.linkedStock)
+
+  return useMemo(() => buildStockIndex(stockMovements, linkedStock), [stockMovements, linkedStock])
 }
