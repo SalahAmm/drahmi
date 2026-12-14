@@ -495,6 +495,72 @@ describe('catalogue counters', () => {
   })
 })
 
+/**
+ * A shade is a variant: two shades of the same size share their `sizeLabel` but
+ * never their `variantId`. Every projection below is keyed by `variantId`, so a
+ * coloured model counts, sells and orders one shelf per shade (SPEC §1, V4).
+ */
+describe('colours and shades are independent stock lines (V4)', () => {
+  const SABLE = 'variant-beige-sable-160'
+  const LIN = 'variant-beige-lin-160'
+  const shades = [{ id: SABLE }, { id: LIN }]
+
+  it('keeps two shades of one size as two independent cells', () => {
+    const index = buildStockIndex([
+      movement({ variantId: SABLE, deltaQty: 5, kind: 'inventaire', stockId: 'stock1' }),
+      movement({ variantId: LIN, deltaQty: 2, kind: 'inventaire', stockId: 'stock1' }),
+      movement({ variantId: SABLE, deltaQty: -1, stockId: 'stock1' }),
+    ])
+
+    expect(cellOf(index, SABLE, 'stock1')).toEqual({ qty: 4, counted: true })
+    expect(cellOf(index, LIN, 'stock1')).toEqual({ qty: 2, counted: true })
+    // The sale of the sable shade never appears in the lin shade's history.
+    expect(index.historyByVariant.get(LIN)?.map((row) => row.id)).toHaveLength(1)
+    expect(index.historyByVariant.get(SABLE)).toHaveLength(2)
+  })
+
+  it('sums the pieces of every counted shade in the reserve', () => {
+    const index = buildStockIndex([
+      movement({ variantId: SABLE, deltaQty: 5, kind: 'inventaire' }),
+      movement({ variantId: LIN, deltaQty: 2, kind: 'inventaire' }),
+    ])
+
+    expect(piecesOf(index, shades, 'stock1')).toBe(7)
+    // A shade never counted is unknown, not an invented zero: it is left out of
+    // the headline and counted in « à compter » instead.
+    const onlySable = buildStockIndex([
+      movement({ variantId: SABLE, deltaQty: 5, kind: 'inventaire' }),
+    ])
+    expect(piecesOf(onlySable, shades, 'stock1')).toBe(5)
+    expect(uncountedCount(onlySable, shades, 'stock1')).toBe(1)
+    expect(ruptureCount(onlySable, shades, 'stock1')).toBe(0)
+  })
+
+  it('keeps pending orders per shade', () => {
+    const rows = [
+      movement({ variantId: SABLE, deltaQty: 2, kind: 'commande', stockId: 'stock1' }),
+      movement({ variantId: LIN, deltaQty: 1, kind: 'commande', stockId: 'stock1' }),
+      movement({
+        variantId: LIN,
+        deltaQty: 3,
+        kind: 'commande',
+        active: false,
+        deactivatedBy: 'delivered',
+        stockId: 'stock1',
+      }),
+    ]
+    const index = buildStockIndex(rows)
+
+    // Two pending sable beds, one pending lin bed: the delivered lin order is
+    // released and must not count for either shade.
+    expect(pendingQtyOf(index, SABLE, 'stock1')).toEqual({ qty: 2, counted: false })
+    expect(pendingQtyOf(index, LIN, 'stock1')).toEqual({ qty: 1, counted: false })
+    const orders = pendingOrders(rows, LIN, 'stock1', [], [], 'own')
+    expect(orders.map((order) => order.qty)).toEqual([1])
+    expect(namedPendingQty(pendingOrders(rows, SABLE, 'stock1', [], [], 'own'))).toBe(2)
+  })
+})
+
 describe('pendingQtyOf', () => {
   /** A made-to-order ledger row: `commande` is positive, whatever its date. */
   function order(patch: Partial<StockMovement> & { id: string; deltaQty: number }) {

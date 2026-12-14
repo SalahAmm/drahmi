@@ -292,7 +292,20 @@ export interface AppState {
   updateLine: (
     lineId: string,
     patch: Partial<
-      Pick<SaleLine, 'sizeLabel' | 'unitPriceDa' | 'costDa' | 'qty' | 'discountDa' | 'variantId'>
+      Pick<
+        SaleLine,
+        | 'sizeLabel'
+        | 'unitPriceDa'
+        | 'costDa'
+        | 'qty'
+        | 'discountDa'
+        | 'variantId'
+        | 'optionFamily'
+        | 'optionFamilyAr'
+        | 'optionLabel'
+        | 'optionLabelAr'
+        | 'optionHex'
+      >
     >,
     options?: repo.UpdateLineOptions,
   ) => Promise<void>
@@ -900,8 +913,12 @@ export const useAppStore = create<AppState>()((set, get) => {
       const linkedId = useLinkedShopStore.getState().link?.id
       if (!linkedId) return
       try {
-        if ((await syncLinkedStock(linkedId, options)) !== 'updated') return
-        const linkedStock = await loadLinkedStock()
+        const result = await syncLinkedStock(linkedId, options)
+        // `offline` means the server was not reached: keep the previous mirror
+        // and its honest timestamp. `unchanged` is a successful check, so the
+        // freshness caption must move forward too.
+        if (result === 'offline') return
+        const linkedStock = result === 'updated' ? await loadLinkedStock() : get().linkedStock
         set({ linkedStock, stockSyncedAt: new Date().toISOString() })
       } catch {
         // A cache refresh must never surface an error: the screen keeps the

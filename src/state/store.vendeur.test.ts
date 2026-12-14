@@ -33,6 +33,7 @@ vi.mock('@/data/adapter', async (importOriginal) => {
 
 import { getDb, SETTINGS_KEY } from '@/data/db'
 import { DEFAULT_SETTINGS } from '@/data/seed'
+import type { Product, Variant } from '@/domain/types'
 
 import { useAppStore } from './store'
 
@@ -118,5 +119,48 @@ describe('vendeur startup', () => {
 
     expect(useAppStore.getState().ready).toBe(true)
     expect(useAppStore.getState().loadError).toBeNull()
+  })
+})
+
+describe('vendeur catalogue is read-only', () => {
+  const PRODUCT: Product = {
+    id: 'p1',
+    nameFr: 'Ortho',
+    nameAr: 'أورتو',
+    family: 'matelas',
+    emblem: 'matelas',
+    pinned: false,
+    sortOrder: 0,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  }
+
+  const VARIANT: Variant = {
+    id: 'v1',
+    productId: PRODUCT.id,
+    sizeLabel: '160×190',
+    sellPriceDa: 38_000,
+    costPriceDa: null,
+    availability: 'stock',
+    isDefault: true,
+    sortOrder: 0,
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    optionFamily: 'Beige',
+    optionLabel: 'Beige sable',
+  }
+
+  it('refuses to save a product through the store and writes nothing', async () => {
+    // The employee never owns a catalogue row: prices come from the owner's
+    // mirror, and a local save would both diverge and queue a write (ADR 0010).
+    await useAppStore.getState().init()
+
+    await expect(useAppStore.getState().saveProduct(PRODUCT, [VARIANT])).rejects.toThrow(
+      /lecture seule/,
+    )
+
+    const db = await getDb()
+    expect(await db.getAll('products')).toHaveLength(0)
+    expect(await db.getAll('variants')).toHaveLength(0)
+    expect(await db.getAll('outbox')).toHaveLength(0)
   })
 })

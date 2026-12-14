@@ -2,15 +2,15 @@
 
 ## 1. Project overview
 
-| Champ                 | Valeur                                                                                                         |
-| --------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Surface profile       | **Mobile / Native** + **App / Product UI** (PWA iPhone, usage au comptoir)                                     |
-| Produit               | Caisse, ventes, avances, bilans et stock (pièces et commandes en attente) d'une boutique de literie algérienne |
-| Audience              | Un seul opérateur, non technique, français de base, arabe courant                                              |
-| Stack                 | React 19 + Tailwind v4 + shadcn/Base UI + coss ui + Motion + Lucide + Hugeicons                                |
-| Viewport de référence | 390 × 844 (iPhone 15/16), testé aussi 375 × 812 et 430 × 932                                                   |
-| Langues               | Français (défaut) et arabe RTL complet, bascule immédiate                                                      |
-| Mode                  | Light + Dark, thème « Système » par défaut                                                                     |
+| Champ                 | Valeur                                                                                                                                                    |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Surface profile       | **Mobile / Native** + **App / Product UI** (PWA iPhone, usage au comptoir)                                                                                |
+| Produit               | Caisse, ventes, avances, bilans, catalogue (tailles et nuances de couleur) et stock (pièces et commandes en attente) d'une boutique de literie algérienne |
+| Audience              | Un seul opérateur, non technique, français de base, arabe courant                                                                                         |
+| Stack                 | React 19 + Tailwind v4 + shadcn/Base UI + coss ui + Motion + Lucide + Hugeicons                                                                           |
+| Viewport de référence | 390 × 844 (iPhone 15/16), testé aussi 375 × 812 et 430 × 932                                                                                              |
+| Langues               | Français (défaut) et arabe RTL complet, bascule immédiate                                                                                                 |
+| Mode                  | Light + Dark, thème « Système » par défaut                                                                                                                |
 
 **Concept de design :** _un carnet de comptoir rendu tactile._ Papier chaud, chiffres à l'encre, un seul signal émeraude pour la _Fayda_, ambre pour le _Prix d'achat_, cramoisi réservé à l'argent perdu. La précision d'une caisse enregistreuse, la douceur d'un carnet de boutique.
 
@@ -73,6 +73,8 @@
 
 **Discipline :** le cramoisi n'existe que pour l'argent perdu ou sorti. L'ambre n'est jamais décoratif. L'émeraude n'est jamais une décoration de fond. Tout montant est isolé en LTR (`FSI…PDI`) pour rester lisible en arabe.
 
+**Les couleurs de nuance sont des données, pas des tokens (V4).** Une pastille de nuance porte un `#rrggbb` saisi par l'opérateur et validé à l'écriture — jamais une couleur CSS nommée, jamais une variable du thème ; une valeur invalide n'affiche aucune pastille (cercle pointillé neutre, slot réservé). La V4 n'ajoute **aucun token, aucun rayon et aucune police** : le nuancier, les lignes de couleur et le rail de tailles réutilisent `bg-card`, `bg-secondary`, `bg-foreground`/`text-background`, `shadow-card` et `border-hairline`, et le cramoisi reste interdit pour une quantité de stock.
+
 ## 4. Typography system
 
 - **Personnalité :** humaine + précise (« warm human / ledger precision »).
@@ -105,24 +107,26 @@
 - **Radii** : 6/10/12/14/20/26/28 px. Cartes 16 px, feuilles 28 px, contrôles 12 px, pastilles 999.
 - **Élévation** : `--shadow-card` (2 couches, teinte encre) ; `--shadow-float` pour dock et feuilles. Aucune carte dans une carte dans une carte.
 - **RaILS horizontaux** : pas de scrollbar native, `rail-fade` (mask 16 px) sur les tailles, `no-scrollbar`.
+- **Nuancier et étagère (V4)** : la feuille de vente affiche une **grille de nuances sur 2 colonnes** (jamais 3) sous des lignes de couleur repliables ; l'onglet Stock garde la grille 3 colonnes d'un modèle sans couleur et passe à un **rail de tailles (totaux) + liste verticale des nuances** pour un modèle coloré, une seule carte ouverte. Cibles ≥ 44 px partout, libellé complet en `aria-label`, aucun débordement à 375, aucun cramoisi.
 
 ## 6. Component system
 
 Base unique : **shadcn/ui sur Base UI**, composants **coss ui** copiés dans le dépôt (`button`, `drawer`, `toast`, `scroll-area`, `spinner`), plus la primitive maison **`skeleton`** (shimmer) dans `src/components/ui/`. Pas de Radix, pas de second système.
 
-| Composant       | Spécification                                                                                                                    |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `Button` (coss) | hauteurs 36/40/44 ; primaire émeraude, ghost, destructive ; focus-visible ring 2 px                                              |
-| CTA VENDU       | 64 px, 2 lignes (eyebrow + montant), émeraude ; mode perte : cramoisi + maintien 700 ms                                          |
-| `FilterTabs`    | segmented animé, boutons 40 px, indicateur spring, compteur optionnel ; options de catégories fournies par `resolveCategories()` |
-| `Numpad`        | touches 52 px, `000` + `⌫`, press spring 0,94, jamais de clavier iOS                                                             |
-| `PinPad`        | 7 points, touches rondes 72 px, secousse 450 ms, verrouillage après 5 essais                                                     |
-| Montants        | `MoneyDual` (primaire + secondaire), `font-variant-numeric`, isolation bidi                                                      |
-| Feuilles        | `Drawer` coss, header/panel/footer, fermeture visible + swipe                                                                    |
-| Snackbar        | encre, texte blanc, action émeraude, au-dessus du dock, 5 s                                                                      |
-| `Skeleton`      | blocs `bg-secondary` aux dimensions finales + balayage `.shimmer` (1,6 s, `transform` seul), `aria-hidden`, zéro CLS             |
-| États           | vide dessiné (emblème + phrase d'action), skeleton shimmer (jamais de roue pour un contenu qui arrive), erreur avec reprise      |
-| Formulaires     | label au-dessus, erreur sous le champ, `inputMode` correct, focus ring                                                           |
+| Composant       | Spécification                                                                                                                                                                                     |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Button` (coss) | hauteurs 36/40/44 ; primaire émeraude, ghost, destructive ; focus-visible ring 2 px                                                                                                               |
+| CTA VENDU       | 64 px, 2 lignes (eyebrow + montant), émeraude ; mode perte : cramoisi + maintien 700 ms                                                                                                           |
+| `FilterTabs`    | segmented animé, boutons 40 px, indicateur spring, compteur optionnel ; options de catégories fournies par `resolveCategories()`                                                                  |
+| `OptionPicker`  | rails de tailles + lignes de couleur repliables + grille de nuances 2 colonnes ; partagé par la feuille de vente et l'échange ; ne reçoit aucune donnée de stock, libellé complet en `aria-label` |
+| `Numpad`        | touches 52 px, `000` + `⌫`, press spring 0,94, jamais de clavier iOS                                                                                                                              |
+| `PinPad`        | 7 points, touches rondes 72 px, secousse 450 ms, verrouillage après 5 essais                                                                                                                      |
+| Montants        | `MoneyDual` (primaire + secondaire), `font-variant-numeric`, isolation bidi                                                                                                                       |
+| Feuilles        | `Drawer` coss, header/panel/footer, fermeture visible + swipe                                                                                                                                     |
+| Snackbar        | encre, texte blanc, action émeraude, au-dessus du dock, 5 s                                                                                                                                       |
+| `Skeleton`      | blocs `bg-secondary` aux dimensions finales + balayage `.shimmer` (1,6 s, `transform` seul), `aria-hidden`, zéro CLS                                                                              |
+| États           | vide dessiné (emblème + phrase d'action), skeleton shimmer (jamais de roue pour un contenu qui arrive), erreur avec reprise                                                                       |
+| Formulaires     | label au-dessus, erreur sous le champ, `inputMode` correct, focus ring                                                                                                                            |
 
 ## 7. Card & section style
 
@@ -183,7 +187,7 @@ Base unique : **shadcn/ui sur Base UI**, composants **coss ui** copiés dans le 
 
 ## 13. Future page instructions
 
-Tout nouvel écran réutilise les tokens ci-dessus, les primitives `src/components/ui/*`, les contrôles `src/components/controls.tsx` et les emblèmes `ProductEmblem`. Aucune nouvelle couleur, aucun nouveau rayon, aucune nouvelle police. Tout chargement de contenu réutilise la primitive `Skeleton` (shimmer) et non une roue plein écran. Toute nouvelle donnée doit passer par le repository et l'outbox, jamais écrire directement dans IndexedDB. Toute copie française doit rester courte et simple (français de base) et être traduite en arabe dans le dictionnaire typé.
+Tout nouvel écran réutilise les tokens ci-dessus, les primitives `src/components/ui/*`, les contrôles `src/components/controls.tsx` et les emblèmes `ProductEmblem`. Aucune nouvelle couleur, aucun nouveau rayon, aucune nouvelle police. Tout chargement de contenu réutilise la primitive `Skeleton` (shimmer) et non une roue plein écran. Toute nouvelle donnée doit passer par le repository et l'outbox, jamais écrire directement dans IndexedDB. Toute copie française doit rester courte et simple (français de base) et être traduite en arabe dans le dictionnaire typé. Les **couleurs et nuances** sont des données : un libellé de variante passe par `lineVariantLabel` / `shadeLabel` et un sélecteur par `OptionPicker`, jamais par une recomposition locale ni une clé de traduction par couleur.
 
 ## 14. Update policy
 

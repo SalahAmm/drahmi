@@ -1,4 +1,5 @@
 import { categoryOfEmblem } from './categories'
+import { optionFields, type OptionFields } from './options'
 import { eachDay, isInRange, rangeFor, todayKey } from './dates'
 import type {
   Movement,
@@ -157,9 +158,12 @@ export function computeMetrics(
     }
   }
 
-  const canceledIds = new Set(views.filter((view) => view.canceled).map((view) => view.sale.id))
+  // A mistake-voided sale never received cash: its payment stays out of the
+  // drawer. A *refunded* sale keeps both its payment and its refund movement,
+  // which cancel each other exactly like `expectedDrawer` already does.
+  const notCash = mistakeVoidedSaleIds(views)
   const periodPayments = payments.filter(
-    (payment) => inPeriod(payment.businessDate, from, to) && !canceledIds.has(payment.saleId),
+    (payment) => inPeriod(payment.businessDate, from, to) && !notCash.has(payment.saleId),
   )
   const encaisse = periodPayments.reduce((sum, payment) => sum + payment.amountDa, 0)
 
@@ -221,7 +225,7 @@ export function computeDailySeries(
   for (const date of eachDay(from, to)) {
     base.set(date, { date, ca: 0, encaisse: 0, fayda: 0, sorties: 0 })
   }
-  const canceledIds = new Set(views.filter((view) => view.canceled).map((view) => view.sale.id))
+  const notCash = mistakeVoidedSaleIds(views)
 
   for (const view of views) {
     if (view.canceled) continue
@@ -232,7 +236,7 @@ export function computeDailySeries(
   }
 
   for (const payment of payments) {
-    if (canceledIds.has(payment.saleId)) continue
+    if (notCash.has(payment.saleId)) continue
     const point = base.get(payment.businessDate)
     if (point) point.encaisse += payment.amountDa
   }
@@ -352,7 +356,7 @@ export function computeChartBuckets(
   const today = todayKey(settings.dayStartHour)
   const range = rangeFor(period, settings.dayStartHour)
   const buckets = new Map<string, ChartBucket>()
-  const canceledIds = new Set(views.filter((view) => view.canceled).map((view) => view.sale.id))
+  const notCash = mistakeVoidedSaleIds(views)
 
   const add = (bucket: ChartBucket) => buckets.set(bucket.key, bucket)
 
@@ -376,7 +380,7 @@ export function computeChartBuckets(
     }
     // A deleted sale must not leave an empty month bar behind.
     for (const payment of payments) {
-      if (!canceledIds.has(payment.saleId)) months.add(payment.businessDate.slice(0, 7))
+      if (!notCash.has(payment.saleId)) months.add(payment.businessDate.slice(0, 7))
     }
     const ordered = [...months].sort()
     const kept = ordered.slice(-12)
@@ -463,7 +467,7 @@ export function computeChartBuckets(
   }
 
   for (const payment of payments) {
-    if (canceledIds.has(payment.saleId)) continue
+    if (notCash.has(payment.saleId)) continue
     if (!isInRange(payment.businessDate, range.from, range.to)) continue
     if (period === 'today' && payment.businessDate !== today) continue
     const bucket = bucketForDate(payment.businessDate, payment.paidAt)
@@ -480,7 +484,7 @@ export function computeChartBuckets(
   return [...buckets.values()]
 }
 
-export interface SoldItemEntry {
+export interface SoldItemEntry extends OptionFields {
   lineId: string
   saleId: string
   saleCreatedAt: string
@@ -529,6 +533,7 @@ export function computeSoldItems(
           (line.productId ? categoryByProductId.get(line.productId) : undefined) ??
           categoryOfEmblem(line.emblem),
         sizeLabel: line.sizeLabel,
+        ...optionFields(line),
         qty: line.qty,
         priceDa: lineNet(line),
         marginDa: line.costDa == null ? null : lineNet(line) - line.costDa * line.qty,

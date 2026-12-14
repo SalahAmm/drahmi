@@ -106,6 +106,19 @@ export interface Variant {
   isDefault: boolean
   sortOrder: number
   updatedAt: string
+  /**
+   * Couleur : famille de teintes (« Beige ») et nuance nommée (« Beige sable »).
+   * Une nuance EST la variante : elle porte son prix, son coût, sa nature et sa
+   * ligne de stock. Les cinq champs sont posés ou retirés ensemble ; « clé
+   * absente » = article qui n'a jamais eu de couleur (enregistrement d'avant V4),
+   * « null » = couleur retirée. Voir ADR 0012.
+   */
+  optionFamily?: string | null
+  optionFamilyAr?: string | null
+  optionLabel?: string | null
+  optionLabelAr?: string | null
+  /** Pastille cosmétique `#rrggbb`. Jamais utilisée comme couleur de texte. */
+  optionHex?: string | null
 }
 
 export interface Sale {
@@ -147,6 +160,19 @@ export interface SaleLine {
    * to the emblem.
    */
   categoryId?: string | null
+  /**
+   * Couleur : famille de teintes (« Beige ») et nuance nommée (« Beige sable »).
+   * Une nuance EST la variante : elle porte son prix, son coût, sa nature et sa
+   * ligne de stock. Les cinq champs sont posés ou retirés ensemble ; « clé
+   * absente » = article qui n'a jamais eu de couleur (enregistrement d'avant V4),
+   * « null » = couleur retirée. Voir ADR 0012.
+   */
+  optionFamily?: string | null
+  optionFamilyAr?: string | null
+  optionLabel?: string | null
+  optionLabelAr?: string | null
+  /** Pastille cosmétique `#rrggbb`. Jamais utilisée comme couleur de texte. */
+  optionHex?: string | null
 }
 
 export type PaymentKind = 'total' | 'avance' | 'reste'
@@ -306,6 +332,19 @@ export interface NewSaleLineInput {
    * consumes stock — the repository never guesses.
    */
   stockId?: StockId | null
+  /**
+   * Couleur : famille de teintes (« Beige ») et nuance nommée (« Beige sable »).
+   * Une nuance EST la variante : elle porte son prix, son coût, sa nature et sa
+   * ligne de stock. Les cinq champs sont posés ou retirés ensemble ; « clé
+   * absente » = article qui n'a jamais eu de couleur (enregistrement d'avant V4),
+   * « null » = couleur retirée. Voir ADR 0012.
+   */
+  optionFamily?: string | null
+  optionFamilyAr?: string | null
+  optionLabel?: string | null
+  optionLabelAr?: string | null
+  /** Pastille cosmétique `#rrggbb`. Jamais utilisée comme couleur de texte. */
+  optionHex?: string | null
 }
 
 export interface NewSaleInput {

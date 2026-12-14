@@ -208,4 +208,35 @@ describe('linkedSoldLines', () => {
     )
     expect(linkedSoldLines(views)).toEqual([])
   })
+
+  // GAP V4 connu (rapporté au Lead, production non corrigée dans le périmètre
+  // QA) : `LinkedSoldLine` ne porte pas les cinq instantanés de couleur, donc la
+  // vue « Produits vendus » de Boutique 2 retombe sur la taille au lieu de
+  // « taille · couleur nuance » (UX-SPEC §6.4, SPEC §7 #17). Ce test exprime le
+  // contrat attendu et reste vert tant que le défaut est ouvert : le jour où le
+  // type portera les cinq champs, `it.fails` deviendra rouge et signalera qu'il
+  // faut retirer le marqueur.
+  it('carries the five colour snapshots of a shaded ticket', () => {
+    const views = buildSaleViews(
+      [sale('a')],
+      [
+        {
+          ...line('a', 'Niva', '160×190', 87_000),
+          variantId: 'variant-beige',
+          optionFamily: 'Beige',
+          optionFamilyAr: 'بيج',
+          optionLabel: 'Beige sable',
+          optionLabelAr: 'بيج رملي',
+          optionHex: '#D8C3A5',
+        },
+      ],
+      [],
+    )
+
+    const [row] = linkedSoldLines(views)
+    expect(row).toMatchObject({
+      optionFamily: 'Beige',
+      optionLabel: 'Beige sable',
+    })
+  })
 })

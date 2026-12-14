@@ -16,9 +16,16 @@ import {
 import { toastManager } from '@/components/ui/toast'
 import { formatTime } from '@/domain/dates'
 import { buildSaleViews, voidSaleBlock } from '@/domain/metrics'
-import { digitsToAmount, formatDa, formatPct, sizeText } from '@/domain/money'
-import type { MovementCategory, SaleView, StockId } from '@/domain/types'
+import { digitsToAmount, formatDa, formatPct } from '@/domain/money'
+import {
+  clearedOptionFields,
+  hasOptions,
+  lineVariantLabel,
+  optionSnapshotOf,
+} from '@/domain/options'
+import type { MovementCategory, Sale, SaleView, StockId } from '@/domain/types'
 import { useVoidSale } from '@/features/sales/useVoidSale'
+import { OptionPicker } from '@/features/sell/OptionPicker'
 import { useI18n } from '@/i18n'
 import { readStockSource, rememberStockSource } from '@/lib/stock-source'
 import { cn } from '@/lib/utils'
@@ -323,6 +330,7 @@ export function SaleDetailSheet({
   const sales = useAppStore((state) => state.sales)
   const lines = useAppStore((state) => state.lines)
   const payments = useAppStore((state) => state.payments)
+  const movements = useAppStore((state) => state.movements)
   const variants = useAppStore((state) => state.variants)
   const stockMovements = useAppStore((state) => state.stockMovements)
   const addPayment = useAppStore((state) => state.addPayment)
@@ -346,6 +354,19 @@ export function SaleDetailSheet({
     )[0]
   }, [saleId, sales, lines, payments])
 
+  /**
+   * Money this sale already gave back. An exchange to a cheaper variant books a
+   * `remboursement` movement but cannot rewrite the immutable payments, so the
+   * refund flow must not return the originally paid amount a second time: it
+   * would hand the customer the exchange difference twice (real cash loss).
+   */
+  const alreadyRefundedDa = useMemo(() => {
+    if (!saleId) return 0
+    return movements
+      .filter((movement) => movement.saleId === saleId && movement.category === 'remboursement')
+      .reduce((sum, movement) => sum + movement.amountDa, 0)
+  }, [movements, saleId])
+
   const [panel, setPanel] = useState<'collect' | 'exchange' | 'refund' | 'cost' | 'delete' | null>(
     null,
   )
@@ -356,6 +377,9 @@ export function SaleDetailSheet({
   const [reason, setReason] = useState<string | null>(null)
   const [refundNote, setRefundNote] = useState('')
   const [busy, setBusy] = useState(false)
+  // A state update is not synchronous: the ref stops a same-frame double tap
+  // from running the exchange's four writes twice.
+  const exchangePending = useRef(false)
   const [exchangeStockSource, setExchangeStockSource] = useState<StockId>(() => readStockSource())
   const exchangeStockOptions = useMemo<FilterOption<StockId>[]>(
     () => [
@@ -415,6 +439,28 @@ export function SaleDetailSheet({
         .sort((a, b) => a.sortOrder - b.sortOrder)
     : []
   const exchangeVariant = productVariants.find((variant) => variant.id === exchangeVariantId)
+  /**
+   * The variant the ticket line points at today (null for a line sold before
+   * variants carried colours, or whose variant left the catalogue). It seeds the
+   * picker and it is the only thing that makes the confirm a no-op.
+   */
+  const oldVariant = firstLine?.variantId
+    ? (productVariants.find((variant) => variant.id === firstLine.variantId) ?? null)
+    : null
+  // Reselecting what the ticket already holds is not an exchange: no trace, no
+  // stock movement. The button stays blocked until the variant really changes.
+  const exchangeUnchanged = exchangeVariant !== undefined && exchangeVariant.id === oldVariant?.id
+  /**
+   * A stock size became a made-to-order bed (or the other way round): the
+   * operator must see that before confirming, because an exchange may create a
+   * pending order nobody expects.
+   */
+  const exchangeNatureWarning =
+    oldVariant && exchangeVariant && oldVariant.availability !== exchangeVariant.availability
+      ? exchangeVariant.availability === 'commande'
+        ? ('journal.exchangeToOrder' as const)
+        : ('journal.exchangeToStock' as const)
+      : null
   const oldNet = firstLine ? firstLine.unitPriceDa * firstLine.qty - firstLine.discountDa : 0
   const firstLineMovement = firstLine
     ? stockMovements.find((movement) => movement.id === firstLine.id)
@@ -438,6 +484,11 @@ export function SaleDetailSheet({
   // A live sale may still be undeletable: a loss or a line sold under its cost
   // keeps the refund flow, so profit is never quietly hidden.
   const deleteBlocked = voidSaleBlock(view)
+  /** What the refund may still hand back: the cash paid, minus what already went out. */
+  const refundableDa = Math.max(0, view.paidDa - alreadyRefundedDa)
+  /** The exchange's signed delta is a line net: the quantity counts, not the unit price. */
+  const exchangeDeltaDa =
+    exchangeVariant && firstLine ? exchangeVariant.sellPriceDa * firstLine.qty - oldNet : 0
 
   const chooseExchangeStockSource = (next: StockId) => {
     setExchangeStockSource(next)
@@ -466,53 +517,100 @@ export function SaleDetailSheet({
   }
 
   const applyExchange = async () => {
-    if (!view || !firstLine || !exchangeVariant) return
+    if (exchangePending.current || !view || !firstLine || !exchangeVariant || exchangeUnchanged) {
+      return
+    }
+    exchangePending.current = true
     setBusy(true)
-    const newUnit = exchangeVariant.sellPriceDa
-    const newTotal = view.totalDa - oldNet + newUnit
-    const wasFullyPaid = view.paidDa >= view.totalDa
-    const patch = {
-      // The line must point at the new variant, not only at its label: the stock
-      // impact follows the variant, so a label-only exchange would leave it on
-      // the old size.
-      variantId: exchangeVariant.id,
-      sizeLabel: exchangeVariant.sizeLabel,
-      unitPriceDa: newUnit,
-      discountDa: 0,
-      costDa: exchangeVariant.costPriceDa,
-    }
-    if (exchangeTakesStock) {
-      await updateLine(firstLine.id, patch, { stockId: exchangeStockSource })
-    } else {
-      await updateLine(firstLine.id, patch)
-    }
-    if (wasFullyPaid && newTotal > view.totalDa) {
-      await addPayment(view.sale.id, newTotal - view.totalDa, 'reste')
-    }
-    if (newTotal < view.paidDa) {
-      await addMovement({
-        category: 'remboursement',
-        amountDa: view.paidDa - newTotal,
-        note: t('journal.exchange'),
-        saleId: view.sale.id,
-        marginDeltaDa: null,
+    try {
+      const newUnit = exchangeVariant.sellPriceDa
+      // The line exchanges as a whole: every amount below is a line net, never a
+      // unit price. A legacy/imported row may hold more than one unit.
+      const newLineNet = newUnit * firstLine.qty
+      const newTotal = view.totalDa - oldNet + newLineNet
+      // A colourless target sends five explicit nulls (`clearedOptionFields`) so
+      // the ticket cannot keep the old shade; a coloured one sends the five
+      // snapshots of the exact variant. The line, the ticket and the printed
+      // label must all agree.
+      const optionPatch = hasOptions(exchangeVariant)
+        ? optionSnapshotOf(exchangeVariant)
+        : clearedOptionFields()
+      const patch = {
+        // The line must point at the new variant, not only at its label: the stock
+        // impact follows the variant, so a label-only exchange would leave it on
+        // the old size.
+        variantId: exchangeVariant.id,
+        sizeLabel: exchangeVariant.sizeLabel,
+        unitPriceDa: newUnit,
+        discountDa: 0,
+        costDa: exchangeVariant.costPriceDa,
+        ...optionPatch,
+      }
+      if (exchangeTakesStock) {
+        await updateLine(firstLine.id, patch, { stockId: exchangeStockSource })
+      } else {
+        await updateLine(firstLine.id, patch)
+      }
+      // Never invent cash: the positive difference the customer may hand over is
+      // left for the existing « Encaisser le reste » flow, never recorded here
+      // as a payment the operator has not seen. The paid amount stays untouched.
+      // A cheaper exchange returns what the customer really overpaid, minus what
+      // a previous exchange already returned: payments are immutable, so the
+      // original paid amount is not the amount still owed back.
+      const refundDa = Math.max(0, view.paidDa - newTotal - alreadyRefundedDa)
+      if (refundDa > 0) {
+        await addMovement({
+          category: 'remboursement',
+          amountDa: refundDa,
+          note: t('journal.exchange'),
+          saleId: view.sale.id,
+          marginDeltaDa: null,
+        })
+      }
+      // The trace is written in the language of the moment, with the two full
+      // variant labels: « Échange 160×190 · Beige Sable → 180×200 · Bleu Nuit ».
+      const trace = t('journal.exchangeTrace', {
+        from: lineVariantLabel(firstLine, lang),
+        to: lineVariantLabel(exchangeVariant, lang),
       })
+      // The ticket reads as a « Commande » only while a live pending order
+      // remains. Exchanging that bed for an En stock size makes it a plain sale:
+      // keeping `orderState` would leave a chip and « Marquer livrée » acting on
+      // an order that no longer exists. A line that had no stock impact yet
+      // becomes whatever the target variant is (`updateLine` just wrote it).
+      const keepsOrder =
+        exchangeVariant.availability === 'commande' ||
+        view.lines.some(
+          (line, index) =>
+            index > 0 &&
+            stockMovements.some(
+              (movement) =>
+                movement.id === line.id && movement.kind === 'commande' && movement.active,
+            ),
+        )
+      const orderPatch: Partial<Pick<Sale, 'orderState' | 'deliveryDate'>> = keepsOrder
+        ? view.sale.orderState == null
+          ? { orderState: 'ordered' }
+          : {}
+        : view.sale.orderState != null || view.sale.deliveryDate != null
+          ? { orderState: null, deliveryDate: null }
+          : {}
+      await updateSale(view.sale.id, {
+        note: [view.sale.note, trace].filter(Boolean).join(' · '),
+        ...orderPatch,
+      })
+      toastManager.add({ title: t('journal.exchangeDone'), type: 'success' })
+      setPanel(null)
+      setExchangeVariantId(null)
+    } catch {
+      // A repository write failed mid-sequence. Never announce a success and
+      // never close the panel on a half-applied exchange: the sheet stays open
+      // on the refreshed ticket so the operator sees the real state.
+      toastManager.add({ title: t('toast.error'), type: 'error' })
+    } finally {
+      exchangePending.current = false
+      setBusy(false)
     }
-    const trace = `Échange ${firstLine.sizeLabel} → ${exchangeVariant.sizeLabel}`
-    const nextOrderState =
-      exchangeVariant.availability === 'commande' && view.sale.orderState == null
-        ? 'ordered'
-        : undefined
-    await updateSale(view.sale.id, {
-      note: [view.sale.note, trace].filter(Boolean).join(' · '),
-      // Exchanging a legacy line into a bed creates a pending order: the sale
-      // must read as a commande in the Journal, like any other bed sale.
-      ...(nextOrderState ? { orderState: nextOrderState } : {}),
-    })
-    toastManager.add({ title: t('journal.exchangeDone'), type: 'success' })
-    setBusy(false)
-    setPanel(null)
-    setExchangeVariantId(null)
   }
 
   const refund = async () => {
@@ -521,7 +619,8 @@ export function SaleDetailSheet({
     const reasonLabel = t(
       REFUND_REASONS.find((item) => item.id === reason)?.key ?? 'journal.reasonAutre',
     )
-    await cancelSale(view.sale.id, view.paidDa, refundNote.trim() || reasonLabel)
+    // Only the cash not already handed back by an exchange leaves the drawer.
+    await cancelSale(view.sale.id, refundableDa, refundNote.trim() || reasonLabel)
     toastManager.add({ title: t('journal.canceled'), type: 'info' })
     setBusy(false)
     onClose()
@@ -611,47 +710,73 @@ export function SaleDetailSheet({
             </p>
           )}
 
+          {/* The sale note is the durable trace of an exchange: it is rendered
+              once, muted, and never carries money. Skipped when empty. */}
+          {view.sale.note ? (
+            <p
+              data-sale-note
+              className="break-words rounded-xl bg-secondary/60 px-3 py-2 text-[0.6875rem] leading-snug text-muted-foreground"
+            >
+              {view.sale.note}
+            </p>
+          ) : null}
+
           <div className="flex flex-col gap-2">
             <SectionLabel>{t('journal.lines')}</SectionLabel>
-            {view.lines.map((line) => (
-              <div
-                key={line.id}
-                className="flex items-start gap-3 rounded-xl bg-secondary/60 px-3 py-2.5"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-caption font-semibold">
-                    {lang === 'ar' ? line.nameAr : line.nameFr}
-                  </p>
-                  <p className="text-[0.625rem] text-muted-foreground">
-                    {sizeText(line.sizeLabel)} · {line.qty} × {formatDa(line.unitPriceDa)}
-                    {line.discountDa > 0 ? ` · −${formatDa(line.discountDa)}` : ''}
-                  </p>
-                  {!hideCost &&
-                    (line.costDa == null ? (
-                      view.canceled ? null : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCostLineId(line.id)
-                            setCostDigits('')
-                            setPanel('cost')
-                          }}
-                          className="mt-1 text-[0.625rem] font-semibold text-capital underline underline-offset-2"
-                        >
-                          {t('journal.resolveCost')}
-                        </button>
-                      )
-                    ) : (
-                      <p className="mt-0.5 text-[0.625rem] text-faint-foreground">
-                        {t('journal.costHint')} {formatDa(line.costDa)}
+            {view.lines.map((line) => {
+              const variantLabel = lineVariantLabel(line, lang)
+              return (
+                <div
+                  key={line.id}
+                  className="flex items-start gap-3 rounded-xl bg-secondary/60 px-3 py-2.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-caption font-semibold">
+                      {lang === 'ar' ? line.nameAr : line.nameFr}
+                    </p>
+                    {/* The full variant label gets its own line and is never
+                        truncated: the shade must stay readable. A ticket written
+                        before colours renders its size alone (no invented shade).
+                        A free/custom line has nothing to name: no empty line. */}
+                    {variantLabel ? (
+                      <p
+                        data-line-variant
+                        className="break-words text-[0.625rem] leading-snug text-muted-foreground"
+                      >
+                        {variantLabel}
                       </p>
-                    ))}
+                    ) : null}
+                    <p className="text-[0.625rem] tabular-nums text-muted-foreground">
+                      {line.qty} × {formatDa(line.unitPriceDa)}
+                      {line.discountDa > 0 ? ` · −${formatDa(line.discountDa)}` : ''}
+                    </p>
+                    {!hideCost &&
+                      (line.costDa == null ? (
+                        view.canceled ? null : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCostLineId(line.id)
+                              setCostDigits('')
+                              setPanel('cost')
+                            }}
+                            className="mt-1 text-[0.625rem] font-semibold text-capital underline underline-offset-2"
+                          >
+                            {t('journal.resolveCost')}
+                          </button>
+                        )
+                      ) : (
+                        <p className="mt-0.5 text-[0.625rem] text-faint-foreground">
+                          {t('journal.costHint')} {formatDa(line.costDa)}
+                        </p>
+                      ))}
+                  </div>
+                  <span className="text-caption font-semibold tabular-nums">
+                    {formatDa(line.unitPriceDa * line.qty - line.discountDa)}
+                  </span>
                 </div>
-                <span className="text-caption font-semibold tabular-nums">
-                  {formatDa(line.unitPriceDa * line.qty - line.discountDa)}
-                </span>
-              </div>
-            ))}
+              )
+            })}
           </div>
 
           <div className="flex flex-col gap-1 rounded-2xl bg-card p-4 shadow-card">
@@ -767,7 +892,16 @@ export function SaleDetailSheet({
               {productVariants.length > 1 && view.sale.orderState !== 'delivered' && (
                 <button
                   type="button"
-                  onClick={() => setPanel(panel === 'exchange' ? null : 'exchange')}
+                  onClick={() => {
+                    if (panel === 'exchange') {
+                      setPanel(null)
+                      return
+                    }
+                    // Open on the variant the ticket holds today: the operator
+                    // starts from reality, never from the model's default shade.
+                    setExchangeVariantId(oldVariant?.id ?? null)
+                    setPanel('exchange')
+                  }}
                   className="h-12 w-full rounded-xl bg-secondary text-caption font-semibold text-foreground"
                 >
                   {t('journal.exchange')}
@@ -778,23 +912,25 @@ export function SaleDetailSheet({
                 {panel === 'exchange' && view.sale.orderState !== 'delivered' && (
                   <AnimatePresencePanel>
                     <p className="text-caption font-semibold">{t('sheet.newSize')}</p>
-                    <div className="flex flex-wrap gap-2">
-                      {productVariants.map((variant) => (
-                        <button
-                          key={variant.id}
-                          type="button"
-                          onClick={() => setExchangeVariantId(variant.id)}
-                          aria-pressed={exchangeVariantId === variant.id}
-                          className={cn(
-                            'min-h-11 rounded-full px-3 text-caption font-semibold tabular-nums',
-                            exchangeVariantId === variant.id
-                              ? 'bg-foreground text-background'
-                              : 'bg-card text-foreground',
-                          )}
-                        >
-                          {sizeText(variant.sizeLabel)} · {formatDa(variant.sellPriceDa)}
-                        </button>
-                      ))}
+                    {view.lines.length > 1 && (
+                      <p className="text-[0.625rem] font-semibold text-capital">
+                        {t('journal.firstLineOnly')}
+                      </p>
+                    )}
+                    <p className="text-[0.625rem] leading-snug text-muted-foreground">
+                      {t('journal.exchangeHint')}
+                    </p>
+                    {/* Exactly one implementation of the size → colour → shade
+                        picker: the one the sale sheet uses. Preselected on the
+                        current variant, so the operator sees what changes. */}
+                    <div className="rounded-2xl bg-card p-3 shadow-card">
+                      <OptionPicker
+                        variants={productVariants}
+                        value={exchangeVariantId}
+                        onChange={(variant) => setExchangeVariantId(variant.id)}
+                        lang={lang}
+                        idPrefix="exchange"
+                      />
                     </div>
                     {exchangeTakesStock && (
                       <div className="flex flex-col gap-1.5">
@@ -807,18 +943,32 @@ export function SaleDetailSheet({
                         />
                       </div>
                     )}
-                    {exchangeVariant && (
-                      <div className="flex items-center justify-between rounded-xl bg-card px-3 py-2 text-caption">
-                        <span className="text-muted-foreground">{t('journal.reste')}</span>
+                    {exchangeVariant && !exchangeUnchanged && (
+                      <div
+                        data-exchange-delta
+                        className="flex items-center justify-between rounded-xl bg-card px-3 py-2 text-caption"
+                      >
+                        <span className="text-muted-foreground">{t('journal.ecart')}</span>
                         <span className="font-semibold tabular-nums">
-                          {exchangeVariant.sellPriceDa - oldNet >= 0 ? '+' : '−'}
-                          {formatDa(Math.abs(exchangeVariant.sellPriceDa - oldNet))}
+                          {exchangeDeltaDa >= 0 ? '+' : '−'}
+                          {formatDa(Math.abs(exchangeDeltaDa))}
                         </span>
                       </div>
                     )}
+                    {exchangeNatureWarning && (
+                      <p className="rounded-xl bg-capital-soft px-3 py-2 text-[0.625rem] font-semibold leading-snug text-capital">
+                        {t(exchangeNatureWarning)}
+                      </p>
+                    )}
+                    {exchangeUnchanged && (
+                      <p data-exchange-same className="text-[0.625rem] text-muted-foreground">
+                        {t('journal.exchangeSame')}
+                      </p>
+                    )}
                     <button
                       type="button"
-                      disabled={busy || !exchangeVariant}
+                      data-exchange-confirm
+                      disabled={busy || !exchangeVariant || exchangeUnchanged}
                       onClick={() => void applyExchange()}
                       className="h-11 w-full rounded-xl bg-foreground text-caption font-semibold text-background disabled:opacity-40"
                     >
@@ -866,8 +1016,8 @@ export function SaleDetailSheet({
                           placeholder={t('journal.refundNote')}
                           className="h-11 rounded-xl bg-card px-3 text-body outline-none"
                         />
-                        <p className="text-[0.625rem] text-muted-foreground">
-                          {t('sheet.settleNow', { amount: formatDa(view.paidDa) })}
+                        <p data-refund-hint className="text-[0.625rem] text-muted-foreground">
+                          {t('journal.refund')} · {formatDa(refundableDa)}
                         </p>
                         <button
                           type="button"

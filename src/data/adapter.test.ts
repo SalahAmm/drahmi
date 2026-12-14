@@ -932,7 +932,12 @@ describe('SupabaseAdapter.pushOutbox', () => {
     })
     await new SupabaseAdapter(SUPABASE_URL).pushOutbox([deactivation, transfer, deliveredOrder])
 
-    const rowsById = new Map(posts.map((post) => [String(post.body[0]?.id), post.body[0]]))
+    // The writes of one entity travel as a single array POST (R-MAJ-6): the
+    // three ledger rows are in one request, still ordered by (entity, createdAt).
+    expect(posts).toHaveLength(1)
+    const rows = posts.flatMap((post) => post.body)
+    expect(rows).toHaveLength(3)
+    const rowsById = new Map(rows.map((row) => [String(row.id), row]))
     expect(rowsById.get('movement-1')).toMatchObject({
       active: false,
       deactivated_by: 'cancel',
@@ -954,8 +959,7 @@ describe('SupabaseAdapter.pushOutbox', () => {
       active: false,
       deactivated_by: 'delivered',
     })
-    for (const post of posts) {
-      const row = post.body[0] ?? {}
+    for (const row of rows) {
       for (const key of Object.keys(row)) expect(key).not.toMatch(/_da$|amount|price|cost/i)
       expect(row).not.toHaveProperty('updated_at')
     }

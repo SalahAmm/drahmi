@@ -81,4 +81,16 @@ describe('bundled catalogue', () => {
       expect(defaults[0]?.sizeLabel).toBe('160×190')
     }
   })
+
+  it('ships no colour at all: the operator types his own shades (V4)', () => {
+    // BRIEF §2: the delivered catalogue stays colourless so a fresh install
+    // looks exactly like the previous release until the owner creates a colour.
+    expect(JSON.stringify(catalogue)).not.toMatch(/optionFamily|optionLabel|optionHex/)
+    for (const product of SEED_PRODUCTS) {
+      for (const variant of product.variants) {
+        expect('optionFamily' in variant).toBe(false)
+        expect('optionLabel' in variant).toBe(false)
+      }
+    }
+  })
 })

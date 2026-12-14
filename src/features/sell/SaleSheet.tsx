@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { MinusIcon, PlusIcon, XIcon } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { FilterTabs, Numpad, SectionLabel, type FilterOption } from '@/components/controls'
 import { ProductEmblem } from '@/components/brand'
@@ -19,13 +19,18 @@ import {
   digitsToAmount,
   formatDa,
   formatDual,
-  formatM,
   formatNumber,
   formatPct,
   marginTone,
-  sizeText,
 } from '@/domain/money'
 import { buildSaleViews, canVoidSale } from '@/domain/metrics'
+import {
+  clearedOptionFields,
+  hasOptions,
+  lineVariantLabel,
+  optionSnapshotOf,
+  type OptionFields,
+} from '@/domain/options'
 import { cellOf, STOCK_IDS, type StockIndex } from '@/domain/stock'
 import type {
   CategoryId,
@@ -42,7 +47,15 @@ import { cn } from '@/lib/utils'
 import { useStockIndex } from '@/state/hooks'
 import { useAppStore } from '@/state/store'
 
-interface DraftLine {
+import { hasPickerChoices } from './option-picker'
+import { OptionPicker } from './OptionPicker'
+
+/**
+ * A line being sold. A catalogue line keeps its **own** size and colours (the
+ * five option snapshots), so line 2 can be « Bleu Nuit » while line 1 stays
+ * « Beige Lin » — and the active-line picker only ever edits that line.
+ */
+interface DraftLine extends OptionFields {
   key: string
   productId: string | null
   variantId: string | null
@@ -84,15 +97,18 @@ function countsForLines(
 ): Record<StockId, number | null> {
   const counts: Record<StockId, number | null> = { stock1: null, stock2: null }
   if (lines.length === 0) return counts
+  // A shelf holds a variant once, however many lines sell it: two lines of the
+  // same size are two pieces out of the **same** count, never a doubled count.
+  const variantIds = new Set<string>()
+  for (const line of lines) {
+    if (!line.variantId) return counts
+    variantIds.add(line.variantId)
+  }
   for (const stockId of STOCK_IDS) {
     let total = 0
     let complete = true
-    for (const line of lines) {
-      if (!line.variantId) {
-        complete = false
-        break
-      }
-      const cell = cellOf(index, line.variantId, stockId)
+    for (const variantId of variantIds) {
+      const cell = cellOf(index, variantId, stockId)
       if (!cell.counted) {
         complete = false
         break
@@ -128,7 +144,13 @@ export function SaleSheet({
   const [lines, setLines] = useState<DraftLine[]>([])
   /** Key of the line the size rail edits; every added product has its own. */
   const [activeLineKey, setActiveLineKey] = useState<string | null>(null)
-  const [totalDa, setTotalDa] = useState(0)
+  /**
+   * The only editable money state of the sale: the **negotiated difference**
+   * (`total − catalogue`, negative for a discount). The total itself is derived
+   * below, so a size or colour change moves the amount by the line's own price
+   * difference and the negotiation survives, even across the floor at zero.
+   */
+  const [negotiatedDa, setNegotiatedDa] = useState(0)
   const [mode, setMode] = useState<'cash' | 'avance'>('cash')
   const [avanceDa, setAvanceDa] = useState(0)
   const [clientName, setClientName] = useState('')
@@ -145,6 +167,8 @@ export function SaleSheet({
   const [stockSource, setStockSource] = useState<StockSource>(() => readStockSource())
   const holdTimer = useRef<number | null>(null)
   const wasOpen = useRef(false)
+  /** Anchor of the inline picker, used to scroll the panel back to it. */
+  const pickerRef = useRef<HTMLDivElement | null>(null)
   // `saving` is not synchronous: the ref stops a same-frame double submit
   // (hold timer and keyboard/pointer activation racing each other).
   const submitting = useRef(false)
@@ -171,11 +195,32 @@ export function SaleSheet({
     : undefined
   /** The model named in the size section, so a 2-line cart is never ambiguous. */
   const activeLineName = activeLine ? (lang === 'ar' ? activeLine.nameAr : activeLine.nameFr) : ''
+  /**
+   * Nothing to choose for a model with one size and no colour: the picker (and
+   * its section label) do not exist at all, exactly as before V4 (R7 legacy).
+   */
+  const resolverVisible = useMemo(
+    () => !custom && hasPickerChoices(activeLineVariants, activeLine?.variantId ?? null),
+    [custom, activeLineVariants, activeLine?.variantId],
+  )
 
   const variantById = useMemo(
     () => new Map(variants.map((variant) => [variant.id, variant])),
     [variants],
   )
+
+  /**
+   * A catalogue line whose variant left the catalogue (catalogue sync, linked
+   * shop refresh, deletion while the sheet is open). It must never be submitted:
+   * the ticket would leave the shared stock untouched. The CTA stays off and
+   * `submit` refuses, so no ghost sale can be written (UX-SPEC §3.6).
+   */
+  const staleCatalogueLine = lines.find(
+    (line) =>
+      line.productId != null && (line.variantId == null || !variantById.has(line.variantId)),
+  )
+  /** Nothing sellable under the picker: an empty cart or a model with no size. */
+  const noSellableLine = !custom && (activeLine == null || activeLineVariants.length === 0)
 
   /**
    * The cart split by nature. A catalogue line is a real variant of the
@@ -249,7 +294,7 @@ export function SaleSheet({
       }
       setLines([draft])
       setActiveLineKey(draft.key)
-      setTotalDa(0)
+      setNegotiatedDa(0)
       setKeypad('total')
       setBuffer(null)
       setStockSource(readStockSource())
@@ -271,11 +316,12 @@ export function SaleSheet({
         )
         setLines([draft])
         setActiveLineKey(draft.key)
-        setTotalDa(preferred.sellPriceDa)
+        // The sheet opens on the catalogue price: no negotiation yet.
+        setNegotiatedDa(0)
       } else {
         setLines([])
         setActiveLineKey(null)
-        setTotalDa(0)
+        setNegotiatedDa(0)
       }
       // The picker starts on the reserve used last, whatever the size: it is
       // always visible and never forced.
@@ -297,13 +343,32 @@ export function SaleSheet({
     setHolding(false)
   }, [open, productId, custom])
 
+  /**
+   * The picker lives at the top of the scrolling panel; opening it from the
+   * fixed header must bring it into view even when the operator had scrolled
+   * down (a coloured model adds ~600 px of panel).
+   */
+  useEffect(() => {
+    if (!pickerOpen) return
+    const viewport = pickerRef.current?.closest('[data-slot="scroll-area-viewport"]')
+    if (viewport instanceof HTMLElement) viewport.scrollTop = 0
+  }, [pickerOpen])
+
   const catalogTotal = lines.reduce((sum, line) => sum + line.catalogUnitDa * line.qty, 0)
+  /**
+   * The amount due is **derived** from the catalogue sum and the negotiation,
+   * floored at zero: a size/colour change therefore moves it by that line's own
+   * price difference, and the discount is preserved instead of being recomputed
+   * from the catalogue (UX-SPEC §3.7, BRIEF §4.1). Never a second source of truth.
+   */
+  const totalDa = Math.max(0, catalogTotal + negotiatedDa)
   const costKnown = lines.every((line) => line.costDa != null)
   const totalCost = lines.reduce((sum, line) => sum + (line.costDa ?? 0) * line.qty, 0)
   const marginDa = costKnown ? totalDa - totalCost : null
   const marginPct = marginDa != null && totalDa > 0 ? (marginDa / totalDa) * 100 : 0
   const tone = marginDa == null ? 'pending' : marginTone(marginDa, totalDa)
-  const discount = catalogTotal - totalDa
+  // A free sale has no catalogue price: its whole amount is not a surcharge.
+  const discount = custom ? 0 : catalogTotal - totalDa
   const reste = Math.max(0, totalDa - avanceDa)
   const isLoss = marginDa != null && marginDa < 0
   /** Purchase price of the free-sale line, edited live by the cost pad. */
@@ -317,31 +382,50 @@ export function SaleSheet({
     }
   }, [mode, totalDa])
 
-  const changeVariant = (variant: Variant) => {
-    if (!activeLine) return
-    const lineKey = activeLine.key
-    const previousPrice = activeLine.catalogUnitDa
-    setLines((current) =>
-      current.map((line) =>
-        line.key === lineKey
-          ? {
-              ...line,
-              variantId: variant.id,
-              sizeLabel: variant.sizeLabel,
-              catalogUnitDa: variant.sellPriceDa,
-              costDa: variant.costPriceDa,
-            }
-          : line,
-      ),
-    )
-    // Keep the negotiated total and every other line: only this line's price
-    // difference moves the total, so the discount stays exactly as negotiated.
-    setTotalDa((current) =>
-      Math.max(0, current + (variant.sellPriceDa - previousPrice) * activeLine.qty),
-    )
-    setLossArmed(false)
-    setMotif(null)
-  }
+  const changeVariant = useCallback(
+    (variant: Variant) => {
+      if (!activeLine) return
+      const lineKey = activeLine.key
+      // The five snapshots are replaced in one gesture: a line moving to a
+      // colourless size must forget its old shade (keys present at `null`).
+      const options = { ...clearedOptionFields(), ...optionSnapshotOf(variant) }
+      setLines((current) =>
+        current.map((line) =>
+          line.key === lineKey
+            ? {
+                ...line,
+                variantId: variant.id,
+                sizeLabel: variant.sizeLabel,
+                ...options,
+                catalogUnitDa: variant.sellPriceDa,
+                costDa: variant.costPriceDa,
+              }
+            : line,
+        ),
+      )
+      // The derived total follows this line's new catalogue price while the
+      // negotiated difference is untouched, so the discount and every other line
+      // stay exactly as negotiated.
+      setBuffer(null)
+      setLossArmed(false)
+      setMotif(null)
+    },
+    [activeLine],
+  )
+
+  /**
+   * A variant can disappear between opening the sheet and tapping it (catalogue
+   * sync, linked shop). Re-resolve on the model's default variant and move the
+   * total by the same price difference: a `variantId` absent from the catalogue
+   * is never submitted (UX-SPEC §3.6).
+   */
+  useEffect(() => {
+    if (!activeLine || activeLine.productId == null) return
+    if (activeLineVariants.length === 0 || selectedVariant) return
+    const fallback =
+      activeLineVariants.find((variant) => variant.isDefault) ?? activeLineVariants[0]
+    if (fallback) changeVariant(fallback)
+  }, [activeLine, activeLineVariants, selectedVariant, changeVariant])
 
   const chooseStockSource = (next: StockSource) => {
     setStockSource(next)
@@ -369,7 +453,9 @@ export function SaleSheet({
     setLines([...lines, draft])
     // The product just added is the one being sized: no second tap needed.
     setActiveLineKey(draft.key)
-    setTotalDa((current) => current + preferred.sellPriceDa)
+    // The derived total takes the new line's catalogue price in; the keypad
+    // enters a fresh amount instead of appending to the previous one.
+    setBuffer(null)
     setPickerOpen(false)
     setLossArmed(false)
     setMotif(null)
@@ -382,13 +468,21 @@ export function SaleSheet({
     // Removing the line being edited hands the size rail to the first remaining
     // one, so the section always names a line that exists.
     if (key === activeLine?.key) setActiveLineKey(next[0]?.key ?? null)
-    setTotalDa(next.reduce((sum, line) => sum + line.catalogUnitDa * line.qty, 0))
+    // The derived total drops this line's catalogue value and keeps the
+    // negotiated difference: removing an item can never raise what is due
+    // (`max(0, total − removed catalogue value)`), and the keypad restarts.
+    setBuffer(null)
     setLossArmed(false)
     setMotif(null)
   }
 
   const stepper = (delta: number) => {
-    setTotalDa((current) => Math.max(0, current + delta))
+    // The stepper acts on the visible total, never on the hidden negotiation;
+    // the functional update keeps rapid taps compounding when they share a batch.
+    setNegotiatedDa((current) => {
+      const total = Math.max(0, catalogTotal + current)
+      return Math.max(0, total + delta) - catalogTotal
+    })
     setBuffer(null)
     setLossArmed(false)
     setMotif(null)
@@ -405,7 +499,7 @@ export function SaleSheet({
     const nextBuffer = buffer === null ? digit : buffer + digit
     if (nextBuffer.length > 8) return
     setBuffer(nextBuffer)
-    setTotalDa(digitsToAmount(nextBuffer))
+    setNegotiatedDa(digitsToAmount(nextBuffer) - catalogTotal)
     setLossArmed(false)
     setMotif(null)
   }
@@ -419,7 +513,7 @@ export function SaleSheet({
     }
     const next = (buffer ?? String(totalDa)).slice(0, -1)
     setBuffer(next)
-    setTotalDa(digitsToAmount(next))
+    setNegotiatedDa(digitsToAmount(next) - catalogTotal)
     setLossArmed(false)
     setMotif(null)
   }
@@ -464,6 +558,21 @@ export function SaleSheet({
 
   const submit = async () => {
     if (submitting.current || saving) return
+    // A catalogue line whose variant is no longer in the catalogue would be
+    // written with a dead `variantId` and no stock impact: refuse it, whatever
+    // the CTA state (UX-SPEC §3.6, état 14). The catalogue is resolved **live**,
+    // because a hold timer can fire long after the render that started it.
+    const liveVariantById = new Map(
+      useAppStore.getState().variants.map((variant) => [variant.id, variant]),
+    )
+    const deadCatalogueLine = lines.some(
+      (line) =>
+        line.productId != null && (line.variantId == null || !liveVariantById.has(line.variantId)),
+    )
+    if (deadCatalogueLine) {
+      toastManager.add({ title: t('toast.error'), type: 'error' })
+      return
+    }
     if (totalDa <= 0) {
       toastManager.add({ title: t('toast.error'), type: 'error' })
       return
@@ -508,6 +617,10 @@ export function SaleSheet({
         qty: line.qty,
         categoryId: line.categoryId,
         stockId: stockIdForLine,
+        // The ticket keeps the shade it was sold in: the five snapshots are
+        // copied, never rebuilt by hand (`{}` for a colourless line, so its
+        // historical cloud payload does not change).
+        ...optionSnapshotOf(line),
       }
     })
 
@@ -602,32 +715,118 @@ export function SaleSheet({
 
   const priceDual = formatDual(totalDa, 'da', { da: t('money.da'), m: t('money.m') })
   const productName = product ? (lang === 'ar' ? product.nameAr : product.nameFr) : ''
-  const title = custom ? t('sell.custom') : productName
+  /** The header names the **active** model: with two lines it is never ambiguous. */
+  const title = custom ? t('sell.custom') : activeLine ? activeLineName : productName
+  const activeLineIndex = activeLine ? lines.findIndex((line) => line.key === activeLine.key) : -1
+  const activeVariantText = activeLine ? lineVariantLabel(activeLine, lang) : ''
+  // `Ligne n sur m` only when the cart holds more than one line; the variant
+  // text is the anti-wrong-colour guard and is never truncated (UX-SPEC §3.2).
+  const lineOfPrefix =
+    lines.length > 1 && activeLineIndex >= 0
+      ? `${t('sheet.lineOf', { n: activeLineIndex + 1, total: lines.length })} · `
+      : ''
   const subtitle = custom
     ? t('sell.customHint')
-    : lines[0]?.sizeLabel
-      ? `${t('sheet.size')} ${sizeText(lines[0].sizeLabel)}`
-      : t('sheet.newSale')
+    : noSellableLine
+      ? t('sheet.noSize')
+      : activeVariantText
+        ? `${lineOfPrefix}${t('sheet.size')} ${activeVariantText}`
+        : t('sheet.newSale')
 
   return (
     <Drawer open={open} onOpenChange={(next) => !next && onClose()}>
       <DrawerPopup showBar className="max-h-[94svh]">
         <DrawerHeader className="gap-1 px-5 pb-2 pt-1">
-          <div className="flex items-start justify-between gap-4">
+          <div className="flex items-start justify-between gap-3">
             <div className="flex min-w-0 flex-col gap-1">
               <DrawerTitle className="truncate text-h3">{title}</DrawerTitle>
-              <p className="text-caption text-muted-foreground">{subtitle}</p>
+              {/* The resolved variant is written here, in the fixed header: the
+                  operator can confirm the shade without scrolling back up. */}
+              <p className="text-caption leading-snug break-words text-muted-foreground">
+                {subtitle}
+              </p>
             </div>
-            <DrawerClose
-              className="grid size-11 shrink-0 place-items-center rounded-full bg-secondary text-muted-foreground"
-              aria-label={t('common.close')}
-            >
-              <XIcon className="size-4.5" aria-hidden="true" />
-            </DrawerClose>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {!custom && (
+                <button
+                  type="button"
+                  data-sale-add
+                  aria-label={t('sheet.addItem')}
+                  aria-pressed={pickerOpen}
+                  onClick={() => setPickerOpen((current) => !current)}
+                  className={cn(
+                    'grid size-11 place-items-center rounded-full transition-colors',
+                    pickerOpen
+                      ? 'bg-foreground text-background'
+                      : 'bg-secondary text-muted-foreground',
+                  )}
+                >
+                  <PlusIcon className="size-4.5" aria-hidden="true" />
+                </button>
+              )}
+              <DrawerClose
+                className="grid size-11 shrink-0 place-items-center rounded-full bg-secondary text-muted-foreground"
+                aria-label={t('common.close')}
+              >
+                <XIcon className="size-4.5" aria-hidden="true" />
+              </DrawerClose>
+            </div>
           </div>
         </DrawerHeader>
 
         <DrawerPanel className="flex flex-col gap-5 px-5 pb-28 pt-0">
+          {/* The picker opens at the very top of the panel: with a coloured
+              model the panel is ~600 px longer, and an add button at the bottom
+              would be out of reach (UX-SPEC §3.1). */}
+          {!custom && pickerOpen && (
+            <div
+              ref={pickerRef}
+              className="flex flex-col gap-2 rounded-2xl bg-card p-3 shadow-card"
+            >
+              <SectionLabel>{t('sheet.addItem')}</SectionLabel>
+              <p className="text-[0.625rem] leading-snug text-muted-foreground">
+                {t('sheet.pickModelHint')}
+              </p>
+              {products.map((item) => {
+                const owned = variants.filter((variant) => variant.productId === item.id)
+                const preferred = owned.find((variant) => variant.isDefault) ?? owned[0]
+                if (!preferred) return null
+                // « dès » means the model's entry price, like the catalogue card:
+                // the cheapest size, never the default size's price.
+                const fromPrice = owned.reduce(
+                  (min, variant) => Math.min(min, variant.sellPriceDa),
+                  preferred.sellPriceDa,
+                )
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-picker-row={item.id}
+                    onClick={() => addItem(item.id)}
+                    className="flex min-h-12 items-center justify-between gap-3 rounded-xl px-2 text-start transition-colors hover:bg-secondary"
+                  >
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <ProductEmblem emblem={item.emblem} className="size-7 shrink-0" />
+                      <span className="truncate text-caption font-semibold">
+                        {lang === 'ar' ? item.nameAr : item.nameFr}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-[0.625rem] tabular-nums text-muted-foreground">
+                      {t('sell.from')} {formatDa(fromPrice)}
+                    </span>
+                  </button>
+                )
+              })}
+              <button
+                type="button"
+                onClick={() => setPickerOpen(false)}
+                className="h-11 rounded-lg text-caption font-semibold text-muted-foreground"
+              >
+                {t('common.cancel')}
+              </button>
+            </div>
+          )}
+
           {custom && (
             <div className="flex flex-col gap-2">
               <SectionLabel>{t('sheet.customName')}</SectionLabel>
@@ -647,53 +846,34 @@ export function SaleSheet({
             </div>
           )}
 
-          {!custom && activeLine?.productId != null && activeLineVariants.length > 1 && (
+          {/* The resolver derives from the **active line's** product: size rail
+              (one chip per distinct size), collapsible colour rows and the
+              2-column nuancier. Colourless models keep today's rail exactly. */}
+          {!custom && activeLine?.productId != null && resolverVisible && (
             <div className="flex flex-col gap-2">
               {/* Names the model being sized: with two lines the plain « Taille »
                   would leave the operator guessing which one it changes. */}
               <SectionLabel>
-                {t('sheet.size')} · {activeLineName}
+                {hasOptions(activeLine) ? t('sheet.sizeAndColor') : t('sheet.size')} ·{' '}
+                {activeLineName}
               </SectionLabel>
-              <div className="rail-fade no-scrollbar flex gap-2 overflow-x-auto pb-1">
-                {activeLineVariants.map((variant) => {
-                  const active = variant.id === selectedVariant?.id
-                  return (
-                    <button
-                      key={variant.id}
-                      type="button"
-                      onClick={() => changeVariant(variant)}
-                      aria-pressed={active}
-                      className={cn(
-                        'flex min-h-12 shrink-0 flex-col items-start justify-center rounded-xl px-3.5 text-start transition-[background-color,box-shadow] duration-150',
-                        active
-                          ? 'bg-foreground text-background shadow-card'
-                          : 'bg-secondary text-foreground',
-                      )}
-                    >
-                      <span className="text-caption font-semibold tabular-nums" dir="ltr">
-                        {variant.sizeLabel}
-                      </span>
-                      <span
-                        className={cn(
-                          'text-[0.625rem] tabular-nums',
-                          active ? 'text-background/65' : 'text-muted-foreground',
-                        )}
-                      >
-                        {formatDa(variant.sellPriceDa)}
-                      </span>
-                      <span
-                        className={cn(
-                          'text-[0.5rem] tabular-nums',
-                          active ? 'text-background/45' : 'text-faint-foreground',
-                        )}
-                      >
-                        {formatM(variant.sellPriceDa)}
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
+              <OptionPicker
+                variants={activeLineVariants}
+                value={activeLine.variantId}
+                onChange={changeVariant}
+                lang={lang}
+                idPrefix="sale"
+              />
             </div>
+          )}
+
+          {/* No sellable line — an empty cart or a model whose variants all left
+              the catalogue — cannot be sold: say it instead of a generic toast
+              when the CTA is tapped (UX-SPEC §3.9 state 14). */}
+          {noSellableLine && (
+            <p data-sale-empty className="text-caption leading-snug text-muted-foreground">
+              {t('sheet.noSize')}
+            </p>
           )}
 
           {/* Always visible for a catalogue sale: the operator sees where the
@@ -729,12 +909,15 @@ export function SaleSheet({
                       key={line.key}
                       data-line-key={line.key}
                       data-line-active={isActive ? 'true' : 'false'}
+                      aria-current={isActive ? 'true' : undefined}
                       className={cn(
-                        'flex items-center gap-1 rounded-xl pe-1.5 transition-colors',
-                        isActive ? 'bg-secondary' : 'bg-secondary/50',
+                        'flex items-center gap-1 rounded-xl border-s-[3px] pe-1.5 transition-colors',
+                        isActive
+                          ? 'border-foreground bg-secondary'
+                          : 'border-transparent bg-secondary/50',
                       )}
                     >
-                      {/* Tapping the row hands the size rail to this line: with
+                      {/* Tapping the row hands the picker to this line: with
                           two products the size belongs to the line, not the sheet. */}
                       <button
                         type="button"
@@ -757,8 +940,10 @@ export function SaleSheet({
                               />
                             )}
                           </span>
-                          <span className="block text-[0.625rem] text-muted-foreground">
-                            {sizeText(line.sizeLabel)} · {formatDa(line.catalogUnitDa)}
+                          {/* One label helper for cart, Journal, tickets and
+                              traces: « 160×190 · Beige Lin » (SPEC §1.3). */}
+                          <span className="block truncate text-[0.625rem] text-muted-foreground">
+                            {lineVariantLabel(line, lang)} · {formatDa(line.catalogUnitDa)}
                           </span>
                         </span>
                       </button>
@@ -766,7 +951,7 @@ export function SaleSheet({
                         type="button"
                         onClick={() => removeLine(line.key)}
                         aria-label={t('sheet.remove')}
-                        className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground"
+                        className="grid size-11 shrink-0 place-items-center rounded-full text-muted-foreground"
                       >
                         <XIcon className="size-4" aria-hidden="true" />
                       </button>
@@ -1106,59 +1291,6 @@ export function SaleSheet({
               />
             )}
           </div>
-
-          {!custom && (
-            <div className="flex flex-col gap-2">
-              {pickerOpen ? (
-                <div className="flex flex-col gap-2 rounded-2xl bg-card p-3 shadow-card">
-                  <SectionLabel>{t('sheet.addItem')}</SectionLabel>
-                  {products
-                    .filter((item) => item.id !== productId)
-                    .map((item) => {
-                      const owned = variants
-                        .filter((variant) => variant.productId === item.id)
-                        .sort((a, b) => a.sortOrder - b.sortOrder)
-                      const preferred = owned.find((variant) => variant.isDefault) ?? owned[0]
-                      if (!preferred) return null
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => addItem(item.id)}
-                          className="flex items-center justify-between gap-3 rounded-xl px-2 py-2 text-start hover:bg-secondary"
-                        >
-                          <span className="flex items-center gap-2.5">
-                            <ProductEmblem emblem={item.emblem} className="size-7" />
-                            <span className="text-caption font-semibold">
-                              {lang === 'ar' ? item.nameAr : item.nameFr}
-                            </span>
-                          </span>
-                          <span className="text-caption tabular-nums text-muted-foreground">
-                            {formatDa(preferred.sellPriceDa)}
-                          </span>
-                        </button>
-                      )
-                    })}
-                  <button
-                    type="button"
-                    onClick={() => setPickerOpen(false)}
-                    className="h-9 rounded-lg text-caption font-semibold text-muted-foreground"
-                  >
-                    {t('common.cancel')}
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setPickerOpen(true)}
-                  className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-secondary text-caption font-semibold text-foreground"
-                >
-                  <PlusIcon className="size-4" aria-hidden="true" />
-                  {t('sheet.addItem')}
-                </button>
-              )}
-            </div>
-          )}
         </DrawerPanel>
 
         <DrawerFooter
@@ -1188,7 +1320,12 @@ export function SaleSheet({
           )}
           <button
             type="button"
-            disabled={saving || (isLoss && lossArmed && !motif)}
+            disabled={
+              saving ||
+              lines.length === 0 ||
+              staleCatalogueLine != null ||
+              (isLoss && lossArmed && !motif)
+            }
             onClick={onMainPress}
             onKeyDown={(event) => {
               if (event.key !== 'Enter' && event.key !== ' ') return
@@ -1244,7 +1381,9 @@ export function SaleSheet({
             <button
               type="button"
               data-loss-confirm
-              disabled={saving}
+              // A dead catalogue line blocks this path too; `submit` refuses it
+              // live, so a hold started before the deletion cannot slip through.
+              disabled={saving || staleCatalogueLine != null}
               onClick={() => {
                 // Pointer activation of the main CTA keeps requiring the hold;
                 // this explicit button is the keyboard/screen-reader way in.
@@ -1327,6 +1466,10 @@ function draftFromVariant(
     emblem,
     categoryId,
     sizeLabel: variant.sizeLabel,
+    // The line starts with the variant's shade snapshots; a colourless variant
+    // stores the five keys at `null` and still submits the historical payload.
+    ...clearedOptionFields(),
+    ...optionSnapshotOf(variant),
     catalogUnitDa: variant.sellPriceDa,
     costDa: variant.costPriceDa,
     qty: 1,

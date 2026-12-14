@@ -28,13 +28,67 @@
 
 C'est enregistré, même sans réseau. Pour négocier, utilise −1 000 / −2 000 ou le clavier.
 
+**Si le modèle a des couleurs**, tu choisis aussi la couleur puis la nuance avant de toucher VENDU : voir la section 4.
+
 **Les catégories.** En haut du catalogue, touche **Tout**, **Matelas**, **Lits & commandes**, **Autres** — ou une catégorie que tu as créée. La liste se filtre toute seule.
 
 **Vente libre : le prix d'achat.** Touche **Vente libre** (en bas de la liste) pour un article hors catalogue. Tu peux choisir un prix d'achat proposé (10 000, 20 000…), toucher **Autre montant** et taper le vrai prix, ou choisir **Définir plus tard**. Si tu définis plus tard, la Fayda reste en attente : ce n'est pas une erreur.
 
 **العربية باختصار:** في أعلى الكتالوج اختر الصنف (الكل، مراتب، أسرّة وطلبات، أخرى أو صنف أضفته) فتتصرّف القائمة وحدها. وفي « البيع الحر » اختر سعر الشراء من المبالغ المقترحة أو « مبلغ آخر » أو « تحديد لاحقاً ».
 
-## 4. Le stock — Stock 1 et Stock 2
+## 4. Les couleurs et les nuances
+
+Une **couleur** regroupe des **nuances** : la couleur dit le groupe (« Beige », « Bleu »), la nuance donne le nom exact (« Sable », « Lin », « Bleu nuit »). Une nuance, c'est un **article à part entière** : elle a son prix, son prix d'achat, son stock et ses commandes. Le client qui demande « le Niva beige sable » et celui qui demande « le Niva bleu nuit » sont deux ventes différentes.
+
+**Ajouter une couleur et ses nuances.**
+
+1. **Réglages** (l'engrenage), puis **Catalogue**, et touche le modèle.
+2. Descends à **Couleurs et nuances**, puis touche **Ajouter une couleur**. Écris le nom en français (« Beige ») et, si tu veux, en arabe (« بيج »).
+3. Sous la couleur, touche **Ajouter une nuance** et écris le nom exact (« Sable »). Pour en ajouter plusieurs d'un coup, sépare-les par une virgule : `Sable, Lin, Perle`.
+4. Un **point de couleur** est possible, mais c'est le nom qui compte : c'est lui que tu lis au comptoir.
+5. Touche **Enregistrer**. Chaque nuance est créée pour toutes les tailles du modèle, au prix de la taille.
+6. Pour changer le prix, le prix d'achat ou le mode d'une seule taille d'une nuance, touche la nuance dans la liste : le panneau **Tailles et prix** s'ouvre.
+
+**Si le modèle a déjà du stock compté.** La première couleur **reprend tes tailles existantes** : les quantités déjà comptées restent sur les nuances, rien n'est perdu. L'application l'écrit sous le formulaire : « Vos tailles actuelles gardent leur stock : la première couleur reprend les quantités déjà comptées. » Les couleurs suivantes créent des nuances neuves, affichées **« Non compté »** : c'est normal, elles n'ont jamais été comptées.
+
+**Mode de vente : En stock ou Sur Commande.** Chaque nuance se vend d'une seule façon :
+
+- **En stock** : tu as la pièce (un matelas acheté d'avance). La vente la **sort** du stock.
+- **Sur Commande** : le client commande, l'atelier fabrique. La vente **ajoute une commande** au stock, et **Marquer livrée** la **sort**.
+
+Dans la fiche du modèle, **Mode de vente** s'applique à toutes les tailles et toutes les nuances en un seul tap. Tu peux ensuite changer une taille ou une nuance toute seule. Deux nuances d'une même taille peuvent avoir deux modes (le beige en stock, le bleu sur commande) ; une même nuance ne peut pas être les deux à la fois.
+
+**Attention :** une fois qu'une nuance a du stock ou des commandes (un comptage, une vente), son mode est **verrouillé** : les boutons sont grisés avec un message. C'est volontaire — le stock ne garde pas la nature des anciens mouvements, et changer de mode transformerait un comptage de matelas en commandes fantômes (ou l'inverse). Pour un nouveau modèle ou une nouvelle taille, le mode se choisit librement.
+
+**Vendre un article coloré.**
+
+1. Touche le modèle dans **Vendre**.
+2. Choisis la **taille**.
+3. Choisis la **couleur**, puis la **nuance** — ces choix n'apparaissent que si le modèle en propose plusieurs.
+4. Lis la ligne en haut de la feuille : elle écrit l'article exact, par exemple `Ligne 2 sur 3 · Taille 160×190 · Beige Sable`. Vérifie-la avant de toucher **VENDU**.
+5. Pour un lit : choisis le stock (**Quel stock ?**) et note le client si tu veux, puis **COMMANDER**.
+6. Deux articles du même modèle en deux couleurs : touche **+** en haut, choisis le modèle, puis l'autre nuance. Chaque ligne garde sa taille et sa couleur.
+
+**Compter une nuance.**
+
+1. Onglet **Stock**, choisis **Stock 1** ou **Stock 2**.
+2. Touche le modèle : sa carte se déplie.
+3. Choisis la **taille** dans la rangée, puis touche la **nuance** dans la liste.
+4. Touche **Compter**, tape la quantité réellement présente de **cette nuance**, puis **Enregistrer le comptage**.
+
+Chaque nuance a son propre comptage. Un modèle sans couleur garde l'affichage d'avant : une case par taille.
+
+**Livrer un lit coloré.** Ouvre la vente dans le **Journal** et touche **Marquer livrée** : la commande sort du stock et la nuance ne la montre plus. Rien d'autre à faire.
+
+**Supprimer une nuance ou une couleur.**
+
+- Une nuance qui n'a **jamais bougé** (jamais vendue, jamais comptée) peut être retirée dans la fiche du modèle.
+- Une nuance qui a un **historique de stock** ne se retire pas : l'application désactive le bouton et affiche « Cette nuance a un historique de stock : elle ne peut pas être retirée. » C'est voulu : le stock ne se supprime pas. Pour corriger, **renomme** la nuance ou **compte-la** ; ne cherche pas à effacer l'historique.
+- Une couleur se retire de la même façon : seulement si aucune de ses nuances n'a d'historique.
+
+**العربية باختصار:** لكل منتج **ألوان** مثل بيج وأزرق، وكل لون يجمع **درجات** لها أسماء محددة مثل رملي وكتاني. الدرجة منتج مستقل: لها سعرها وسعر شرائها ومخزونها وطلباتها. لإضافتها: من « الإعدادات ← الكتالوج » افتح المنتج، ثم في « الألوان والدرجات » اضغط « إضافة لون » واكتب الاسم (وإن أردت بالعربية)، ثم « إضافة درجة » واكتب الاسم؛ ويمكن إضافة عدة درجات بفاصلة. عند إضافة اللون الأول تحتفظ المقاسات بكمياتها المجرودة. « طريقة البيع » تحدد إن كان المنتج **متوفراً** (قطعة حاضرة تُخصم عند البيع) أو **حسب الطلب** (طلب يُضاف عند البيع ويُخصم عند التسليم)؛ تُطبَّق على كل المقاسات ويمكن تغيير مقاس أو درجة وحدها. عند البيع اختر المقاس ثم اللون ثم الدرجة، وتأكد من السطر في أعلى النافذة قبل البيع. عند الجرد اضغط على الدرجة في « المخزون » وجرّد كميتها وحدها. عند التسليم اضغط « تم التسليم » في اليومية. إذا كان للدرجة حركة في المخزون فلا يمكن حذفها: صحح بإعادة التسمية أو بالجرد.
+
+## 5. Le stock — Stock 1 et Stock 2
 
 Ton stock vit dans **une seule application** et il a **deux stocks** : **Stock 1** et **Stock 2**. Les deux boutiques vendent à partir des deux. Il suit **deux choses différentes** :
 
@@ -48,7 +102,7 @@ Ton stock vit dans **une seule application** et il a **deux stocks** : **Stock 1
 3. Touche un modèle, puis la taille.
 4. Touche **Compter**, tape la quantité réellement présente, puis **Enregistrer le comptage**.
 
-Un article jamais compté affiche **« Non compté »** (un matelas) ou **« En commande »** (un lit) : ce n'est pas zéro, c'est inconnu. Le compteur **« à compter »** ne concerne que les matelas. Pour un lit, le nombre à saisir est le nombre de **commandes déjà vendues et pas encore livrées**.
+Un article jamais compté affiche **« Non compté »** (un matelas) ou **« En commande »** (un lit) : ce n'est pas zéro, c'est inconnu. Le compteur **« à compter »** ne concerne que les matelas. Pour un lit, le nombre à saisir est le nombre de **commandes déjà vendues et pas encore livrées**. Si le modèle a des couleurs, touche ensuite la **nuance** : chaque nuance a son propre comptage (voir la section 4).
 
 **Quand tu vends.**
 
@@ -77,20 +131,20 @@ La feuille de vente affiche **« Quel stock ? »** avec **Stock 1** et **Stock 2
 
 **العربية باختصار:** المخزون واحد في التطبيق وله مخزنان: المخزن 1 والمخزن 2. يتابع شيئين مختلفين: **المراتب** قطع حقيقية، و**الأسرّة** طلبات مبيعة لم تُسلّم بعد. عند الجرد أدخل العدد الحقيقي لكل مقاس: للمرتب عدد القطع، وللسرير عدد الطلبات غير المسلّمة. عند البيع **تختار أنت** المخزن (1 أو 2) في كل بيعة، والتطبيق يملأ آخر اختيار فقط. المرتب ينقص من المخزن المختار، والسرير يُضاف إليه كطلب، ويمكنك كتابة اسم المشتري. عند تسليم السرير اضغط « تم التسليم » في اليومية فيخرج من المخزون. الطلبات القديمة تُجرد كعدد بدون اسم، وكل بيعة جديدة تحمل اسم صاحبها. « نفد » لا يمنع البيع أبداً. المخزون لا يمس الصندوق ولا الفايدة. العامل في المحل 2 لا يرى أي كمية.
 
-## 5. Avance / Reste
+## 6. Avance / Reste
 
 - **Comptant total** : le client paie tout.
 - **Avance** : il paie une partie ; le **Reste (El Baki)** apparaît dans **Journal → À encaisser**.
 - Quand il paie le reste : Journal → À encaisser → **Encaisser**.
 
-## 6. Fermer la journée
+## 7. Fermer la journée
 
 1. **Journal**.
 2. Regarde **Caisse attendue**.
 3. **Clôturer**, compte l'argent, saisis le montant.
 4. L'écart s'affiche : c'est normal, c'est pour vérifier.
 
-## 7. Bilans
+## 8. Bilans
 
 - **Aujourd'hui / 7 jours / Ce mois / Tout**.
 - La grande phrase dit combien tu as gagné.
@@ -108,7 +162,7 @@ La feuille de vente affiche **« Quel stock ? »** avec **Stock 1** et **Stock 2
 
 **العربية باختصار:** من « اليومية » اضغط على البيع ثم « حذف البيع »، أو من « الحسابات ← كل قطعة انباعت ». تختفي من الحسابات ومن الصندوق، وتبقى في اليومية مع إمكانية الاسترجاع. البيع بخسارة لا يُحذف: استعمل « إرجاع / استرداد » في اليومية.
 
-## 8. Changer les catégories
+## 9. Changer les catégories
 
 1. **Réglages** (l'engrenage en haut), puis **Catégories**.
 2. Les trois catégories de base — **Matelas**, **Lits & commandes**, **Autres** — se renomment mais ne se suppriment jamais.
@@ -119,7 +173,7 @@ La feuille de vente affiche **« Quel stock ? »** avec **Stock 1** et **Stock 2
 
 **العربية باختصار:** من « الإعدادات ← الفئات » غيّر اسم الفئات الثلاث أو أضف فئة جديدة (بالفرنسية والعربية). لا تُحذف فئة إلا إذا لم يستعملها أي منتج. وفي بطاقة المنتج اختر الفئة والرمز.
 
-## 9. Bilan des ventes en PDF
+## 10. Bilan des ventes en PDF
 
 1. **Bilans → Bilan des ventes**.
 2. Choisis l'année en haut de l'écran.
@@ -129,7 +183,7 @@ La feuille de vente affiche **« Quel stock ? »** avec **Stock 1** et **Stock 2
 
 **العربية باختصار:** من « الحسابات » افتح « حصيلة المبيعات »، اختر السنة، ثم « تحميل ملف PDF ». الملف يعمل دون شبكة ويكون بلغة التطبيق.
 
-## 10. Les prix d'achat (important)
+## 11. Les prix d'achat (important)
 
 Au début, les prix d'achat sont **vides** : l'application connaît le prix de vente, pas ton prix d'achat.
 Tant que le prix d'achat n'est pas saisi :
@@ -145,7 +199,7 @@ Le prix d'achat s'appelle **سعر الشراء** en arabe. C'est le même monta
 
 **العربية باختصار:** أسعار الشراء تُدخل من « الإعدادات ← أسعار الشراء » أو من « اليومية ← البيع »، وكذلك في « البيع الحر ». هو نفس المبلغ السابق: تغيّر الاسم فقط. بدون سعر الشراء تبقى الفايدة غير محسوبة.
 
-## 11. Sauvegarde et synchronisation
+## 12. Sauvegarde et synchronisation
 
 - En haut : **Synchronisé** = tout est dans Supabase.
 - **En attente de synchro** = garde l'application ouverte quelques secondes.
@@ -155,7 +209,7 @@ Le prix d'achat s'appelle **سعر الشراء** en arabe. C'est le même monta
 
 **العربية باختصار:** التطبيق يحفظ كل بيعة محلياً ويرسلها إلى السحابة عند الاتصال. إن ظهر « في انتظار المزامنة » اتركه متصلاً قليلاً. لا تحذف الأيقونة ولا بيانات Safari.
 
-## 12. Pourquoi c'est facile — Alex Hormozi
+## 13. Pourquoi c'est facile — Alex Hormozi
 
 > **Valeur = (résultat rêvé × certitude) ÷ (délai × effort)**
 
@@ -166,10 +220,12 @@ Le prix d'achat s'appelle **سعر الشراء** en arabe. C'est le même monta
 
 C'est pour ça que l'application ne demande pas de calcul mental : elle enlève le temps et l'effort, et rend le résultat certain. C'est exactement ce qui fait qu'on l'utilise tous les jours.
 
-## 13. Ce qu'il ne faut pas faire
+## 14. Ce qu'il ne faut pas faire
 
 - Ne pas l'utiliser dans un onglet Safari.
 - Ne pas laisser une journée se terminer avec **« En attente de synchro »** sans la remettre en ligne.
 - Ne pas vendre à un prix inférieur au prix d'achat sans le garde-fou **Perte**.
 - Ne pas oublier de saisir les prix d'achat : sans eux, la Fayda ne peut pas être juste.
+- Ne pas retirer une nuance ou une couleur qui a un historique de stock : l'application le refuse, et c'est voulu. Corrige en recomptant ou en renommant.
+- Ne pas confondre une **couleur** et une **catégorie** : la catégorie range les modèles (« Matelas »), la couleur range les nuances (« Beige »).
 - Ne pas confondre **Stock** et **Catalogue** : le Catalogue a les modèles, les tailles et les prix ; le Stock a les pièces réellement présentes dans Stock 1 et Stock 2.

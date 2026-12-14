@@ -1,5 +1,12 @@
 import { businessDateOf } from '@/domain/dates'
 import { buildSaleViews, canVoidSale } from '@/domain/metrics'
+import {
+  clearedOptionFields,
+  duplicateVariantKey,
+  optionFields,
+  optionSnapshotOf,
+  type OptionFields,
+} from '@/domain/options'
 import { isCounted } from '@/domain/stock'
 import type {
   Closing,
@@ -44,7 +51,9 @@ export interface ImportBackupOptions {
   /**
    * Re-queue every imported row for upload. Defaults to true for a user
    * backup restore; pass false for a snapshot that came FROM the cloud, which
-   * would otherwise echo every remote row back into the outbox.
+   * would otherwise echo every remote row back into the outbox. The rows that
+   * keep a local colour field the snapshot does not know are queued anyway, so
+   * the shade can reach the cloud after migration 008 (see `importBackup`).
    */
   requeue?: boolean
 }
@@ -129,6 +138,10 @@ export async function createSale(input: NewSaleInput, settings: Settings): Promi
     costDa: line.costDa,
     qty: line.qty,
     categoryId: line.categoryId,
+    // Instantané de couleur, posé d'un seul geste : `{}` pour un article sans
+    // couleur (la charge historique ne bouge pas), les cinq champs sinon. Un
+    // champ copié à la main finirait par être oublié (R-BLK-3).
+    ...optionSnapshotOf(line),
   }))
 
   const payments: Payment[] = []
@@ -483,9 +496,26 @@ export async function setLineCost(lineId: string, costDa: number | null): Promis
  * Fields an operator may correct on a sold line. `variantId` is part of the
  * patch because a size exchange must move the stock impact to the new size —
  * rewriting `sizeLabel` alone would leave the line pointing at the old variant.
+ * The five colour snapshots ride with it: an exchange between two shades of the
+ * same size must move the ticket too, or the stock points at one shade and the
+ * ticket displays the other (R-BLK-4). A patch toward a colourless size passes
+ * the five fields as `null` (see `clearedOptionFields()`).
  */
 export type LinePatch = Partial<
-  Pick<SaleLine, 'sizeLabel' | 'unitPriceDa' | 'costDa' | 'qty' | 'discountDa' | 'variantId'>
+  Pick<
+    SaleLine,
+    | 'sizeLabel'
+    | 'unitPriceDa'
+    | 'costDa'
+    | 'qty'
+    | 'discountDa'
+    | 'variantId'
+    | 'optionFamily'
+    | 'optionFamilyAr'
+    | 'optionLabel'
+    | 'optionLabelAr'
+    | 'optionHex'
+  >
 >
 
 export interface UpdateLineOptions {
@@ -774,18 +804,55 @@ export async function saveProduct(product: Product, variants: Variant[]): Promis
   // The linked shop's catalogue belongs to the owner: the vendeur app mirrors
   // it and must never enqueue a product or a variant of its own.
   if (isVendeur()) throw new Error('Le catalogue du vendeur est en lecture seule.')
+  // F2 : deux variantes de même `(taille, famille, nuance)` — la clé `null`
+  // comprise — seraient deux cellules de stock indiscernables. Le dépôt refuse
+  // d'écrire quoi que ce soit ; l'éditeur valide avant, ce throw est le garde-fou
+  // du contrat (SPEC §3.2).
+  const duplicate = duplicateVariantKey(variants)
+  if (duplicate) throw new Error(`Nuance en double : ${duplicate}`)
+
   const db = await getDb()
-  const tx = db.transaction(['products', 'variants', 'outbox'], 'readwrite')
+  const tx = db.transaction(
+    ['products', 'variants', 'stockMovements', 'linkedStock', 'outbox'],
+    'readwrite',
+  )
+  const existingRows = await tx.objectStore('variants').index('by-product').getAll(product.id)
+  const storedById = new Map(existingRows.map((row) => [row.id, row]))
+  const existing = existingRows.map((row) => row.id)
+  const keep = new Set(variants.map((variant) => variant.id))
+  // Le registre stock ne connaît pas la nature d'une ligne : basculer
+  // « En stock » ↔ « Sur Commande » réinterpréterait ses mouvements (lit compté
+  // → commande fantôme, ou commande → pièce physique jamais reçue). Même garde
+  // que la suppression d'une nuance : on refuse avant la moindre écriture.
+  const ownHistory = tx.objectStore('stockMovements').index('by-variant')
+  const linkedHistory = tx.objectStore('linkedStock').index('by-variant')
+  for (const variant of variants) {
+    const previous = storedById.get(variant.id)
+    if (!previous || previous.availability === variant.availability) continue
+    const [own, linked] = await Promise.all([
+      ownHistory.count(variant.id),
+      linkedHistory.count(variant.id),
+    ])
+    if (own > 0 || linked > 0) {
+      throw new Error('Mode de vente verrouillé : cette variante a un historique de stock.')
+    }
+  }
+
   tx.objectStore('products').put(product)
   tx.objectStore('outbox').put(outboxItem('product', product.id, 'upsert', product))
 
-  const existing = await tx.objectStore('variants').index('by-product').getAllKeys(product.id)
-  const keep = new Set(variants.map((variant) => variant.id))
+  // R-BLK-2 : une variante qui a bougé du stock ne disparaît jamais. Le registre
+  // n'a aucune clé étrangère (migration 007) : supprimer la variante rendrait ses
+  // lignes invisibles (ni fiche, ni héros, ni ruptures). On garde la variante et
+  // on ne pousse aucun `delete` ; l'opérateur la voit réapparaître à la
+  // réouverture de l'éditeur (R-MAJ-10).
   for (const key of existing) {
-    if (!keep.has(String(key))) {
-      await tx.objectStore('variants').delete(key)
-      tx.objectStore('outbox').put(outboxItem('variant', String(key), 'delete', { id: key }))
-    }
+    if (keep.has(String(key))) continue
+    const id = String(key)
+    const [own, linked] = await Promise.all([ownHistory.count(id), linkedHistory.count(id)])
+    if (own > 0 || linked > 0) continue
+    await tx.objectStore('variants').delete(key)
+    tx.objectStore('outbox').put(outboxItem('variant', id, 'delete', { id }))
   }
   for (const variant of variants) {
     tx.objectStore('variants').put(variant)
@@ -797,10 +864,27 @@ export async function saveProduct(product: Product, variants: Variant[]): Promis
 export async function deleteProduct(productId: string): Promise<void> {
   if (isVendeur()) throw new Error('Le catalogue du vendeur est en lecture seule.')
   const db = await getDb()
-  const tx = db.transaction(['products', 'variants', 'outbox'], 'readwrite')
+  const tx = db.transaction(
+    ['products', 'variants', 'stockMovements', 'linkedStock', 'outbox'],
+    'readwrite',
+  )
+  // Same rule as a shade deletion: a model with any stock history is kept so
+  // its ledger rows never become invisible. The editor disables the button;
+  // this is the repository guard for every other caller.
+  const variantKeys = await tx.objectStore('variants').index('by-product').getAllKeys(productId)
+  const ownHistory = tx.objectStore('stockMovements').index('by-variant')
+  const linkedHistory = tx.objectStore('linkedStock').index('by-variant')
+  for (const key of variantKeys) {
+    const [own, linked] = await Promise.all([
+      ownHistory.count(String(key)),
+      linkedHistory.count(String(key)),
+    ])
+    if (own > 0 || linked > 0) {
+      throw new Error('Ce modèle a un historique de stock : il ne peut pas être supprimé.')
+    }
+  }
   tx.objectStore('products').delete(productId)
   tx.objectStore('outbox').put(outboxItem('product', productId, 'delete', { id: productId }))
-  const variantKeys = await tx.objectStore('variants').index('by-product').getAllKeys(productId)
   for (const key of variantKeys) {
     tx.objectStore('variants').delete(key)
     tx.objectStore('outbox').put(outboxItem('variant', String(key), 'delete', { id: key }))
@@ -908,6 +992,57 @@ export async function exportBackup(): Promise<string> {
   )
 }
 
+/**
+ * Garde anti-écrasement des couleurs (R-BLK-1, SPEC §4.3).
+ *
+ * Une lecture cloud peut précéder la migration 008 : la réponse ne porte alors
+ * **aucune** clé de couleur, et importer ces enregistrements tels quels
+ * effacerait toutes les nuances saisies localement (puis le push suivant les
+ * effacerait dans le cloud, sans erreur). Les clés absentes de la source sont
+ * donc complétées par les valeurs locales. Une source qui porte la clé — même à
+ * `null` — reste autoritaire : « j'ai retiré la couleur » doit atteindre le
+ * cloud (D3).
+ *
+ * Une restauration de sauvegarde utilisateur (`requeue: true`) n'utilise PAS
+ * cette fusion : elle restaure le catalogue tel qu'il était, sans couleur.
+ * Quand la fusion garde des champs locaux, `importBackup` ré-empile la ligne
+ * fusionnée (S-1) : sans cela, la nuance resterait sur l'appareil et
+ * n'atteindrait jamais le cloud, donc jamais le vendeur.
+ */
+function mergeOptionFields<T extends OptionFields & { id: string }>(
+  incoming: T,
+  local: OptionFields | undefined,
+): T {
+  if (!local || 'optionFamily' in incoming) return incoming
+  const kept = optionFields(local)
+  return Object.keys(kept).length > 0 ? { ...incoming, ...kept } : incoming
+}
+
+/** Vrai quand l'enregistrement porte au moins une des cinq clés de couleur. */
+function carriesOptionFields(record: OptionFields): boolean {
+  // Même détection que la lecture distante (`optionsOfRow`) : famille et nuance
+  // sont toujours posées ou retirées ensemble (F1).
+  return 'optionFamily' in record || 'optionLabel' in record
+}
+
+/**
+ * S-2 — une restauration de sauvegarde utilisateur (`requeue: true`) est
+ * autoritaire : le fichier gagne en local, il doit donc gagner aussi dans le
+ * cloud. Un enregistrement restauré **sans aucune clé** de couleur (sauvegarde
+ * écrite avant V4) sérialiserait sans colonne `option_*` : l'upsert PostgREST
+ * conserverait alors les anciennes couleurs du cloud, que l'opérateur vient de
+ * « retirer » — et que le vendeur continuerait de recevoir. Matérialiser les
+ * cinq clés à `null` fait envoyer un effacement explicite (D3).
+ *
+ * Le chemin « pull cloud » (`requeue: false`) n'applique jamais ceci : une clé
+ * absente y signifie « la base ne connaît pas encore les colonnes », pas
+ * « retire les couleurs » (garde R-BLK-1, `mergeOptionFields` ci-dessus).
+ */
+function materializeRestoredOptions<T extends OptionFields & { id: string }>(record: T): T {
+  if (carriesOptionFields(record)) return record
+  return { ...record, ...clearedOptionFields() }
+}
+
 export async function importBackup(raw: string, options: ImportBackupOptions = {}): Promise<void> {
   const parsed = JSON.parse(raw) as Partial<Snapshot> & { app?: string }
   if (parsed.app !== 'drahmi') throw new Error('Format inconnu')
@@ -928,6 +1063,15 @@ export async function importBackup(raw: string, options: ImportBackupOptions = {
     ],
     'readwrite',
   )
+  // Les enregistrements locaux sont lus AVANT les `clear()` : ce sont eux qui
+  // portent les nuances qu'un snapshot cloud d'avant 008 ne connaît pas.
+  const preserveOptions = options.requeue === false
+  const localVariants = preserveOptions
+    ? new Map((await tx.objectStore('variants').getAll()).map((variant) => [variant.id, variant]))
+    : null
+  const localLines = preserveOptions
+    ? new Map((await tx.objectStore('lines').getAll()).map((line) => [line.id, line]))
+    : null
   // A backup written before the stock feature has no `stockMovements` key.
   // Clearing the ledger then would erase a count the operator made after that
   // backup: preserve the local stock and only replace what the file carries.
@@ -946,11 +1090,43 @@ export async function importBackup(raw: string, options: ImportBackupOptions = {
     tx.objectStore('linkedStock').clear(),
   ])
   if (hasStock) await tx.objectStore('stockMovements').clear()
+  // S-1 — une source d'avant 008 ne connaît pas les couleurs. Quand la fusion
+  // garde une nuance locale, la ligne fusionnée doit repartir dans l'outbox
+  // (vidé juste au-dessus) pour atteindre le cloud après la migration 008.
+  // Seules les lignes réellement fusionnées sont ré-empilées : un pull cloud ne
+  // doit jamais renvoyer les lignes distantes inchangées. L'outbox est celle de
+  // cette transaction, donc aucun doublon ne peut être créé (le clear a déjà eu
+  // lieu) et `outboxItem` donne un `createdAt` monotone qui la place en dernier
+  // pour le coalesceur.
+  const queueMergedOptions = <T extends OptionFields & { id: string }>(
+    entity: 'variant' | 'sale_line',
+    incoming: T,
+    local: OptionFields | undefined,
+  ): T => {
+    const merged = mergeOptionFields(incoming, local)
+    if (merged !== incoming) {
+      tx.objectStore('outbox').put(outboxItem(entity, incoming.id, 'upsert', merged))
+    }
+    return merged
+  }
+
   if (parsed.settings) tx.objectStore('settings').put(parsed.settings, SETTINGS_KEY)
   for (const product of parsed.products ?? []) tx.objectStore('products').put(product)
-  for (const variant of parsed.variants ?? []) tx.objectStore('variants').put(variant)
+  for (const variant of parsed.variants ?? []) {
+    tx.objectStore('variants').put(
+      preserveOptions
+        ? queueMergedOptions('variant', variant, localVariants?.get(variant.id))
+        : materializeRestoredOptions(variant),
+    )
+  }
   for (const sale of parsed.sales ?? []) tx.objectStore('sales').put(sale)
-  for (const line of parsed.lines ?? []) tx.objectStore('lines').put(line)
+  for (const line of parsed.lines ?? []) {
+    tx.objectStore('lines').put(
+      preserveOptions
+        ? queueMergedOptions('sale_line', line, localLines?.get(line.id))
+        : materializeRestoredOptions(line),
+    )
+  }
   for (const payment of parsed.payments ?? []) tx.objectStore('payments').put(payment)
   for (const movement of parsed.movements ?? []) tx.objectStore('movements').put(movement)
   for (const closing of parsed.closings ?? []) tx.objectStore('closings').put(closing)
@@ -959,7 +1135,9 @@ export async function importBackup(raw: string, options: ImportBackupOptions = {
   }
   await tx.done
   // A cloud snapshot is already the source of truth: re-queueing it would push
-  // every remote row back to Postgres. Only a user backup needs the re-upload.
+  // every remote row back to Postgres. Only the rows that kept a local colour
+  // were queued (in the transaction above), and only a user backup re-uploads
+  // everything.
   if (options.requeue !== false) await requeueAllLocalRecords()
 }
 

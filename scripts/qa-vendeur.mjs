@@ -48,10 +48,14 @@ function startPreview() {
   // Vite directly: the tracked pid must be the server itself, otherwise Windows
   // keeps it alive after QA and the next run hits `--strictPort`.
   const viteBin = path.join(process.cwd(), 'node_modules', 'vite', 'bin', 'vite.js')
-  return spawn(process.execPath, [viteBin, 'preview', '--port', String(PORT), '--strictPort'], {
-    stdio: 'ignore',
-    env: process.env,
-  })
+  return spawn(
+    process.execPath,
+    [viteBin, 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock'],
+    {
+      stdio: 'ignore',
+      env: process.env,
+    },
+  )
 }
 
 function stopPreview(child) {

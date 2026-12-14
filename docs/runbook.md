@@ -37,6 +37,7 @@ Preview (test) qui est isolé par RLS (`shop_id = auth.uid()`).
 3. Merger dans `main` → Vercel déploie automatiquement en Production.
 4. Vérifier `/api/health`, la page, l'API PIN et le manifeste.
 5. Surveiller les logs Vercel 24 h.
+6. **Migrations avant l'application** : toute migration additive (`005_categories_and_family`, `007_stock`, `008_variant_options`) s'applique **avant** le déploiement du build correspondant. L'ordre inverse n'efface rien (l'outbox rejoue), mais laisse les écritures concernées en file d'attente et, pour les couleurs, garde les nuances hors du cloud.
 
 Le projet est connecté à GitHub ; chaque push sur `main` déploie. L'auteur des
 commits doit correspondre au compte GitHub (`SalahAmm
@@ -163,13 +164,115 @@ L'application réaffiche alors tout en « Non compté » puis se resynchronise a
 **Limites connues :**
 
 - Le miroir du stock de la boutique liée se rafraîchit à l'ouverture de l'onglet Stock, au retour du réseau et au retour au premier plan, avec un TTL de 2 minutes. Hors ligne, le propriétaire voit le dernier état connu (« Hors ligne — dernière mise à jour … »).
-- **Règle de comptage :** un inventaire enregistre la **quantité réellement comptée**, et l'application ignore tout mouvement antérieur à ce comptage. Une vente de la Boutique 2 faite avant le comptage mais synchronisée après ne décale donc plus le chiffre. La seule limite restante est l'ordre des horloges des deux téléphones : compter de préférence quand les deux appareils sont à jour (ou recompter après la synchro), et garder les deux iPhone à l'heure automatique.
+- **Règle de comptage :** un inventaire enregistre la **quantité réellement comptée**. Pour un **matelas** (« En stock »), c'est absolu : les mouvements antérieurs sont ignorés. Pour un **lit** (« Sur Commande »), la quantité est une file de commandes : l'écran **attend une synchronisation fraîche du miroir Boutique 2** avant d'ouvrir le comptage, puis la file reste « comptage initial + commandes actives ». Une livraison ou une commande antérieure synchronisée après le comptage peut donc encore décaler la file : compter de préférence quand les deux appareils sont à jour, et garder les deux iPhone à l'heure automatique.
 - Aucun décrément rétroactif : les ventes antérieures à la version Stock n'ont pas de mouvement. Un rétablissement de vente n'écrit rien s'il n'y a pas de mouvement d'origine.
-- Passer une taille de « En stock » à « Sur Commande » (ou l'inverse) **change la nature de la cellule** : les mouvements passés restent, mais sont relus sous la nouvelle nature (pièces → commandes ou commandes → pièces) et la quantité affichée peut devenir incohérente. Compter la cellule dans chaque stock après le changement, en connaissance de cause.
+- **Mode de vente verrouillé par l'historique :** dès qu'une variante a un mouvement ou un comptage, « En stock » ↔ « Sur Commande » ne peut plus changer. Le registre ne stocke pas la nature d'une ligne : une bascule relirait un comptage de matelas comme une commande fantôme, ou des commandes comme des pièces jamais reçues. L'éditeur désactive les boutons et `repo.saveProduct` refuse l'écriture. Pour changer le mode d'un modèle, il faut une variante sans historique (ou une nouvelle variante).
 - Les mouvements sont immuables côté application : une erreur se corrige par un nouvel inventaire, jamais par une suppression.
 - Le miroir lit au plus 50 000 lignes du registre lié (des décennies de ventes). Au-delà, il faudra afficher une bannière « tronqué » plutôt que de couper en silence.
 - **Performance connue :** après chaque écriture de stock, l'application relit le snapshot complet de la base locale ; au-delà de quelques milliers de mouvements (plusieurs années d'activité), cette relance peut approcher la seconde sur un iPhone ancien. L'écriture elle-même reste locale et quasi instantanée, aucune vente n'attend le réseau ; si cela devient sensible, optimiser la relance par table (`loadStockSnapshot` ciblé) — mesuré dans `.scratch/stock/PERF.md`.
 - Le rendu de la fiche d'un lit dépend du snapshot « Boutique 2 » en lecture seule : chaque rafraîchissement du miroir peut re-rendre la fiche ouverte. Acceptable à l'échelle d'un carnet de commandes, à revoir si le miroir devient très volumineux.
+
+## Couleurs et nuances (modèles colorés)
+
+Un **Modèle** peut se décliner en **Couleurs** (« Beige », « Bleu ») et en **Nuances** nommées (« Sable », « Lin », « Bleu nuit »), saisies en français et en arabe. **Une nuance est une variante** : même `variantId`, même prix, même coût, même nature, même ligne de stock, mêmes commandes en attente. Décision et options écartées : [ADR 0012](./adr/0012-couleurs-et-nuances.md).
+
+**Invariants à ne jamais casser :**
+
+1. Une nuance est une variante : aucune table, aucun store IndexedDB, aucune identité de stock en plus. `variantId` reste l'identité unique du stock, des ventes, des tickets et des sauvegardes.
+2. Les cinq colonnes (`option_family`, `option_family_ar`, `option_label`, `option_label_ar`, `option_hex` sur `variants` et `sale_lines`) sont **tri-état** : clé absente = article jamais coloré (enregistrement d'avant V4) ; clé présente à `null` = couleur retirée. Ne jamais « compléter » une colonne absente et ne jamais écrire `null` à la place d'une nuance locale.
+3. Une variante qui a bougé du stock ne se supprime jamais : le dépôt refuse de la retirer (registre local **et** miroir de la Boutique 2) et l'éditeur désactive le bouton avec un message. Une erreur de nuance se corrige en renommant ou en recomptant, jamais en supprimant l'historique.
+4. La première couleur **adopte** les variantes existantes de chaque taille : identifiant, prix, coût, nature et inventaire déjà compté conservés.
+5. Le vendeur reçoit les couleurs par `linked_catalogue()` (clés JSON camelCase, voir ci-dessous) et **toujours aucun prix d'achat, aucune quantité, aucun total**.
+6. IndexedDB reste en version **2** et la sauvegarde JSON en version **2** : aucune migration de données locale, aucune nouvelle table.
+7. Un ticket antérieur à V4 n'a pas les cinq champs : il s'affiche avec la taille seule, sans libellé inventé. L'échange vers une variante sans couleur écrit les cinq champs à `null` (clé présente) pour qu'aucune ancienne nuance ne reste sur le ticket.
+
+### Mise en place (migration 008 avant l'application)
+
+La migration est `supabase/migrations/008_variant_options.sql`. Elle est **strictement additive** et **rejouable** : dix colonnes nullables, `add column if not exists`, `create or replace function`, aucune réécriture de ligne, aucune contrainte, aucun index, aucune policy, aucun trigger.
+
+1. Sauvegarde nocturne verte, puis **Réglages → Données → Exporter une copie** sur l'iPhone du propriétaire.
+2. **SQL Editor → New query**, coller `008_variant_options.sql`, **Run**.
+3. Exécuter les requêtes de vérification ci-dessous. **Aucune ne doit échouer** avant de continuer.
+4. Déployer l'application propriétaire, puis **`drahmi-vendeur` dans la même fenêtre**.
+5. iPhone du propriétaire : déverrouiller, toucher **Synchroniser** (l'outbox rejoue les variantes qui auraient échoué), ouvrir **Réglages → Catalogue**, ajouter une couleur et une nuance sur un modèle, vérifier qu'une quantité déjà comptée se lit toujours sur la nuance.
+6. Téléphone du vendeur : forcer la synchro du catalogue (rouvrir l'application avec du réseau ; le miroir se rafraîchit aussi au retour au premier plan et toutes les **5 minutes**), puis vérifier qu'une couleur s'affiche dans la feuille de vente, sans aucune quantité.
+
+**Requêtes de vérification (avant de déployer) :**
+
+```sql
+-- 1. Les dix colonnes existent : attendu sale_lines = 5, variants = 5.
+select table_name, count(*) as option_columns
+from information_schema.columns
+where table_schema = 'public'
+  and table_name in ('variants', 'sale_lines')
+  and column_name in ('option_family','option_family_ar','option_label','option_label_ar','option_hex')
+group by table_name order by table_name;
+
+-- 2. Toutes nullables, sans défaut : attendu 10 lignes is_nullable = 'YES'.
+select table_name, column_name, data_type, is_nullable, column_default
+from information_schema.columns
+where table_schema = 'public'
+  and column_name like 'option\_%'
+order by 1, 2;
+
+-- 3. La fonction expose les cinq clés camelCase et ne fuit aucun coût.
+select
+  pg_get_functiondef('public.linked_catalogue()'::regprocedure) like '%''optionFamily''%'   as has_family,
+  pg_get_functiondef('public.linked_catalogue()'::regprocedure) like '%''optionLabelAr''%' as has_label_ar,
+  pg_get_functiondef('public.linked_catalogue()'::regprocedure) like '%option_hex%'         as has_hex,
+  pg_get_functiondef('public.linked_catalogue()'::regprocedure) like '%cost_price_da%'      as leaks_cost; -- false
+
+-- 4. Aucune ligne réécrite par la migration : attendu 0 / 0.
+select count(*) from public.variants   where option_family is not null;
+select count(*) from public.sale_lines where option_family is not null;
+
+-- 5. RLS inchangée : même nombre de policies qu'avant 008. Valeurs de la base
+--    courante : variants 4, sale_lines 4 (3 policies `*_own` + la lecture liée
+--    ajoutée par 006). Comparer avant/après plutôt qu'une valeur en dur.
+select tablename, count(*) from pg_policies
+where schemaname = 'public' and tablename in ('variants','sale_lines')
+group by tablename order by tablename;
+```
+
+`notify pgrst, 'reload schema'` est asynchrone : si PostgREST répond `400 / PGRST204 (column ... does not exist)` sur une écriture juste après la migration, attendre ~5 s puis réessayer. Ce code est le symptôme exact d'un **mauvais ordre** (application déployée avant la migration).
+
+### Synchronisation des couleurs vers le vendeur
+
+`linked_catalogue()` est recréée par la migration 008 : le tableau `variants` de la charge gagne les cinq champs sous leurs clés **camelCase** (`optionFamily`, `optionFamilyAr`, `optionLabel`, `optionLabelAr`, `optionHex`). `vendeur-catalogue.ts` les lit de façon tolérante : une clé absente (propriétaire encore en V3) laisse l'article sans couleur, sans plantage. La fonction **ne sélectionne toujours pas `cost_price_da`** : l'invariant de l'ADR 0010 est intact. Le miroir du catalogue a un TTL de **5 minutes** ; une couleur créée côté propriétaire peut donc mettre jusqu'à 5 minutes à apparaître côté employé.
+
+Vérification rapide d'un mauvais déploiement : si le propriétaire voit ses couleurs et le vendeur non, la requête 3 doit montrer `has_family = true`. Si elle est à `false`, `linked_catalogue()` n'a pas été recréée : ré-exécuter `008_variant_options.sql` (idempotent).
+
+### Sauvegarde et restauration avec les couleurs
+
+- **Export / import JSON locaux :** version de sauvegarde **inchangée (2)**. Les cinq champs voyagent dans les objets `variants` et `lines` existants, sans nouvelle clé de format.
+- **Sauvegarde nocturne GitHub** : les colonnes `option_*` sont exportées avec les tables existantes ; `stock_movements` est déjà dans la liste depuis la version Stock. Aucune action de configuration.
+- **Sauvegarde V4 lue par une app V3** : les cinq propriétés sont ignorées champ par champ ; les articles restent vendables, sans couleur.
+- **Sauvegarde V3 restaurée dans V4** : le catalogue revient tel qu'il était, donc sans couleur. C'est le sens d'une restauration, pas une perte de données.
+- **Pull cloud pendant que la base est encore en 007** : la lecture omet les clés absentes et l'import de snapshot (`requeue: false`) **préserve** les nuances locales qu'une source ne connaît pas. Une restauration de sauvegarde **utilisateur** (`requeue: true`) reste autoritaire et ne fusionne rien.
+- **Ne jamais « réparer » une synchro en effaçant les données locales** : les couleurs sont locales d'abord et repartent par l'outbox après la migration.
+
+### Garde des identifiants et des suppressions
+
+- Le dépôt conserve l'identifiant des variantes présentes dans le brouillon et **refuse** de supprimer une variante qui compte au moins une ligne de registre (stock local ou miroir de la Boutique 2). L'éditeur désactive le retrait et affiche « Cette nuance a un historique de stock : elle ne peut pas être retirée. »
+- Une nuance sans aucun mouvement se retire normalement (suppression locale + `delete` dans l'outbox).
+- Deux variantes de même `(taille, couleur, nuance)` (espaces et casse normalisés) sont refusées : l'éditeur valide avant, et le dépôt lève `Nuance en double : …` sans rien écrire si on l'appelle quand même.
+- Supprimer un **modèle** reste inchangé : ses variantes partent, le registre survit sans clé étrangère. Ne pas confondre avec « retirer une nuance », qui est gardé.
+
+### Performance avec beaucoup de nuances
+
+- Un modèle de 6 tailles × 8 nuances = **48 variantes** ; 20 modèles complètement colorés ≈ **960 variantes**. Budgets : premier rendu de l'onglet Stock < 400 ms sur iPhone 12, aller-retour de rail ≤ 1 frame, écriture IndexedDB < 16 ms.
+- L'outbox regroupe désormais les écritures d'une même table en **un seul POST (≤ 200 lignes, `on_conflict=id`)**, avec repli ligne par ligne sur un `400` : c'est ce qui rend le premier envoi après colorisation supportable par iOS. Si une synchro reste bloquée, vérifier d'abord la migration (erreur `400`), puis les logs Vercel.
+- L'écran Stock ne déplie **qu'une carte à la fois** ; le tiroir de l'éditeur ne montre que les lignes utiles (pas un pavé de champs par taille × nuance). Mesurer avec `?demo=1` colorisé avant d'ajouter des nuances en production.
+- Chaque écriture de stock relit le snapshot local complet : au-delà de quelques milliers de mouvements, la relance peut approcher la seconde sur un iPhone ancien (limite déjà connue, non aggravée par les couleurs).
+- Côté vendeur, la charge `linked_catalogue()` grossit avec les variantes (~200–300 Ko pour 960 variantes) et se rafraîchit au plus toutes les 5 minutes.
+
+### Tickets anciens et PDF de la Boutique 2
+
+Un ticket antérieur à V4 n'a pas les cinq champs : il s'affiche avec la **taille seule** (`160×190`), jamais un libellé inventé ni une clé manquante. Les lignes de la Boutique 2 suivent la même règle : `LinkedSoldLine` ne porte pas encore les cinq champs, donc le détail et le PDF affichent la taille seule (dégradé, jamais cassé). Un échange vers une variante sans couleur écrit les cinq champs à `null` (clés présentes) : le ticket ne peut pas garder une ancienne nuance.
+
+### Retour arrière
+
+Il n'y a **pas de retour arrière** après la première nuance écrite : `drop column` détruit des données. Une **ancienne version de l'application sur la base 008 fonctionne** (elle ignore les colonnes qu'elle reçoit) : c'est le seul retour arrière autorisé, en gardant les colonnes. Ne jamais exécuter de `drop column` sur `option_*`, même après une erreur de saisie : corriger la nuance, pas le schéma.
 
 ## Synchronisation (les deux applications)
 
@@ -181,7 +284,9 @@ La file d'envoi (outbox) est vidée, **sans action de l'opérateur**, dans ces c
 - **repise automatique toutes les 15 s** tant qu'il reste des lignes en attente (échec, réseau mort), tant que l'app est ouverte ;
 - bouton « Synchroniser » des Réglages pour le propriétaire.
 
-Côté vendeur, le miroir du catalogue est relu à l'ouverture, au déverrouillage, au retour au premier plan, au retour du réseau et **toutes les 5 minutes** tant que l'app reste ouverte (TTL de 5 min). Une pastille « En attente de synchro » qui reste allumée plus de 30 s alors que le réseau est bon signale un vrai refus serveur : ouvrir Réglages → Synchronisation (propriétaire) ou consulter les logs Vercel.
+Côté vendeur, le miroir du catalogue est relu à l'ouverture, au déverrouillage, au retour au premier plan, au retour du réseau et **toutes les 5 minutes** tant que l'app reste ouverte (TTL de 5 min). Il porte aussi les **couleurs et nuances** du catalogue propriétaire, toujours **sans aucune quantité ni aucun prix d'achat**. Une pastille « En attente de synchro » qui reste allumée plus de 30 s alors que le réseau est bon signale un vrai refus serveur : ouvrir Réglages → Synchronisation (propriétaire) ou consulter les logs Vercel.
+
+Depuis la version V4, les écritures d'une même table partent en **un seul POST (≤ 200 lignes)**, avec repli ligne par ligne en cas de refus : le premier envoi après la colorisation d'un modèle passe en quelques requêtes au lieu d'une par variante.
 
 ## Changer le code d’accès
 
@@ -226,7 +331,8 @@ node scripts/hash-pin.mjs <6 chiffres>
 - Pas de PITR base (plan gratuit) : la sauvegarde JSON nocturne est la protection.
 - L'échange de taille trace l'événement par une note de vente, pas par une table
   d'audit complète ; l'impact de stock, lui, suit la ligne et change de variante.
-- **Stock :** le registre est hors argent ; une cellule comptée vaut « quantité comptée + mouvements plus récents que ce comptage » (aucun compteur stocké). Les lits **Sur Commande** y sont des commandes en attente : la vente les fait entrer, « Marquer livrée » les fait sortir. Le miroir du stock de la boutique liée a un TTL de 2 min et reste périmé hors ligne ; l'inventaire reste juste parce qu'il est absolu, seul l'écart affiché avant validation peut être périmé.
+- **Stock :** le registre est hors argent ; une cellule comptée vaut « quantité comptée + mouvements plus récents que ce comptage » (aucun compteur stocké). Les lits **Sur Commande** y sont des commandes en attente : la vente les fait entrer, « Marquer livrée » les fait sortir. Le miroir du stock de la boutique liée a un TTL de 2 min et reste périmé hors ligne ; le comptage d'un lit attend une synchronisation fraîche avant de s'ouvrir, et le mode de vente d'une variante qui a un historique est verrouillé (voir plus haut).
+- **Couleurs et nuances :** un ticket antérieur à V4 affiche la taille seule, sans libellé inventé ; les lignes soldées et le PDF de la Boutique 2 portent désormais la nuance. L'unicité d'une nuance n'est pas contrainte en base — deux appareils hors ligne pourraient créer deux variantes de même clé, cas non atteignable dans l'usage réel puisque le propriétaire seul tient le catalogue — et le miroir vendeur peut avoir jusqu'à 5 minutes de retard sur une couleur créée.
 - Le branch protection GitHub est indisponible sur un dépôt privé gratuit ; la CI
   et la revue de code sont les garde-fous.
 - **Boutique liée :** l'employé n'a **aucun total** (ni jour, ni mois), aucune Fayda, aucun Prix

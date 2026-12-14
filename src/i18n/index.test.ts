@@ -150,4 +150,115 @@ describe('i18n', () => {
       expect(translate('ar', key)).not.toMatch(/[A-Za-z]/)
     }
   })
+
+  it('has the 56 V4 color and shade keys in both languages', () => {
+    const v4Keys: I18nKey[] = [
+      'sheet.sizeAndColor',
+      'sheet.lineOf',
+      'sheet.noSize',
+      'sheet.pickModelHint',
+      'common.noColor',
+      'common.colorCount',
+      'common.colorCountOne',
+      'common.shadeCount',
+      'common.shadeCountOne',
+      'common.shadesOf',
+      'stock.ledgerHint',
+      'settings.sizes',
+      'settings.colors',
+      'settings.colorsHint',
+      'settings.noColors',
+      'settings.addColor',
+      'settings.addShade',
+      'settings.colorName',
+      'settings.colorNameAr',
+      'settings.shadeNameFr',
+      'settings.shadeNameAr',
+      'settings.shade',
+      'settings.colorDot',
+      'settings.colorDotNone',
+      'settings.colorDotHint',
+      'settings.shadeBulkHint',
+      'settings.shadeArHint',
+      'settings.reuseColor',
+      'settings.reuseEmpty',
+      'settings.reuseCopied',
+      'settings.reuseCopiedOne',
+      'settings.reuseDuplicates',
+      'settings.saleMode',
+      'settings.saleModeHint',
+      'settings.saleModeExceptions',
+      'settings.shadeInUse',
+      'settings.colorInUse',
+      'settings.duplicateShade',
+      'settings.duplicateColor',
+      'settings.colorRequired',
+      'settings.shadeRequired',
+      'settings.optionNameTooLong',
+      'settings.firstColorKeepsStock',
+      'settings.sizePriceHint',
+      'settings.sizeRequired',
+      'settings.sizeDuplicate',
+      'settings.noSizes',
+      'settings.removeShade',
+      'settings.removeColor',
+      'settings.removeColorConfirm',
+      'journal.exchangeHint',
+      'journal.exchangeSame',
+      'journal.exchangeTrace',
+      'journal.exchangeToOrder',
+      'journal.exchangeToStock',
+      'journal.firstLineOnly',
+    ]
+
+    // The UX-SPEC table is final: 56 keys, no duplicate, both dictionaries.
+    expect(v4Keys).toHaveLength(56)
+    expect(new Set(v4Keys).size).toBe(56)
+    for (const key of v4Keys) {
+      expect(translate('fr', key).length, key).toBeGreaterThan(0)
+      expect(translate('ar', key).length, key).toBeGreaterThan(0)
+    }
+
+    // The Arabic copy carries no Latin character outside `{placeholder}` slots.
+    for (const key of v4Keys) {
+      expect(translate('ar', key).replace(/\{[^}]*\}/g, ''), key).not.toMatch(/[A-Za-z]/)
+    }
+  })
+
+  it('uses the frozen V4 copy for the rewritten labels and count patterns', () => {
+    // The three existing labels the increments rewrites (UX-SPEC §2.3).
+    expect(translate('fr', 'sheet.newSize')).toBe('Nouvelle taille ou couleur')
+    expect(translate('ar', 'sheet.newSize')).toBe('المقاس أو اللون الجديد')
+    expect(translate('fr', 'journal.exchange')).toBe('Échange de taille ou de couleur')
+    expect(translate('ar', 'journal.exchange')).toBe('تبديل المقاس أو اللون')
+    expect(translate('fr', 'journal.exchangeDone')).toBe('Changement enregistré')
+    expect(translate('ar', 'journal.exchangeDone')).toBe('تم تسجيل التبديل')
+
+    // Section headings and the house singular/plural pattern (UX-SPEC §2.2).
+    expect(translate('fr', 'settings.colors')).toBe('Couleurs et nuances')
+    expect(translate('ar', 'settings.colors')).toBe('الألوان والدرجات')
+    expect(translate('fr', 'settings.colorDot')).toBe('Point de couleur')
+    expect(translate('ar', 'settings.colorDot')).toBe('نقطة اللون')
+    expect(translate('fr', 'settings.saleMode')).toBe('Mode de vente')
+    expect(translate('ar', 'settings.saleMode')).toBe('طريقة البيع')
+    expect(translate('fr', 'stock.ledgerHint')).toBe('Touchez une nuance pour compter.')
+
+    expect(translate('fr', 'common.colorCountOne')).toBe('1 couleur')
+    expect(translate('fr', 'common.colorCount', { n: 3 })).toBe('3 couleurs')
+    expect(translate('fr', 'common.shadeCountOne')).toBe('1 nuance')
+    expect(translate('fr', 'common.shadeCount', { n: 8 })).toBe('8 nuances')
+    expect(translate('ar', 'common.colorCountOne')).toBe('لون واحد')
+    expect(translate('ar', 'common.shadeCountOne')).toBe('درجة واحدة')
+
+    // Composed labels really interpolate the data they receive.
+    expect(translate('fr', 'common.shadesOf', { name: 'Beige' })).toBe('Nuances de Beige')
+    expect(translate('ar', 'common.shadesOf', { name: 'بيج' })).toBe('درجات بيج')
+    expect(translate('fr', 'sheet.lineOf', { n: 2, total: 3 })).toBe('Ligne 2 sur 3')
+    expect(translate('ar', 'sheet.lineOf', { n: 2, total: 3 })).toBe('السطر 2 من 3')
+    expect(translate('fr', 'settings.optionNameTooLong', { n: 24 })).toBe(
+      'Nom trop long (24 caractères maximum).',
+    )
+    expect(translate('fr', 'sheet.sizeAndColor')).toBe('Taille et couleur')
+    expect(translate('ar', 'sheet.sizeAndColor')).toBe('المقاس واللون')
+  })
 })

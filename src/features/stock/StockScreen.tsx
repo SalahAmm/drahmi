@@ -1,4 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react'
+import { ChevronDownIcon } from 'lucide-react'
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 
 import { EmptyState, ProductEmblem } from '@/components/brand'
@@ -6,6 +7,16 @@ import { FilterTabs } from '@/components/controls'
 import { categoryLabel, resolveCategories } from '@/domain/categories'
 import { businessDateOf, formatDateShort, formatTime, todayKey } from '@/domain/dates'
 import { formatNumber, sizeText } from '@/domain/money'
+import {
+  familyLabel,
+  groupByFamily,
+  groupBySize,
+  hasOptions,
+  optionHexOf,
+  shadeLabel,
+  shadeName,
+  sizeKey,
+} from '@/domain/options'
 import {
   STOCK_IDS,
   cellOf,
@@ -23,7 +34,20 @@ import { useLinkedShopStore } from '@/state/linked-shop'
 import { useAppStore } from '@/state/store'
 
 import { StockItemSheet } from './StockSheets'
-import { quantityText, stockLabelKey } from './stock-ui'
+import {
+  colorSummaryOf,
+  countText,
+  quantityText,
+  shadeDisplayOf,
+  shadeQuantityOf,
+  shadeSpokenOf,
+  shadeTextOf,
+  sizeTotalOf,
+  sizeTotalTextOf,
+  stockLabelKey,
+  type ShadeDisplay,
+  type SizeTotal,
+} from './stock-ui'
 
 /** `all` or the id of one of the operator's categories. */
 type CategoryFilter = 'all' | CategoryId
@@ -56,6 +80,14 @@ const NO_VARIANTS: readonly Variant[] = []
  * physical-pieces hero. The « à compter » obligation stays limited
  * to `En stock` sizes. Nothing here is money and nothing here can block a sale:
  * the screen only reads the ledger.
+ *
+ * V4 colours: a model whose variants carry no colour keeps **today's three
+ * column grid, untouched** (the operator's daily path must not move a pixel).
+ * A coloured model becomes a shelf card: a collapsed header with its colour and
+ * shade counts, a horizontal rail of size totals, and — for the selected size —
+ * a vertical list of shades grouped by colour, one card open at a time. The
+ * reserve summary above is unchanged: pieces, ruptures and the « à compter »
+ * counter stay physical; the bed pill stays a work queue.
  */
 export function StockScreen() {
   const { t, lang } = useI18n()
@@ -72,6 +104,11 @@ export function StockScreen() {
   const [online, setOnline] = useState(() => navigator.onLine)
   const [selection, setSelection] = useState<{ variantId: string; stockId: StockId } | null>(null)
   const [sheetOpen, setSheetOpen] = useState(false)
+  // V4 — one coloured model open at a time. `selectedSizeKey` is the normalised
+  // key of the size whose shades are on the shelf; it survives a close so the
+  // operator reopens on the size he was working on.
+  const [openProductId, setOpenProductId] = useState<string | null>(null)
+  const [selectedSizeKey, setSelectedSizeKey] = useState<string | null>(null)
 
   const categories = useMemo(() => resolveCategories(settings), [settings])
 
@@ -179,16 +216,52 @@ export function StockScreen() {
   }, [])
 
   // A category can disappear (renamed list restored, custom category removed):
-  // never leave the catalogue filtered on an id that no longer exists.
+  // never leave the catalogue filtered on an id that no longer exists, and never
+  // leave a shelf open on a model the filter hides.
   useEffect(() => {
     if (categoryId === 'all') return
-    if (!categories.some((category) => category.id === categoryId)) setCategoryId('all')
+    if (!categories.some((category) => category.id === categoryId)) {
+      setCategoryId('all')
+      setOpenProductId(null)
+    }
   }, [categoryId, categories])
 
   const openItem = useCallback((variantId: string, reserve: StockId) => {
     setSelection({ variantId, stockId: reserve })
     setSheetOpen(true)
   }, [])
+
+  /**
+   * The chevron is the only fold control: it closes the open card, or opens a
+   * card on the last size the operator selected (the card falls back to its
+   * first size when that key does not exist on the model).
+   */
+  const toggleProduct = useCallback((productId: string) => {
+    setOpenProductId((current) => (current === productId ? null : productId))
+  }, [])
+
+  /** Tapping a size pill opens (or keeps open) the shelf on that exact size. */
+  const selectSize = useCallback((productId: string, key: string) => {
+    setOpenProductId(productId)
+    setSelectedSizeKey(key)
+  }, [])
+
+  /**
+   * A category filter that hides the open model must close its shelf: an open
+   * card the operator cannot see would fold the next one unexpectedly.
+   */
+  const changeCategory = useCallback(
+    (next: CategoryFilter) => {
+      setCategoryId(next)
+      setOpenProductId((current) => {
+        if (!current) return null
+        const product = products.find((item) => item.id === current)
+        if (!product) return null
+        return next === 'all' || product.family === next ? current : null
+      })
+    },
+    [products],
+  )
 
   const current = summary[stockId]
   // Any counted cell counts — including a made-to-order size the operator put on
@@ -271,6 +344,9 @@ export function StockScreen() {
 
       <FilterTabs
         layoutId="stock-category"
+        // « Tout » / « الكل » is a one-word tab: keep it a 44 px tap target
+        // here only, without changing the shared FilterTabs for other screens.
+        className="[&>button]:min-w-11"
         options={[
           { value: 'all', label: t('sell.allCategories') },
           ...categories.map((category) => ({
@@ -279,7 +355,7 @@ export function StockScreen() {
           })),
         ]}
         value={categoryId}
-        onChange={(next) => setCategoryId(next)}
+        onChange={changeCategory}
       />
 
       <div className="flex flex-col gap-2.5">
@@ -293,6 +369,10 @@ export function StockScreen() {
               stockIndex={stockIndex}
               order={order}
               onOpen={openItem}
+              expanded={openProductId === product.id}
+              selectedSizeKey={selectedSizeKey}
+              onToggle={toggleProduct}
+              onSelectSize={selectSize}
             />
           ))}
         </AnimatePresence>
@@ -414,12 +494,27 @@ function StockSummaryCard({
   )
 }
 
+interface ModelCardProps {
+  product: Product
+  variants: readonly Variant[]
+  stockId: StockId
+  stockIndex: StockIndex
+  order: number
+  onOpen: (variantId: string, stockId: StockId) => void
+}
+
+interface ShelfCardProps extends ModelCardProps {
+  expanded: boolean
+  selectedSizeKey: string | null
+  onToggle: (productId: string) => void
+  onSelectSize: (productId: string, key: string) => void
+}
+
 /**
- * One model and its tracked sizes. Each size is a readable chip — a physical
- * quantity, « Rupture », « Non compté » for a mattress, « N en commande » or
- * « En commande » for a bed — and tapping it opens that size's sheet. A size
- * that was never counted keeps its own fully written state: it is a fact the
- * operator must see, not a disabled row.
+ * Two layouts chosen by the data (UX-SPEC §4.1): a model without any colour
+ * keeps the historical three-column grid untouched; as soon as one variant
+ * carries a colour, the model becomes a shelf card. The split is a memoised
+ * branch so a shelf's open/close never re-renders the legacy cards.
  */
 const ModelCard = memo(function ModelCard({
   product,
@@ -428,20 +523,56 @@ const ModelCard = memo(function ModelCard({
   stockIndex,
   order,
   onOpen,
-}: {
-  product: Product
-  variants: readonly Variant[]
-  stockId: StockId
-  stockIndex: StockIndex
-  order: number
-  onOpen: (variantId: string, stockId: StockId) => void
-}) {
+  expanded,
+  selectedSizeKey,
+  onToggle,
+  onSelectSize,
+}: ShelfCardProps) {
+  const colored = useMemo(() => variants.some((variant) => hasOptions(variant)), [variants])
+  if (!colored) {
+    return (
+      <LegacyModelCard
+        product={product}
+        variants={variants}
+        stockId={stockId}
+        stockIndex={stockIndex}
+        order={order}
+        onOpen={onOpen}
+      />
+    )
+  }
+  return (
+    <ColorModelCard
+      product={product}
+      variants={variants}
+      stockId={stockId}
+      stockIndex={stockIndex}
+      order={order}
+      onOpen={onOpen}
+      expanded={expanded}
+      selectedSizeKey={selectedSizeKey}
+      onToggle={onToggle}
+      onSelectSize={onSelectSize}
+    />
+  )
+})
+
+/** The historical card: one three-column grid of size chips, no fold. */
+const LegacyModelCard = memo(function LegacyModelCard({
+  product,
+  variants,
+  stockId,
+  stockIndex,
+  order,
+  onOpen,
+}: ModelCardProps) {
   const { t, lang } = useI18n()
   const name = lang === 'ar' ? product.nameAr : product.nameFr
 
   return (
     <motion.div
       data-stock-row={product.id}
+      data-stock-layout="legacy"
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0 }}
@@ -538,3 +669,322 @@ const ModelCard = memo(function ModelCard({
     </motion.div>
   )
 })
+
+/**
+ * A coloured model becomes a shelf (UX-SPEC §4.2–§4.4): the header summary
+ * counts colours, shades and pending beds; a size rail shows each **size
+ * total**; the open shelf lists the selected size's shades grouped by colour,
+ * one line per shade with its own quantity. `data-stock-quantity` lives on the
+ * shade line — a size total is an aggregate, never a variant quantity.
+ */
+function ColorModelCard({
+  product,
+  variants,
+  stockId,
+  stockIndex,
+  order,
+  onOpen,
+  expanded,
+  selectedSizeKey,
+  onToggle,
+  onSelectSize,
+}: ShelfCardProps) {
+  const { t, lang } = useI18n()
+  const name = lang === 'ar' ? product.nameAr : product.nameFr
+  const shelfId = `stock-shelf-${product.id}`
+
+  const sizeRows = useMemo(
+    () =>
+      groupBySize(variants).map((group) => ({
+        group,
+        total: sizeTotalOf(group.variants, stockIndex, stockId),
+      })),
+    [variants, stockIndex, stockId],
+  )
+  const summary = useMemo(
+    () => colorSummaryOf(variants, stockIndex, stockId),
+    [variants, stockIndex, stockId],
+  )
+  const selectedIndex = useMemo(() => {
+    if (!selectedSizeKey) return 0
+    const index = sizeRows.findIndex(({ group }) => sizeKey(group.sizeLabel) === selectedSizeKey)
+    return index >= 0 ? index : 0
+  }, [sizeRows, selectedSizeKey])
+  const selected = sizeRows[selectedIndex]
+
+  // One shelf is mounted at a time, so this projection only runs for the open
+  // card: the closed cards merely computed their size totals above.
+  const shelf = useMemo(() => {
+    if (!selected) return { groups: [], colors: 0, ruptures: 0, anyCounted: false }
+    const groups = groupByFamily(selected.group.variants)
+    let colors = 0
+    let ruptures = 0
+    let anyCounted = false
+    for (const group of groups) {
+      const colorless = group.familyKey === ''
+      if (!colorless) colors += 1
+      for (const variant of group.variants) {
+        if (variant.availability === 'commande') {
+          if (pendingQtyOf(stockIndex, variant.id, stockId).counted) anyCounted = true
+          continue
+        }
+        const cell = cellOf(stockIndex, variant.id, stockId)
+        if (!cell.counted) continue
+        anyCounted = true
+        // A bed is a work queue, never a rupture: only shelves can be out.
+        if (cell.qty <= 0) ruptures += 1
+      }
+    }
+    return { groups, colors, ruptures, anyCounted }
+  }, [selected, stockIndex, stockId])
+
+  return (
+    <motion.div
+      data-stock-row={product.id}
+      data-stock-layout="colors"
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.28, delay: Math.min(order * 0.03, 0.15), ease: [0.22, 1, 0.36, 1] }}
+      className="rounded-2xl bg-card p-3.5 shadow-card"
+    >
+      <div className="flex items-center gap-3">
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-secondary">
+          <ProductEmblem emblem={product.emblem} className="size-8" />
+        </span>
+        <p className="min-w-0 flex-1 truncate text-body font-semibold">{name}</p>
+        <button
+          type="button"
+          aria-label={name}
+          aria-expanded={expanded}
+          // Only point at the shelf while it is mounted: a collapsed card has no
+          // target in the DOM and an invalid `aria-controls` misleads screen readers.
+          aria-controls={expanded ? shelfId : undefined}
+          onClick={() => onToggle(product.id)}
+          className="grid size-11 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors active:bg-secondary"
+        >
+          <ChevronDownIcon
+            className={cn('size-5 transition-transform duration-200', expanded && 'rotate-180')}
+            aria-hidden="true"
+          />
+        </button>
+      </div>
+
+      <p className="mt-1 text-[0.625rem] font-medium text-faint-foreground">
+        {countText(t, 'common.colorCountOne', 'common.colorCount', summary.colors)}
+        {' · '}
+        {countText(t, 'common.shadeCountOne', 'common.shadeCount', summary.shades)}
+        {summary.onOrder > 0 && (
+          <>
+            {' · '}
+            {t('stock.onOrder', { n: quantityText(summary.onOrder) })}
+          </>
+        )}
+      </p>
+
+      {sizeRows.length > 1 && (
+        <div
+          role="group"
+          aria-label={t('sheet.size')}
+          className="rail-fade no-scrollbar mt-2.5 flex gap-2 overflow-x-auto pb-1"
+        >
+          {sizeRows.map(({ group, total }, index) => {
+            const active = index === selectedIndex
+            return (
+              <button
+                key={sizeKey(group.sizeLabel)}
+                type="button"
+                data-stock-size={group.sizeLabel}
+                data-stock-size-total={total.value}
+                aria-pressed={active}
+                onClick={() => onSelectSize(product.id, sizeKey(group.sizeLabel))}
+                className={cn(
+                  'flex min-h-14 min-w-[4.75rem] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl px-2.5 transition-colors active:scale-[0.98]',
+                  active
+                    ? 'bg-foreground text-background shadow-card'
+                    : 'bg-secondary text-foreground',
+                )}
+              >
+                <span
+                  dir="ltr"
+                  className={cn(
+                    'max-w-full truncate text-[0.65625rem] font-semibold tabular-nums',
+                    active ? 'text-background/80' : 'text-muted-foreground',
+                  )}
+                >
+                  {sizeText(group.sizeLabel)}
+                </span>
+                <span
+                  className={cn(
+                    'max-w-full break-words text-center text-[0.75rem] leading-[1.15] tabular-nums',
+                    active
+                      ? 'font-semibold text-background'
+                      : cn('font-semibold', sizeTotalValueClass(total)),
+                  )}
+                >
+                  {sizeTotalTextOf(total, t)}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+
+      <AnimatePresence initial={false}>
+        {expanded && selected && (
+          <motion.div
+            key="shelf"
+            id={shelfId}
+            data-stock-shelf=""
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            className="overflow-hidden"
+          >
+            <div className="border-t border-hairline pt-3">
+              {(shelf.colors > 0 || shelf.ruptures > 0) && (
+                <p className="flex flex-wrap items-center gap-x-1.5 text-[0.625rem] font-semibold text-muted-foreground">
+                  {shelf.colors > 0 &&
+                    countText(t, 'common.colorCountOne', 'common.colorCount', shelf.colors)}
+                  {shelf.colors > 0 && shelf.ruptures > 0 && <span aria-hidden="true">·</span>}
+                  {shelf.ruptures > 0 && (
+                    <span className="inline-flex items-center gap-1">
+                      {t('stock.rupture')}
+                      <span className="tabular-nums text-foreground">
+                        {formatNumber(shelf.ruptures)}
+                      </span>
+                    </span>
+                  )}
+                </p>
+              )}
+
+              <div className="mt-1.5 flex flex-col gap-3">
+                {shelf.groups.map((group) => {
+                  const first = group.variants[0]
+                  if (!first) return null
+                  const groupName =
+                    group.familyKey === '' ? t('common.noColor') : familyLabel(first, lang)
+                  return (
+                    <div
+                      key={group.familyKey || 'no-color'}
+                      role="group"
+                      aria-label={t('common.shadesOf', { name: groupName })}
+                    >
+                      <p className="px-2 text-[0.625rem] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+                        {groupName}
+                      </p>
+                      <div className="mt-0.5 flex flex-col">
+                        {group.variants.map((variant) => (
+                          <ShadeRow
+                            key={variant.id}
+                            variant={variant}
+                            stockId={stockId}
+                            stockIndex={stockIndex}
+                            onOpen={onOpen}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+
+              {!shelf.anyCounted && (
+                <p className="mt-1.5 px-2 text-[0.6875rem] leading-snug text-muted-foreground">
+                  {t('stock.ledgerHint')}
+                </p>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.div>
+  )
+}
+
+/**
+ * One shade of the open shelf: its colour dot, its short name and its own value
+ * (pieces, « Rupture », « Non compté », « N en commande »). The accessible label
+ * carries the **full** name (colour included) and a spoken quantity with its
+ * unit — the dot and the ink are never the only signal. Tapping opens the item
+ * sheet on that exact variant and reserve.
+ */
+function ShadeRow({
+  variant,
+  stockId,
+  stockIndex,
+  onOpen,
+}: {
+  variant: Variant
+  stockId: StockId
+  stockIndex: StockIndex
+  onOpen: (variantId: string, stockId: StockId) => void
+}) {
+  const { t, lang } = useI18n()
+  const cell = cellOf(stockIndex, variant.id, stockId)
+  const pending =
+    variant.availability === 'commande' ? pendingQtyOf(stockIndex, variant.id, stockId) : null
+  const display = shadeDisplayOf(variant.availability, cell, pending)
+  const hex = optionHexOf(variant)
+  // The full label comes from the domain: one helper for every surface. The
+  // size is only a defensive fallback for a colourless variant that a partially
+  // saved catalogue could leave on a coloured model's shelf.
+  const label = shadeLabel(variant, lang) || sizeText(variant.sizeLabel)
+
+  return (
+    <button
+      type="button"
+      data-stock-shade={variant.optionLabel ?? ''}
+      data-stock-quantity={shadeQuantityOf(display)}
+      aria-label={`${label} — ${shadeSpokenOf(display, t)}`}
+      onClick={() => onOpen(variant.id, stockId)}
+      className="flex min-h-12 w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-start transition-colors active:bg-secondary"
+    >
+      <span
+        aria-hidden="true"
+        className={cn(
+          'size-3.5 shrink-0 rounded-full',
+          hex ? 'ring-1 ring-inset ring-border' : 'border border-dashed border-muted-foreground/40',
+        )}
+        style={hex ? { backgroundColor: hex } : undefined}
+      />
+      <bdi className="min-w-0 flex-1 text-caption font-semibold leading-tight">
+        {shadeName(variant, lang)}
+      </bdi>
+      <span className={cn('min-w-[5.25rem] text-end tabular-nums', shadeValueClass(display))}>
+        {shadeTextOf(display, t)}
+      </span>
+    </button>
+  )
+}
+
+function shadeValueClass(display: ShadeDisplay): string {
+  switch (display.kind) {
+    case 'available':
+      return 'text-[0.8125rem] font-bold text-foreground'
+    case 'deficit':
+      return 'text-[0.8125rem] font-bold text-capital'
+    case 'rupture':
+      return 'text-[0.75rem] font-semibold text-muted-foreground'
+    case 'uncounted':
+      return 'text-[0.75rem] font-medium text-muted-foreground'
+    case 'orderQty':
+      return 'text-[0.75rem] font-semibold text-foreground'
+    case 'order':
+      return 'text-[0.75rem] font-medium text-muted-foreground'
+  }
+}
+
+function sizeTotalValueClass(total: SizeTotal): string {
+  switch (total.display.kind) {
+    case 'pieces':
+      return total.display.qty < 0 ? 'text-capital' : 'text-foreground'
+    case 'rupture':
+    case 'uncounted':
+    case 'order':
+      return 'text-muted-foreground'
+    case 'orderQty':
+      return 'text-foreground'
+  }
+}

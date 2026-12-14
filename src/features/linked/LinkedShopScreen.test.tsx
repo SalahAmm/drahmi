@@ -7,6 +7,7 @@ import type { LinkedShop, LinkedSnapshot } from '@/data/linked-shop'
 import { DEFAULT_SETTINGS } from '@/data/seed'
 import { addDays, formatDateShort, startOfYear, todayKey } from '@/domain/dates'
 import { buildSaleViews } from '@/domain/metrics'
+import { lineVariantLabel } from '@/domain/options'
 import type { Payment, Sale, SaleLine } from '@/domain/types'
 import { I18nProvider, translate } from '@/i18n'
 import { useAppStore } from '@/state/store'
@@ -171,6 +172,22 @@ function withCanceledSnapshot(): LinkedSnapshot {
     lines: [...SNAPSHOT.lines, ...CANCELED_LINES],
     payments: [...SNAPSHOT.payments, ...CANCELED_PAYMENTS],
   }
+}
+
+/** The five colour snapshots the owner's sale line carries after migration 008. */
+const SHADE = {
+  optionFamily: 'Beige',
+  optionFamilyAr: 'بيج',
+  optionLabel: 'Beige sable',
+  optionLabelAr: 'بيج رملي',
+  optionHex: '#D8C3A5',
+}
+
+/** The same window, with a shaded ticket as the employee sold it. */
+function shadedSnapshot(): LinkedSnapshot {
+  const [line] = SNAPSHOT.lines
+  if (!line) throw new Error('Fixture line missing')
+  return { ...SNAPSHOT, lines: [{ ...line, ...SHADE }] }
 }
 
 /** The same tickets, read for another business day. */
@@ -350,6 +367,55 @@ describe('LinkedShopScreen', () => {
     expect(screen.queryByText(fr('journal.collectReste'), { exact: false })).not.toBeInTheDocument()
     expect(screen.queryByText(fr('sheet.margin'))).not.toBeInTheDocument()
     expect(screen.queryByText(/Prix d.achat/)).not.toBeInTheDocument()
+  })
+
+  it('names the shade on a shaded ticket fiche, still read-only', () => {
+    const snapshot = shadedSnapshot()
+    const view = buildSaleViews(snapshot.sales, snapshot.lines, snapshot.payments)[0]
+    const line = snapshot.lines[0]
+    if (!line) throw new Error('Fixture line missing')
+
+    render(
+      <I18nProvider language="fr">
+        <LinkedSaleSheet open view={view ?? null} onClose={() => undefined} lang="fr" />
+      </I18nProvider>,
+    )
+
+    // The owner reads the same variant label as his own Journal: size · shade.
+    expect(screen.getByText(lineVariantLabel(line, 'fr'))).toBeInTheDocument()
+    expect(screen.getByText(fr('linked.readOnlyHint'), { exact: false })).toBeInTheDocument()
+    expect(screen.queryByText(/Fayda/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Prix d.achat/)).not.toBeInTheDocument()
+  })
+
+  it('keeps an old ticket readable: its size alone, never an invented shade', () => {
+    const view = buildSaleViews(SNAPSHOT.sales, SNAPSHOT.lines, SNAPSHOT.payments)[0]
+    const line = SNAPSHOT.lines[0]
+    if (!line) throw new Error('Fixture line missing')
+
+    render(
+      <I18nProvider language="fr">
+        <LinkedSaleSheet open view={view ?? null} onClose={() => undefined} lang="fr" />
+      </I18nProvider>,
+    )
+
+    // A ticket written before V4 carries no colour key: the label falls back to
+    // the size (SPEC §6 E12) — no invented shade, no blank line.
+    expect(screen.getByText(lineVariantLabel(line, 'fr'))).toBeInTheDocument()
+    expect(screen.queryByText(/Beige|Sable|Bleu/)).not.toBeInTheDocument()
+  })
+
+  it('shows the shade in the sold-products list', async () => {
+    const user = userEvent.setup()
+    store.state.snapshot = shadedSnapshot()
+    renderScreen()
+
+    await user.click(screen.getByRole('button', { name: fr('linked.viewProducts') }))
+
+    // The fiche above proves the ticket carries its shade; the « Produits
+    // vendus » row receives a `LinkedSoldLine`, which now carries the five
+    // colour snapshots too (UX-SPEC §6.4).
+    expect(screen.getByText(/160×190 · Beige sable/)).toBeInTheDocument()
   })
 
   it('shows the linked shop bilans — turnover and cash, never a Fayda', async () => {

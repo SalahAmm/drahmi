@@ -1,4 +1,5 @@
 import { resolveCategories } from '@/domain/categories'
+import { optionsOfRow } from '@/domain/options'
 import { isStockId } from '@/domain/stock'
 import type {
   CancelKind,
@@ -228,6 +229,27 @@ const PAGE_SIZE = 1000
 const MAX_PAGES = 100
 
 /**
+ * One coalesced outbox row, with every outbox id it supersedes: a superseded row
+ * is acknowledged together with the state that replaced it.
+ */
+interface PushEntry {
+  item: OutboxItem
+  groupIds: string[]
+}
+
+/**
+ * A colour multiplies the variants of one model (6 sizes × 8 shades = 48 rows).
+ * Pushing one HTTP request per row keeps the app in the background longer than
+ * iOS allows and leaves the cloud catalogue half-synced (SPEC §8 P1, R-MAJ-6):
+ * writes of the same entity are sent as one JSON array, 200 rows at most.
+ */
+const PUSH_BATCH_SIZE = 200
+
+function isKnownEntity(entity: Entity): boolean {
+  return entity === 'settings' || entity in TABLES
+}
+
+/**
  * Keeps only the latest row per `entity:entityId` (create→cancel offline) and
  * sorts parents before children so the FK graph is pushed bottom-up. Exported
  * for the sync tests.
@@ -268,8 +290,8 @@ function serialize(entity: Entity, payload: unknown, shopId: string): RemoteRow 
         created_at: value.createdAt,
         updated_at: value.updatedAt,
       })
-    case 'variant':
-      return withShop(shopId, {
+    case 'variant': {
+      const row = withShop(shopId, {
         id: value.id,
         product_id: value.productId,
         size_label: value.sizeLabel,
@@ -280,6 +302,19 @@ function serialize(entity: Entity, payload: unknown, shopId: string): RemoteRow 
         sort_order: value.sortOrder,
         updated_at: value.updatedAt,
       })
+      // Tri-état : une clé absente sur l'enregistrement source = article jamais
+      // coloré (ou ancienne version de l'app qui rejoue sa file), on n'envoie pas
+      // les colonnes. Une clé présente, même `null`, part : « j'ai retiré la
+      // couleur » doit atteindre le cloud et ne pas être réanimé par un upsert.
+      if ('optionFamily' in value) {
+        row.option_family = value.optionFamily ?? null
+        row.option_family_ar = value.optionFamilyAr ?? null
+        row.option_label = value.optionLabel ?? null
+        row.option_label_ar = value.optionLabelAr ?? null
+        row.option_hex = value.optionHex ?? null
+      }
+      return row
+    }
     // The stock ledger carries quantities only — never a price, a cost or an
     // amount. The table has no monetary column (migration 007), which is what
     // makes the owner's read-only cross-shop policy safe (ADR 0011).
@@ -338,6 +373,16 @@ function serialize(entity: Entity, payload: unknown, shopId: string): RemoteRow 
       // Legacy lines have no category snapshot: omitting the column keeps the
       // cloud value on an upsert instead of erasing it with null.
       if (value.categoryId != null) row.category_id = value.categoryId
+      // Même tri-état que la variante : une ligne d'avant V4 n'envoie aucune
+      // colonne de couleur ; une ligne colorée — ou une couleur retirée — envoie
+      // les cinq, `null` compris (SPEC §4.1).
+      if ('optionFamily' in value) {
+        row.option_family = value.optionFamily ?? null
+        row.option_family_ar = value.optionFamilyAr ?? null
+        row.option_label = value.optionLabel ?? null
+        row.option_label_ar = value.optionLabelAr ?? null
+        row.option_hex = value.optionHex ?? null
+      }
       return row
     }
     case 'payment':
@@ -454,6 +499,30 @@ export function toSaleLine(row: RemoteRow): SaleLine {
     costDa: row.cost_da == null ? null : toNumber(row.cost_da),
     qty: Math.max(1, toNumber(row.qty, 1)),
     categoryId: toStringOrNull(row.category_id),
+    // Aucune clé posée quand la colonne est absente de la réponse (base 007) :
+    // voir `optionsOfRow`. Poser `null` effacerait la nuance locale.
+    ...optionsOfRow(row),
+  }
+}
+
+/**
+ * A cloud `variants` row. Exported for the sync tests and for the linked-shop
+ * catalogue mirror so every reader of a variant row produces the same domain
+ * object (a second hand-written copy would silently drop the optional colour
+ * fields).
+ */
+export function toVariant(row: RemoteRow): Variant {
+  return {
+    id: String(row.id),
+    productId: String(row.product_id),
+    sizeLabel: String(row.size_label),
+    sellPriceDa: toNumber(row.sell_price_da),
+    costPriceDa: row.cost_price_da == null ? null : toNumber(row.cost_price_da),
+    availability: row.availability === 'commande' ? 'commande' : 'stock',
+    isDefault: Boolean(row.is_default),
+    sortOrder: toNumber(row.sort_order),
+    updatedAt: String(row.updated_at ?? new Date().toISOString()),
+    ...optionsOfRow(row),
   }
 }
 
@@ -726,21 +795,99 @@ export class SupabaseAdapter implements BackendAdapter {
       return result
     }
 
-    // Isolate every row: one bad payload or constraint must never block the
-    // rest of the queue, and a partial result lets the store mark exactly what
-    // succeeded. Superseded rows of a coalesced entity are acknowledged too:
-    // leaving them pending would push the older state after the successful one.
-    for (const item of ordered) {
-      const groupIds = idsByKey.get(`${item.entity}:${item.entityId}`) ?? [item.id]
-      try {
-        await this.pushItem(item, session)
-        result.syncedIds.push(...groupIds)
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Envoi impossible'
-        for (const id of groupIds) result.failures.push({ id, error: message })
+    const entries: PushEntry[] = ordered.map((item) => ({
+      item,
+      groupIds: idsByKey.get(`${item.entity}:${item.entityId}`) ?? [item.id],
+    }))
+
+    // R-MAJ-6 — batch the writes of one entity into a single array POST
+    // (`on_conflict=id`), 200 rows per request. Deletes and the settings row
+    // (keyed by `shop_id`) keep the row-by-row path; a 400 or 409 refusal is
+    // replayed row by row so one bad row never hides the others' success.
+    let pendingEntity: Entity | null = null
+    let pending: PushEntry[] = []
+    const flush = async (): Promise<void> => {
+      const entity = pendingEntity
+      const members = pending
+      pendingEntity = null
+      pending = []
+      if (entity && members.length > 0) await this.pushBatch(entity, members, session, result)
+    }
+
+    for (const entry of entries) {
+      const entity = entry.item.entity as Entity
+      if (!isKnownEntity(entity) || entity === 'settings' || entry.item.op === 'delete') {
+        await flush()
+        await this.pushEntry(entry, session, result)
+        continue
+      }
+      if (pendingEntity !== null && pendingEntity !== entity) await flush()
+      pendingEntity = entity
+      pending.push(entry)
+      if (pending.length >= PUSH_BATCH_SIZE) await flush()
+    }
+    await flush()
+    return result
+  }
+
+  /** Pushes one row and reports its outcome, keeping superseded ids in phase. */
+  private async pushEntry(
+    entry: PushEntry,
+    session: RemoteSession,
+    result: PushResult,
+  ): Promise<void> {
+    try {
+      await this.pushItem(entry.item, session)
+      result.syncedIds.push(...entry.groupIds)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Envoi impossible'
+      for (const id of entry.groupIds) result.failures.push({ id, error: message })
+    }
+  }
+
+  /** One array POST for every upsert of the same entity (≤ 200 rows). */
+  private async pushBatch(
+    entity: Entity,
+    members: PushEntry[],
+    session: RemoteSession,
+    result: PushResult,
+  ): Promise<void> {
+    const only = members.length === 1 ? members[0] : undefined
+    if (only) {
+      await this.pushEntry(only, session, result)
+      return
+    }
+
+    const table = TABLES[entity as keyof typeof TABLES]
+    try {
+      const rows = members.map((entry) => serialize(entity, entry.item.payload, session.user.id))
+      const response = await this.request(
+        `/rest/v1/${table}?on_conflict=id`,
+        { method: 'POST', body: JSON.stringify(rows) },
+        session,
+      )
+      if (response.ok) {
+        for (const entry of members) result.syncedIds.push(...entry.groupIds)
+        return
+      }
+      const message = `Envoi ${table} refusé (${response.status})`
+      // Two whole-array refusals must be isolated per row: a 400 (missing
+      // column — PGRST204 before migration 008 — or non-uniform keys,
+      // PGRST102) and a 409 (23503 FK, 23505 unique). Replay each row alone so
+      // the valid ones still reach the cloud and `pushFailures` stay per item.
+      if (response.status === 400 || response.status === 409) {
+        for (const entry of members) await this.pushEntry(entry, session, result)
+        return
+      }
+      for (const entry of members) {
+        for (const id of entry.groupIds) result.failures.push({ id, error: message })
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Envoi impossible'
+      for (const entry of members) {
+        for (const id of entry.groupIds) result.failures.push({ id, error: message })
       }
     }
-    return result
   }
 
   private async pushItem(item: OutboxItem, session: RemoteSession): Promise<void> {
@@ -907,17 +1054,7 @@ export class SupabaseAdapter implements BackendAdapter {
           createdAt: String(row.created_at ?? new Date().toISOString()),
           updatedAt: String(row.updated_at ?? new Date().toISOString()),
         })),
-        variants: variants.map((row) => ({
-          id: String(row.id),
-          productId: String(row.product_id),
-          sizeLabel: String(row.size_label),
-          sellPriceDa: toNumber(row.sell_price_da),
-          costPriceDa: row.cost_price_da == null ? null : toNumber(row.cost_price_da),
-          availability: row.availability === 'commande' ? 'commande' : 'stock',
-          isDefault: Boolean(row.is_default),
-          sortOrder: toNumber(row.sort_order),
-          updatedAt: String(row.updated_at ?? new Date().toISOString()),
-        })),
+        variants: variants.map(toVariant),
         sales: sales.map((row) => toSale(row, refundedSaleIds)),
         lines: lines.map(toSaleLine),
         payments: payments.map(toPayment),

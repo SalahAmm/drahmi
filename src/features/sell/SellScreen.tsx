@@ -10,6 +10,7 @@ import { toastManager } from '@/components/ui/toast'
 import { categoryLabel, categoryName, resolveCategories } from '@/domain/categories'
 import { formatDual, formatNumber, formatPct, sizeText } from '@/domain/money'
 import { variationPct } from '@/domain/metrics'
+import { groupBySize } from '@/domain/options'
 import { cellOf, STOCK_IDS } from '@/domain/stock'
 import type { CategoryId, Product } from '@/domain/types'
 import { syncVendeurCatalogue } from '@/data/vendeur-catalogue'
@@ -554,7 +555,7 @@ const ProductCard = memo(function ProductCard({
         {category ? `${category} · ` : ''}
         {defaultVariant
           ? t('sell.defaultSize', { size: sizeText(defaultVariant.sizeLabel) })
-          : t('sell.sizes', { n: owned.length })}
+          : t('sell.sizes', { n: groupBySize(owned).length })}
       </p>
 
       <div className="mt-auto flex w-full items-end justify-between pt-3">

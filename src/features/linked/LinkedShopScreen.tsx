@@ -23,6 +23,7 @@ import {
 } from '@/domain/linked-stats'
 import { buildSaleViews } from '@/domain/metrics'
 import { formatDa, formatNumber, sizeText } from '@/domain/money'
+import { lineVariantLabel } from '@/domain/options'
 import type { SaleView } from '@/domain/types'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
@@ -432,7 +433,9 @@ function SaleTile({
     lang === 'ar'
       ? [...new Set(view.lines.map((item) => item.nameAr))].join(' · ')
       : models.join(' · ')
-  const sizes = [...new Set(view.lines.map((item) => item.sizeLabel))].filter(Boolean).join(' · ')
+  const variants = [...new Set(view.lines.map((item) => lineVariantLabel(item, lang)))].filter(
+    Boolean,
+  )
 
   return (
     <button
@@ -453,7 +456,7 @@ function SaleTile({
               {title || line?.nameFr || t('linked.title')}
             </p>
             <p className="mt-0.5 truncate text-caption text-muted-foreground">
-              {[sizes, view.sale.clientName].filter(Boolean).join(' · ')}
+              {[variants.join(' · '), view.sale.clientName].filter(Boolean).join(' · ')}
             </p>
             <p className="mt-0.5 text-[0.625rem] tabular-nums text-faint-foreground">
               {formatTime(view.sale.createdAt, lang)}
@@ -724,7 +727,10 @@ function ProductsPanel({
                     {lang === 'ar' ? line.nameAr : line.nameFr}
                   </p>
                   <p className="text-[0.625rem] tabular-nums text-muted-foreground">
-                    {sizeText(line.sizeLabel)} · ×{line.qty} · {formatDateShort(line.date, lang)}
+                    {/* `LinkedSoldLine` carries the size only today: the label
+                        falls back to the size, no invented shade (UX-SPEC §6.4). */}
+                    {lineVariantLabel(line, lang)} · ×{line.qty} ·{' '}
+                    {formatDateShort(line.date, lang)}
                   </p>
                 </div>
                 <span className="shrink-0 text-caption font-semibold tabular-nums">

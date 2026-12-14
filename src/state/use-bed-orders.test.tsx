@@ -264,4 +264,48 @@ describe('useBedOrders', () => {
       counted: false,
     })
   })
+
+  it('never mixes two shades of the same size', () => {
+    // Two shades of one size are two variants: each queue reads its own variant
+    // only, so the buyer of « Beige sable » never appears under « Beige lin »
+    // (SPEC §7 #19, V4).
+    useAppStore.setState({
+      sales: [
+        sale({ id: 'sale-sable', clientName: 'Ali' }),
+        sale({ id: 'sale-lin', clientName: 'Karim' }),
+      ],
+      lines: [
+        line({ id: 'line-sable', saleId: 'sale-sable', variantId: 'bed-sable' }),
+        line({ id: 'line-lin', saleId: 'sale-lin', variantId: 'bed-lin' }),
+      ],
+      stockMovements: [
+        movement({
+          id: 'order-sable',
+          variantId: 'bed-sable',
+          deltaQty: 1,
+          saleId: 'sale-sable',
+          saleLineId: 'line-sable',
+        }),
+        movement({
+          id: 'order-lin',
+          variantId: 'bed-lin',
+          deltaQty: 2,
+          saleId: 'sale-lin',
+          saleLineId: 'line-lin',
+        }),
+      ],
+    })
+
+    const { rerender } = render(<ProbeView variantId="bed-sable" stockId="stock1" />)
+    const sable = readProbe()
+    expect(sable.pendingQty).toBe(1)
+    expect(sable.namedQty).toBe(1)
+    expect(sable.orders.map((order) => order.clientName)).toEqual(['Ali'])
+
+    rerender(<ProbeView variantId="bed-lin" stockId="stock1" />)
+    const lin = readProbe()
+    expect(lin.pendingQty).toBe(2)
+    expect(lin.namedQty).toBe(2)
+    expect(lin.orders.map((order) => order.clientName)).toEqual(['Karim'])
+  })
 })

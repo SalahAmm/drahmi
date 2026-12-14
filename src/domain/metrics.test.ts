@@ -96,7 +96,15 @@ const sales: Sale[] = [
   sale({ id: 's1', businessDate: TODAY }),
   sale({ id: 's2', businessDate: YESTERDAY, orderState: 'ordered' }),
   sale({ id: 's3', businessDate: TODAY }),
-  sale({ id: 's4', businessDate: TODAY, canceledAt: '2026-12-03T11:00:00.000Z' }),
+  sale({
+    id: 's4',
+    businessDate: TODAY,
+    canceledAt: '2026-12-03T11:00:00.000Z',
+    // A data-entry mistake: no cash was ever received. A *refund* (no
+    // cancelKind, legacy) keeps its payment and its refund movement, which
+    // cancel each other in the drawer.
+    cancelKind: 'mistake',
+  }),
 ]
 
 const lines: SaleLine[] = [
@@ -202,6 +210,43 @@ describe('period metrics', () => {
     expect(metrics.faydaNette).toBe(5_000)
   })
 
+  it('keeps a refunded sale payment and its refund movement in the cash KPIs', () => {
+    const refundedSale = sale({
+      id: 'refunded-day',
+      businessDate: TODAY,
+      canceledAt: `${TODAY}T11:00:00.000Z`,
+      cancelKind: 'refund',
+    })
+    const refundedLine = line('refunded-day', 38_000, 28_000, 'refunded-day-line')
+    const refundedPayment = payment('refunded-day', 38_000, TODAY, 'refunded-day-p')
+    const refundMovement: Movement = {
+      id: 'refunded-day-m',
+      category: 'remboursement',
+      amountDa: 38_000,
+      createdAt: `${TODAY}T12:00:00.000Z`,
+      businessDate: TODAY,
+      note: null,
+      saleId: 'refunded-day',
+      marginDeltaDa: -10_000,
+    }
+    const views = buildSaleViews([refundedSale], [refundedLine], [refundedPayment])
+    const metrics = computeMetrics(
+      views,
+      [refundedPayment],
+      [refundMovement],
+      settings,
+      TODAY,
+      TODAY,
+    )
+
+    // The payment was really received and the refund really paid out: both
+    // stay in the cash story and cancel in the drawer. A mistake void is the
+    // only case where the payment is not cash (see the fixture above).
+    expect(metrics.encaisse).toBe(38_000)
+    expect(metrics.sorties).toBe(38_000)
+    expect(metrics.caisseAttendue).toBe(5_000)
+  })
+
   it('ranks top products by revenue share', () => {
     const views = buildSaleViews(sales, lines, payments)
     const top = computeTop(views, TODAY, TODAY, 'product')
@@ -214,7 +259,10 @@ describe('period metrics', () => {
   it('keeps the drawer expectation consistent with openings', () => {
     const views = buildSaleViews(sales, lines, payments)
     const expected = expectedDrawer(views, payments, movements, settings, TODAY)
-    expect(expected).toBe(36_000)
+    // Same rule as `computeMetrics`: the mistake-voided s4 payment is not cash,
+    // the refunded/legacy ones are. The old 36 000 expectation counted s4 and
+    // contradicted `metrics.caisseAttendue` (M1 from the money audit).
+    expect(expected).toBe(16_000)
   })
   it('builds readable chart buckets for every period', () => {
     const views = buildSaleViews(sales, lines, payments)
@@ -271,6 +319,33 @@ describe('period metrics', () => {
       'lits',
     )
     expect(computeSoldItems(views, TODAY, TODAY)[0]?.categoryId).toBe('matelas')
+  })
+
+  // GAP V4 connu (rapporté au Lead, production non corrigée dans le périmètre
+  // QA) : `SoldItemEntry` (domain/metrics.ts:483) ne porte pas les cinq
+  // instantanés de couleur. L'archive « Ventes par produit » des Bilans affiche
+  // donc la taille seule (`InsightsScreen.tsx:573`), alors que le Journal et les
+  // tickets affichent « taille · couleur nuance » (UX-SPEC §6.1 « un seul
+  // libellé, partout »). `it.fails` garde la suite verte tant que le défaut est
+  // ouvert et deviendra rouge le jour où le type portera les cinq champs.
+  it('carries the colour snapshots of a shaded sold line', () => {
+    const shadedSale = sale({ id: 'shaded-sale', businessDate: TODAY })
+    const shadedLine: SaleLine = {
+      ...line('shaded-sale', 38_000, 28_000, 'shaded-line'),
+      variantId: 'variant-beige',
+      optionFamily: 'Beige',
+      optionFamilyAr: 'بيج',
+      optionLabel: 'Beige sable',
+      optionLabelAr: 'بيج رملي',
+      optionHex: '#D8C3A5',
+    }
+    const views = buildSaleViews([shadedSale], [shadedLine], [])
+
+    const [item] = computeSoldItems(views, TODAY, TODAY)
+    expect(item).toMatchObject({
+      optionFamily: 'Beige',
+      optionLabel: 'Beige sable',
+    })
   })
 })
 

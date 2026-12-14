@@ -14,6 +14,7 @@ import {
   type SoldItemEntry,
 } from '@/domain/metrics'
 import { formatDa, formatM, formatNumber, sizeText } from '@/domain/money'
+import { lineVariantLabel } from '@/domain/options'
 import type { CategoryId, Period, SaleView } from '@/domain/types'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
@@ -570,7 +571,7 @@ function SoldRow({
             )}
           </span>
           <span className="truncate text-[0.625rem] text-muted-foreground">
-            {sizeText(item.sizeLabel)}
+            {lineVariantLabel(item, lang)}
             {item.clientName ? ` · ${item.clientName}` : ''}
           </span>
         </span>

@@ -680,6 +680,48 @@ describe('automatic pull gating', () => {
     expect(useAppStore.getState().settings.shopName).toBe('Ma Boutique')
   })
 
+  it('keeps the local shades when the cloud base still predates migration 008', async () => {
+    // The operator already coloured a bundled model; the cloud answers with the
+    // same rows but **no colour key at all** (base 007). The pull must not erase
+    // the shades locally, and must not echo the imported rows back (SPEC §6 E14).
+    const db = await getDb()
+    const niva = (await db.getAll('products')).find((product) => product.nameFr === 'Niva')
+    if (!niva) throw new Error('Niva missing from the seed')
+    const variants = await db.getAllFromIndex('variants', 'by-product', niva.id)
+    const base = variants[0]
+    if (!base) throw new Error('Niva has no variant')
+    await db.put('variants', {
+      ...base,
+      optionFamily: 'Beige',
+      optionFamilyAr: 'بيج',
+      optionLabel: 'Beige sable',
+      optionLabelAr: 'بيج رملي',
+      optionHex: '#D8C3A5',
+    })
+    adapterMocks.fetchAll.mockResolvedValue({
+      ...defaultSettingsSnapshot(),
+      products: [niva],
+      // The 007 wire format: the same row, without any `option*` key.
+      variants: [base],
+    })
+
+    await useAppStore.getState().init()
+
+    const state = useAppStore.getState()
+    const kept = state.variants.find((variant) => variant.id === base.id)
+    expect(kept?.optionFamily).toBe('Beige')
+    expect(kept?.optionLabel).toBe('Beige sable')
+    expect(kept?.optionHex).toBe('#D8C3A5')
+    // S-1: the merged shade is re-queued so it can reach the cloud after 008.
+    const queued = (await db.getAll('outbox')).filter((item) => item.entityId === base.id)
+    expect(queued).toHaveLength(1)
+    expect(queued[0]?.entity).toBe('variant')
+    expect(queued[0]?.payload).toMatchObject({
+      optionFamily: 'Beige',
+      optionLabel: 'Beige sable',
+    })
+  })
+
   it('imports the cloud snapshot on a pristine first online unlock', async () => {
     adapterMocks.verifyPinDetail.mockResolvedValue('accepted')
     adapterMocks.fetchAll.mockResolvedValue(remoteSnapshot())

@@ -14,7 +14,8 @@ import {
 } from '@/components/ui/drawer'
 import { formatDayLabel, formatTime } from '@/domain/dates'
 import { lineNet, voidSaleBlock } from '@/domain/metrics'
-import { formatDa, sizeText } from '@/domain/money'
+import { formatDa } from '@/domain/money'
+import { lineVariantLabel } from '@/domain/options'
 import type { SaleView } from '@/domain/types'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
@@ -95,8 +96,16 @@ export function DeleteSaleSheet({
                       <span className="truncate text-caption font-semibold">
                         {lang === 'ar' ? line.nameAr : line.nameFr}
                       </span>
-                      <span className="text-[0.625rem] text-muted-foreground">
-                        {sizeText(line.sizeLabel)} · {line.qty} × {formatDa(line.unitPriceDa)}
+                      {/* The variant label owns its line: a shade is never lost
+                          behind a price, and an old ticket shows its size only.
+                          A free sale has no size: no empty paragraph. */}
+                      {lineVariantLabel(line, lang) ? (
+                        <span className="break-words text-[0.625rem] leading-snug text-muted-foreground">
+                          {lineVariantLabel(line, lang)}
+                        </span>
+                      ) : null}
+                      <span className="text-[0.625rem] tabular-nums text-muted-foreground">
+                        {line.qty} × {formatDa(line.unitPriceDa)}
                       </span>
                     </span>
                     <span className="shrink-0 text-caption font-semibold tabular-nums">

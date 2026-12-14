@@ -267,4 +267,79 @@ describe('catalogue merge', () => {
       (await db.getAll('products')).filter((product) => product.nameFr === 'Vitality'),
     ).toHaveLength(1)
   })
+
+  it('never rewrites the shades the operator typed on a bundled model (SPEC §6 E9)', async () => {
+    await seedCatalog()
+    const db = await getDb()
+    const niva = (await db.getAll('products')).find((product) => product.nameFr === 'Niva')
+    if (!niva) throw new Error('Niva missing from the seed')
+    const variants = await db.getAllFromIndex('variants', 'by-product', niva.id)
+    const base = variants[0]
+    if (!base) throw new Error('Niva has no variant')
+
+    // The operator has coloured the delivered model: the base variant adopts a
+    // shade and a second shade is created for the same size.
+    const coloured = {
+      ...base,
+      optionFamily: 'Beige',
+      optionFamilyAr: 'بيج',
+      optionLabel: 'Beige sable',
+      optionLabelAr: 'بيج رملي',
+      optionHex: '#D8C3A5',
+    }
+    const secondShade = {
+      ...base,
+      id: 'shade-lin-160',
+      isDefault: false,
+      sortOrder: 1,
+      optionFamily: 'Beige',
+      optionLabel: 'Beige lin',
+      optionLabelAr: 'بيج كتاني',
+    }
+    await db.put('variants', coloured)
+    await db.put('variants', secondShade)
+    // A version bump arrives: the merge must not touch the coloured model.
+    const settings = (await db.get('settings', SETTINGS_KEY)) ?? DEFAULT_SETTINGS
+    await db.put('settings', { ...settings, catalogueVersion: CATALOGUE_VERSION - 1 }, SETTINGS_KEY)
+    await db.clear('outbox')
+
+    expect(await mergeCatalogue()).toBe(0)
+
+    const after = await db.getAllFromIndex('variants', 'by-product', niva.id)
+    // The two original sizes plus the operator's second shade: nothing lost.
+    expect(after.map((variant) => variant.id)).toEqual(
+      expect.arrayContaining([base.id, NIVA_180_ID, 'shade-lin-160']),
+    )
+    expect(after.find((variant) => variant.id === base.id)?.optionLabel).toBe('Beige sable')
+    expect(after.find((variant) => variant.id === 'shade-lin-160')?.optionLabel).toBe('Beige lin')
+    // Nothing was rewritten and nothing was queued for the cloud.
+    expect(await db.getAll('outbox')).toEqual([])
+  })
+
+  it('inserts a missing bundled model without any colour (the catalogue stays colourless)', async () => {
+    await seedCatalog()
+    const db = await getDb()
+    const hk = (await db.getAll('products')).find((product) => product.nameFr === 'HK')
+    if (!hk) throw new Error('HK missing from the seed')
+    const keys = await db.getAllKeysFromIndex('variants', 'by-product', hk.id)
+    const tx = db.transaction(['products', 'variants'], 'readwrite')
+    tx.objectStore('products').delete(hk.id)
+    for (const key of keys) tx.objectStore('variants').delete(key)
+    await tx.done
+    const settings = (await db.get('settings', SETTINGS_KEY)) ?? DEFAULT_SETTINGS
+    await db.put('settings', { ...settings, catalogueVersion: CATALOGUE_VERSION - 1 }, SETTINGS_KEY)
+    await db.clear('outbox')
+
+    expect(await mergeCatalogue()).toBe(1)
+
+    const reinserted = (await db.getAll('products')).find((product) => product.nameFr === 'HK')
+    if (!reinserted) throw new Error('HK was not re-inserted')
+    const rows = await db.getAllFromIndex('variants', 'by-product', reinserted.id)
+    expect(rows.length).toBeGreaterThan(0)
+    // The bundled catalogue ships no colour: a delivered model never invents one.
+    for (const row of rows) {
+      expect('optionFamily' in row).toBe(false)
+      expect('optionLabel' in row).toBe(false)
+    }
+  })
 })

@@ -1,6 +1,7 @@
 import { fetchWithTimeout, getSession } from '@/data/adapter'
 import { getDb, SETTINGS_KEY } from '@/data/db'
 import { DEFAULT_SETTINGS } from '@/data/seed'
+import { optionsOfObject } from '@/domain/options'
 import type { Category, Product, Settings, Variant } from '@/domain/types'
 
 /**
@@ -79,6 +80,12 @@ export function parseCataloguePayload(raw: unknown): CataloguePayload | null {
       isDefault: Boolean(row.isDefault),
       sortOrder: asNumber(row.sortOrder),
       updatedAt: asString(row.updatedAt, now),
+      // Couleurs exposées par `linked_catalogue()` sous leurs clés camelCase
+      // (`optionFamily`, `optionLabel`…). Tri-état : un propriétaire encore en v3
+      // renvoie une charge SANS les clés, et le miroir ne doit pas fabriquer des
+      // `null` — sinon la première synchro effacerait les nuances déjà reçues
+      // (SPEC §4.5). Ne jamais écrire `optionLabel: asString(...)` ici.
+      ...optionsOfObject(row),
     })
   }
 

@@ -7,7 +7,8 @@ import { ProductEmblem } from '@/components/brand'
 import { toastManager } from '@/components/ui/toast'
 import { formatDateShort, formatLongDay, formatTime, todayKey } from '@/domain/dates'
 import { expectedDrawer, mistakeVoidedSaleIds } from '@/domain/metrics'
-import { formatDa, formatM, sizeText } from '@/domain/money'
+import { formatDa, formatM } from '@/domain/money'
+import { lineVariantLabel } from '@/domain/options'
 import type { MovementCategory, SaleView } from '@/domain/types'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
@@ -298,6 +299,9 @@ function SaleCard({ view, index, onOpen }: { view: SaleView; index: number; onOp
     : t('journal.sale')
   const more = view.lines.length > 1 ? ` +${view.lines.length - 1}` : ''
   const status = getSaleStatus(view, t)
+  // One label everywhere: `160×190 · Beige Sable`, or the size alone for a
+  // ticket written before colours existed (no invented shade).
+  const variantLabel = firstLine ? lineVariantLabel(firstLine, lang) : ''
   const color =
     status.tone === 'paid'
       ? 'bg-fayda-soft text-fayda'
@@ -329,7 +333,7 @@ function SaleCard({ view, index, onOpen }: { view: SaleView; index: number; onOp
           </p>
           <p className="mt-0.5 truncate text-[0.6875rem] text-muted-foreground">
             {formatTime(view.sale.createdAt, lang)}
-            {firstLine?.sizeLabel ? ` · ${sizeText(firstLine.sizeLabel)}` : ''}
+            {variantLabel ? ` · ${variantLabel}` : ''}
             {view.sale.clientName ? ` · ${view.sale.clientName}` : ''}
           </p>
         </div>
@@ -364,6 +368,7 @@ function ReceivableCard({ view, onOpen }: { view: SaleView; onOpen: () => void }
   const { t, lang } = useI18n()
   const firstLine = view.lines[0]
   const collect = useAppStore((state) => state.addPayment)
+  const variantLabel = firstLine ? lineVariantLabel(firstLine, lang) : ''
   const [collecting, setCollecting] = useState(false)
   const [value, setValue] = useState(view.resteDa)
   const [busy, setBusy] = useState(false)
@@ -400,7 +405,7 @@ function ReceivableCard({ view, onOpen }: { view: SaleView; onOpen: () => void }
             {firstLine ? (lang === 'ar' ? firstLine.nameAr : firstLine.nameFr) : t('journal.sale')}
           </span>
           <span className="mt-0.5 block text-[0.6875rem] text-capital">
-            {firstLine?.sizeLabel ? `${sizeText(firstLine.sizeLabel)} · ` : ''}
+            {variantLabel ? `${variantLabel} · ` : ''}
             {view.sale.clientName ?? '—'}
             {view.sale.clientPhone ? ` · ${view.sale.clientPhone}` : ''}
           </span>

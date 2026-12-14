@@ -12,7 +12,8 @@ import {
   DrawerTitle,
 } from '@/components/ui/drawer'
 import { formatDateShort, formatTime, isInRange, rangeFor } from '@/domain/dates'
-import { formatDa, sizeText } from '@/domain/money'
+import { formatDa } from '@/domain/money'
+import { lineVariantLabel } from '@/domain/options'
 import type { SaleView } from '@/domain/types'
 import { useI18n, type I18nKey } from '@/i18n'
 import { cn } from '@/lib/utils'
@@ -241,7 +242,11 @@ function SaleTile({
 }) {
   const { t } = useI18n()
   const names = [...new Set(view.lines.map((line) => (lang === 'ar' ? line.nameAr : line.nameFr)))]
-  const sizes = [...new Set(view.lines.map((line) => sizeText(line.sizeLabel)))].filter(Boolean)
+  // Full variant labels, distinct: `160×190 · Beige Sable`. No quantity is ever
+  // shown here — the employee reads what he sold, never a stock count.
+  const variants = [...new Set(view.lines.map((line) => lineVariantLabel(line, lang)))].filter(
+    Boolean,
+  )
   const when = showDate
     ? `${formatDateShort(view.sale.businessDate, lang)} · ${formatTime(view.sale.createdAt, lang)}`
     : formatTime(view.sale.createdAt, lang)
@@ -260,7 +265,7 @@ function SaleTile({
           <div className="min-w-0">
             <p className="truncate text-body font-semibold">{names.join(' · ')}</p>
             <p className="truncate text-caption text-muted-foreground">
-              {[sizes.join(' · '), view.sale.clientName].filter(Boolean).join(' · ')}
+              {[variants.join(' · '), view.sale.clientName].filter(Boolean).join(' · ')}
             </p>
             <p className="mt-0.5 text-[0.625rem] tabular-nums text-faint-foreground">{when}</p>
           </div>

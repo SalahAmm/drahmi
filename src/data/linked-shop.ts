@@ -18,7 +18,15 @@ import type { Payment, Sale, SaleLine } from '@/domain/types'
  */
 
 const CACHE_KEY = 'drahmi.linked.v1'
-/** Bumped whenever the cache shape changes: an old payload is ignored. */
+/**
+ * Bumped whenever the cache shape changes: an old payload is ignored.
+ *
+ * Stays **1** for V4: the colour snapshots are additive optional properties, so
+ * a cache written before them stays valid (its tickets simply had no shade) and
+ * bumping would throw away the offline cache of a seller on a weak network for
+ * nothing (R-MIN-1). Never validate the option fields here: a cache without
+ * them is a valid cache.
+ */
 const CACHE_VERSION = 1
 const PAGE_SIZE = 1000
 /** A year of tickets for one small shop; the screen flags a truncated window. */
@@ -210,6 +218,10 @@ export async function fetchLinkedSnapshot(
     from: range.from,
     to: range.to,
     sales: sales.map((row) => toSale(row)),
+    // `toSaleLine` is shared with the full snapshot read: the five colour
+    // snapshots ride through it with no line of code here. The rows come from
+    // `select=*`, so a shop still on migration 007 simply yields lines without
+    // those keys (tri-state preserved, nothing is fabricated).
     lines: lines.map(toSaleLine),
     payments: payments.map(toPayment),
     fetchedAt: new Date().toISOString(),

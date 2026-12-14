@@ -405,6 +405,20 @@
 }
 
 /* ---------------------------------------------------------------------------
+   Arabic — no letter-spacing (DESIGN_SYSTEM: tracking breaks the cursive
+   joins). Deliberately **unlayered**: Tailwind's `.tracking-*` utilities and
+   the `--text-*` letter-spacing tokens live in the utilities layer, and a
+   layered declaration always loses to an unlayered one — that is why the
+   in-layer reset above never won. Only letter-spacing is touched; the
+   `tabular-nums` variant and every colour/size token keep working.
+   --------------------------------------------------------------------------- */
+
+html[lang='ar'] body,
+html[lang='ar'] body * {
+  letter-spacing: 0;
+}
+
+/* ---------------------------------------------------------------------------
    Utilities
    --------------------------------------------------------------------------- */
 

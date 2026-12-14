@@ -1,5 +1,6 @@
 import { addDays, eachDay, startOfMonth, startOfYear, todayKey } from './dates'
 import { lineNet } from './metrics'
+import { optionFields, type OptionFields } from './options'
 import type { SaleView } from './types'
 
 /** Periods offered by the linked shop, including the yearly view. */
@@ -128,7 +129,7 @@ export function linkedMonthlySeries(
   return months.map((key) => byMonth.get(key) as LinkedMonthPoint)
 }
 
-export interface LinkedSoldLine {
+export interface LinkedSoldLine extends OptionFields {
   id: string
   saleId: string
   /** Business date of the ticket. */
@@ -157,6 +158,7 @@ export function linkedSoldLines(views: SaleView[]): LinkedSoldLine[] {
         nameFr: line.nameFr,
         nameAr: line.nameAr,
         sizeLabel: line.sizeLabel,
+        ...optionFields(line),
         qty: line.qty,
         unitPriceDa: line.unitPriceDa,
         totalDa: lineNet(line),

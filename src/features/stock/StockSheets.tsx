@@ -16,6 +16,7 @@ import {
 import { toastManager } from '@/components/ui/toast'
 import { businessDateOf, formatDateShort } from '@/domain/dates'
 import { formatNumber, sizeText } from '@/domain/money'
+import { hasOptions, shadeLabel } from '@/domain/options'
 import { OTHER_STOCK, cellOf, contributionTo, pendingQtyOf, type StockIndex } from '@/domain/stock'
 import type { StockId } from '@/domain/types'
 import { useI18n } from '@/i18n'
@@ -182,13 +183,13 @@ export function StockItemSheet({
   const ctaLabel =
     panel === 'receive' ? t('stock.add') : panel === 'move' ? t('stock.move') : t('stock.saveCount')
 
-  const openPanel = (next: Panel) => {
+  const openPanel = async (next: Panel) => {
     if (next === 'count') {
-      // The gap shown beside the count is computed from the linked-shop mirror.
-      // Refresh it first so the number the operator compares is the freshest
-      // known one; the count itself is absolute, so a stale mirror can no
-      // longer skew it.
-      void useAppStore.getState().syncStock({ force: true })
+      // A bed count reconciles the queue against the linked-shop mirror: wait
+      // for a fresh read so a slow fetch cannot let a pre-count order or
+      // delivery land after the number was just captured. Offline keeps the
+      // last mirror; the screen's freshness caption says so.
+      await useAppStore.getState().syncStock({ force: true })
     }
     setPanel((current) => (current === next ? null : next))
     setDigits('')
@@ -233,6 +234,11 @@ export function StockItemSheet({
 
   const productName = product ? (lang === 'ar' ? product.nameAr : product.nameFr) : ''
   const reserveLabel = t(stockLabelKey(stockId))
+  // A coloured variant names its shade in the sheet's subtitle: the sheet is
+  // scoped to one variant, so the shade is the only thing the operator cannot
+  // read from the product name alone. Empty for a colourless article: its
+  // subtitle keeps today's exact wording.
+  const variantShade = hasOptions(variant) ? shadeLabel(variant, lang) : ''
   const showNumpad = !(panel === 'move' && !moveReady)
 
   return (
@@ -253,10 +259,24 @@ export function StockItemSheet({
                 <DrawerTitle className="truncate text-h3">
                   {productName || t('stock.title')}
                 </DrawerTitle>
-                <p className="mt-0.5 text-caption text-muted-foreground">
+                <p
+                  className={cn(
+                    'mt-0.5 text-caption text-muted-foreground',
+                    // A shade segment can wrap to two lines at 375: only then
+                    // does the line-height matter. A colourless article keeps
+                    // today's exact subtitle.
+                    variantShade && 'leading-snug',
+                  )}
+                >
                   <span dir="ltr" className="tabular-nums">
                     {sizeText(variant.sizeLabel)}
-                  </span>{' '}
+                  </span>
+                  {variantShade && (
+                    <>
+                      {' · '}
+                      <bdi>{variantShade}</bdi>
+                    </>
+                  )}{' '}
                   · {reserveLabel}
                 </p>
               </div>
@@ -360,6 +380,16 @@ export function StockItemSheet({
                                 : t('stock.orderNoName'))}
                           </span>
                           <span className="block truncate text-[0.625rem] tabular-nums text-faint-foreground">
+                            {/* The shade opens the line: the buyer list is the
+                                only place where two pending beds of the same
+                                model could be compared, so it must say which
+                                shade each order was sold in (BRIEF §4.3). */}
+                            {variantShade && (
+                              <>
+                                <bdi>{variantShade}</bdi>
+                                {' · '}
+                              </>
+                            )}
                             {/* One row may hold several beds: show the count so
                                 the list reconciles with « N en commande ». */}
                             {order.qty > 1 && (

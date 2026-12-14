@@ -11,7 +11,8 @@ import {
 } from '@/components/ui/drawer'
 import { SectionLabel } from '@/components/controls'
 import { formatTime } from '@/domain/dates'
-import { formatDa, sizeText } from '@/domain/money'
+import { formatDa } from '@/domain/money'
+import { lineVariantLabel } from '@/domain/options'
 import type { SaleView } from '@/domain/types'
 import { useI18n } from '@/i18n'
 
@@ -123,8 +124,16 @@ export function LinkedSaleSheet({
                   <p className="truncate text-caption font-semibold">
                     {lang === 'ar' ? line.nameAr : line.nameFr}
                   </p>
+                  {/* Same template as the owner's detail: the full variant label
+                      gets its own line, never truncated (old tickets fall back
+                      to the size alone). A free sale has no size: no empty line. */}
+                  {lineVariantLabel(line, lang) ? (
+                    <p className="break-words text-[0.625rem] leading-snug text-muted-foreground">
+                      {lineVariantLabel(line, lang)}
+                    </p>
+                  ) : null}
                   <p className="text-[0.625rem] tabular-nums text-muted-foreground">
-                    {sizeText(line.sizeLabel)} · {line.qty} × {formatDa(line.unitPriceDa)}
+                    {line.qty} × {formatDa(line.unitPriceDa)}
                     {line.discountDa > 0 ? ` · −${formatDa(line.discountDa)}` : ''}
                   </p>
                 </div>

@@ -209,7 +209,14 @@ function expectYearTotalsMatchMonths(
 
 const richSales: Sale[] = [
   sale({ id: 's1', businessDate: '2024-02-10' }),
-  sale({ id: 's2', businessDate: '2024-02-20', canceledAt: '2024-02-21T09:00:00.000Z' }),
+  sale({
+    id: 's2',
+    businessDate: '2024-02-20',
+    canceledAt: '2024-02-21T09:00:00.000Z',
+    // Data-entry mistake: no cash was received and no refund movement exists.
+    // A refund (legacy, no cancelKind) keeps its payment in the cash story.
+    cancelKind: 'mistake',
+  }),
   sale({ id: 's3', businessDate: '2024-03-05' }),
   sale({ id: 's4', businessDate: '2024-11-30' }),
   sale({ id: 's5', businessDate: '2025-01-10' }),
@@ -336,27 +343,39 @@ describe('revenue report', () => {
     expect(monthOf(year, 11).metrics.encaisse).toBe(30_000)
   })
 
-  it('drops a canceled sale from ca and its payments from encaisse but keeps its year', () => {
-    const canceled = sale({
-      id: 'c1',
+  it('keeps a refunded sale payment and its refund movement in the year cash', () => {
+    const refunded = sale({
+      id: 'r1',
       businessDate: '2023-04-12',
       canceledAt: '2023-04-13T08:00:00.000Z',
+      cancelKind: 'refund',
     })
     const report = reportFor(
-      [canceled],
-      [line('c1', { unitPriceDa: 20_000, costDa: 15_000 })],
-      [payment({ saleId: 'c1', amountDa: 20_000, businessDate: '2023-04-12' })],
+      [refunded],
+      [line('r1', { unitPriceDa: 20_000, costDa: 15_000 })],
+      [payment({ saleId: 'r1', amountDa: 20_000, businessDate: '2023-04-12' })],
+      [
+        movement({
+          category: 'remboursement',
+          amountDa: 20_000,
+          businessDate: '2023-04-13',
+          saleId: 'r1',
+        }),
+      ],
     )
 
-    // Its business dates still make the year appear in the report.
+    // A refunded sale still makes its year appear, contributes no CA, and its
+    // payment + refund both count as cash: this is M1 from the money audit.
     expect(report.years.map((entry) => entry.year)).toContain(2023)
     expect(report.empty).toBe(false)
 
     const year = yearOf(report, 2023)
     expect(year.metrics.ca).toBe(0)
-    expect(year.metrics.encaisse).toBe(0)
+    expect(year.metrics.encaisse).toBe(20_000)
+    expect(year.metrics.sorties).toBe(20_000)
+    expect(year.metrics.caisseAttendue).toBe(5_000)
     expect(year.metrics.nbVentes).toBe(0)
-    expect(monthOf(year, 3).metrics.encaisse).toBe(0)
+    expect(monthOf(year, 3).metrics.encaisse).toBe(20_000)
   })
 
   it('drops the year of a sale deleted by mistake', () => {

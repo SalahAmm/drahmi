@@ -22,10 +22,14 @@ function startPreview() {
   // server: killing an `npm run preview` shell on Windows leaves the child node
   // process holding the port, and the next QA run fails on `--strictPort`.
   const viteBin = path.join(process.cwd(), 'node_modules', 'vite', 'bin', 'vite.js')
-  return spawn(process.execPath, [viteBin, 'preview', '--port', String(PORT), '--strictPort'], {
-    stdio: 'ignore',
-    env: process.env,
-  })
+  return spawn(
+    process.execPath,
+    [viteBin, 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock'],
+    {
+      stdio: 'ignore',
+      env: process.env,
+    },
+  )
 }
 
 /**

@@ -10,13 +10,15 @@ Le niveau de finition attendu est celui d'une application commerciale phare (Sho
 
 Avant toute modification : lire `README.md`, `DESIGN_SYSTEM.md`, `GLOSSARY.md` et les ADR concernés. Ne pas réécrire l'application depuis zéro ; étendre les primitives et les modules existants.
 
+**V4 — couleurs et nuances.** Un modèle se décline désormais en **Couleurs** (« Beige », « Bleu ») et **Nuances** nommées (« Sable », « Lin »), saisies FR/AR. **Une nuance est une variante** : même `variantId`, même prix, même coût, même nature et même ligne de stock. Le **Mode de vente** (`En stock` / `Sur Commande`) se règle au niveau du modèle puis se surcharge par variante. Migration 008 strictement additive ; le catalogue livré (`catalogue.json`, `seed.sql`) reste sans couleur et l'interface d'un modèle sans couleur est inchangée.
+
 ### Ce qui est déjà livré
 
-- `src/domain/` : argent entier, dates métier, métriques pures, catégories et emblèmes, stock (registre pur).
+- `src/domain/` : argent entier, dates métier, métriques pures, catégories et emblèmes, options (libellé/ordre/regroupement des couleurs et nuances), stock (registre pur).
 - `src/data/` : IndexedDB, seed algérien, repository, outbox, adaptateurs local et Supabase, miroirs en lecture seule (`linked-shop`, `vendeur-catalogue`, `stock-link`).
 - `src/features/` : installation iOS, verrouillage 6 chiffres, onboarding bilingue, Vendre, Journal, Bilans, Stock, Réglages/catalogue.
 - `src/components/ui/` : primitives coss (button, drawer, toast, scroll-area, spinner, skeleton shimmer) sur Base UI.
-- `supabase/migrations/001_initial_schema.sql` → `007_stock.sql`, `supabase/seed.sql`, `api/verify-pin.ts`, `scripts/qa-screenshots.mjs`.
+- `supabase/migrations/001_initial_schema.sql` → `008_variant_options.sql`, `supabase/seed.sql`, `api/verify-pin.ts`, `scripts/qa-screenshots.mjs`.
 
 ## Commandes
 
@@ -39,7 +41,7 @@ Avant toute modification : lire `README.md`, `DESIGN_SYSTEM.md`, `GLOSSARY.md` e
 3. **Local-first d'abord.** Toute écriture (produit, vente, paiement, sortie caisse) est persistée dans IndexedDB en moins de 16 ms, puis poussée par une outbox idempotente. L'application ne attend jamais le réseau.
 4. **Aucun mode furtif.** Pas de flou, pas de masquage des montants : _Fayda_, _Prix d'achat_ et _Caisse_ sont visibles et assumés. L'application est privée parce qu'elle est sur son iPhone, pas parce qu'elle cache.
 5. **Une vente ne se bloque jamais.** Coût inconnu, article hors catalogue, avance partielle : il existe toujours un chemin en un tap pour terminer la vente.
-6. **Français simple + arabe complet.** L'interface est en français simple (phrases courtes, zéro jargon) et intégralement traduite en arabe RTL, avec les termes du comptoir algérien (`VENDU`, `Fayda`, `Prix d'achat` / `سعر الشراء`, `Avance`, `Reste / El Baki`, `Sur Commande`, `Sortie Caisse`, `DA`, `Mlayen`). Aucun texte anglais visible, aucune clé de traduction manquante.
+6. **Français simple + arabe complet.** L'interface est en français simple (phrases courtes, zéro jargon) et intégralement traduite en arabe RTL, avec les termes du comptoir algérien (`VENDU`, `Fayda`, `Prix d'achat` / `سعر الشراء`, `Avance`, `Reste / El Baki`, `Sur Commande`, `Couleur`, `Nuance`, `Mode de vente`, `Sortie Caisse`, `DA`, `Mlayen`). Aucun texte anglais visible, aucune clé de traduction manquante.
 7. **Prix doubles.** Toute somme affichée montre les DA en premier (ou Mlayen selon le réglage) et la conversion en Mlayen en dessous, avec `tabular-nums` sur tous les chiffres.
 8. **Couleurs sémantiques.** Émeraude = _Fayda_ / succès ; ambre = _Prix d'achat_ / avance en attente ; cramoisi réservé aux ventes sous le coût (`Perte !`) et aux sorties de caisse.
 9. **Mobile iPhone uniquement d'abord.** 390 × 844 est le viewport de référence. Pas de débordement horizontal, boutons principaux ≥ 48 px (`VENDU` ≥ 56 px), zones de sécurité iOS respectées, pas d'occlusion par la barre d'onglets.
@@ -50,6 +52,7 @@ Avant toute modification : lire `README.md`, `DESIGN_SYSTEM.md`, `GLOSSARY.md` e
 
 - **4 onglets** : `Vendre` (cockpit + catalogue + feuille de vente), `Journal` (caisse, avances, sorties, corrections, livraison), `Bilans` (KPI, graphiques, classements), `Stock` (pièces et commandes en attente, inventaire, réceptions, transferts) — et un cinquième onglet `Boutique 2` seulement si la boutique est liée.
 - **Stock partagé** : un seul stock dans l'application propriétaire, deux stocks `stock1` / `stock2` utilisés par les deux boutiques. La quantité est la **somme d'un registre de mouvements signés** (jamais un compteur absolu : deux appareils hors ligne doivent additionner leurs ventes). Il porte deux natures : une taille **En stock** est une **pièce physique** (vente négative), une taille **Sur Commande** est une **commande déjà vendue, pas encore livrée** (vente positive `commande`, sortie à la livraison `delivered`). **Au moment de la vente, le vendeur choisit toujours le stock** (« Quel stock ? ») ; l'application ne pré-remplit que le dernier choix de l'appareil. La fiche d'un lit liste ses commandes en attente avec l'acheteur, jamais un montant. Le stock ne contient **aucun montant** et ne se consulte pas côté vendeur. Voir ADR 0011.
+- **Couleurs et nuances** : un modèle peut proposer des **Couleurs** (groupes : Beige, Bleu) contenant des **Nuances** nommées (Sable, Lin), saisies FR/AR. Une nuance **est** une variante (modèle × taille × nuance) : elle porte son prix, son coût, sa nature, sa ligne de stock, ses commandes en attente et sa liste d'acheteurs. Le **Mode de vente** (`En stock` / `Sur Commande`) se règle au niveau du modèle et se surcharge par variante ; deux nuances d'une même taille peuvent différer, une même `(taille, couleur, nuance)` reste une ligne et une seule nature. La première couleur **adopte** les variantes existantes (identifiants et stock conservés) et une variante qui a un historique ne se supprime jamais. Les cinq champs de couleur sont **tri-état** (clé absente = jamais coloré, `null` = retiré) et synchronisés vers le vendeur par `linked_catalogue()`, toujours sans prix d'achat. Voir ADR 0012.
 - **Réglages / Catalogue caché** derrière l'icône d'engrenage protégée par code.
 - **Stockage** : IndexedDB via `idb` + `Repository` + `BackendAdapter`.
   - `LocalDevAdapter` actif automatiquement sans `VITE_SUPABASE_URL` (PIN de test `123456`, données de démarrage réalistes).
@@ -60,7 +63,7 @@ Avant toute modification : lire `README.md`, `DESIGN_SYSTEM.md`, `GLOSSARY.md` e
 
 ## Documentation de domaine
 
-- Lire `GLOSSARY.md` avant de nommer un concept métier ; utiliser son vocabulaire exact (pas de synonymes non listés).
+- Lire `GLOSSARY.md` avant de nommer un concept métier ; utiliser son vocabulaire exact (pas de synonymes non listés). Pour les couleurs : **Couleur** est le groupe (« Beige »), **Nuance** le nom exact (« Sable ») — jamais « famille », « gamme », « teinte », « coloris », « shade » ni « variante » à l'écran.
 - Les décisions d'architecture sont dans `docs/adr/` ; toute contradiction avec un ADR doit être signalée, pas contournée silencieusement.
 - Le design system de référence est `DESIGN_SYSTEM.md` (créé pendant la phase build). Ne pas inventer de tokens ou de composants hors de ce fichier.
 

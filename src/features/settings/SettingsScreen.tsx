@@ -11,6 +11,7 @@ import { useEffect, useState, type ChangeEvent } from 'react'
 import { ProductEmblem } from '@/components/brand'
 import { toastManager } from '@/components/ui/toast'
 import { formatNumber } from '@/domain/money'
+import { groupBySize } from '@/domain/options'
 import type { Product } from '@/domain/types'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
@@ -481,6 +482,10 @@ function SettingsContent({ onClose }: { onClose: () => void }) {
                   .sort((a, b) => a.sortOrder - b.sortOrder)
                   .map((product) => {
                     const owned = variants.filter((variant) => variant.productId === product.id)
+                    // Le catalogue raisonne par **taille**, jamais par variante :
+                    // une nuance EST une variante (SPEC §1, §5). Sans ce
+                    // regroupement, 3 tailles × 8 nuances s'affichaient « 24 tailles ».
+                    const sizeCount = groupBySize(owned).length
                     const prices = owned.map((variant) => variant.sellPriceDa)
                     const min = prices.length > 0 ? Math.min(...prices) : 0
                     return (
@@ -498,7 +503,7 @@ function SettingsContent({ onClose }: { onClose: () => void }) {
                             {lang === 'ar' ? product.nameAr : product.nameFr}
                           </span>
                           <span className="block text-[0.625rem] text-muted-foreground">
-                            {t('sell.sizes', { n: owned.length })} · {formatNumber(min)} DA
+                            {t('sell.sizes', { n: sizeCount })} · {formatNumber(min)} DA
                           </span>
                         </span>
                         <ChevronRightIcon

@@ -49,7 +49,7 @@ vi.mock('@/data/adapter', async (importOriginal) => {
 import { adapter, type RemoteSnapshot } from '@/data/adapter'
 import { resetMonotonicClock } from '@/data/clock'
 import { getDb, SETTINGS_KEY } from '@/data/db'
-import { createSale } from '@/data/repo'
+import { createSale, type LinePatch } from '@/data/repo'
 import { CATALOGUE_VERSION, DEFAULT_SETTINGS } from '@/data/seed'
 import { businessDateOf } from '@/domain/dates'
 import { stockQtyOf } from '@/domain/stock'
@@ -366,6 +366,42 @@ describe('manual stock actions', () => {
       }),
     ])
   })
+
+  it('mirrors the repository `LinePatch`: the five colour snapshots reach the line', async () => {
+    const saleId = await createSale(saleInput(), settings)
+    await useAppStore.getState().refresh()
+    const line = useAppStore.getState().lines.find((item) => item.saleId === saleId)
+    if (!line) throw new Error('Sale line missing')
+
+    // The store's `updateLine` patch is a structural mirror of the repository's
+    // `LinePatch`: if it ever drops one of the five fields, this file no longer
+    // compiles (that is the guard, not a runtime assertion).
+    const patch: LinePatch = {
+      variantId: VARIANT_B.id,
+      sizeLabel: VARIANT_B.sizeLabel,
+      optionFamily: 'Beige',
+      optionFamilyAr: 'بيج',
+      optionLabel: 'Beige sable',
+      optionLabelAr: 'بيج رملي',
+      optionHex: '#D8C3A5',
+    }
+    await useAppStore.getState().updateLine(line.id, patch, { stockId: 'stock2' })
+
+    const state = useAppStore.getState()
+    expect(state.lines.find((item) => item.id === line.id)).toMatchObject(patch)
+    // The outbox row the repository queued carries the same snapshots. The sale
+    // creation left its own row for the line: the last write is the exchange.
+    const db = await getDb()
+    const queued = (await db.getAll('outbox')).filter(
+      (item) => item.entity === 'sale_line' && item.entityId === line.id,
+    )
+    expect(queued.map((item) => item.payload)).toContainEqual(expect.objectContaining(patch))
+    // The stock impact follows the new variant on the chosen reserve.
+    expect(state.stockMovements.find((movement) => movement.id === line.id)).toMatchObject({
+      variantId: VARIANT_B.id,
+      stockId: 'stock2',
+    })
+  })
 })
 
 describe('syncStock', () => {
@@ -416,10 +452,11 @@ describe('syncStock', () => {
 
     await useAppStore.getState().syncStock()
 
-    // Nothing was read: the mirror and its freshness caption must not move.
+    // A successful check (even `unchanged`) moves the freshness caption; the
+    // mirror itself is untouched and nothing is re-read.
     expect(stockLink.loadLinkedStock).not.toHaveBeenCalled()
     expect(useAppStore.getState().linkedStock).toEqual(rows)
-    expect(useAppStore.getState().stockSyncedAt).toBeNull()
+    expect(useAppStore.getState().stockSyncedAt).not.toBeNull()
   })
 
   it('keeps the last known mirror when the cloud is offline, and never throws', async () => {
