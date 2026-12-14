@@ -126,6 +126,8 @@ export function SaleSheet({
   const vendeur = isVendeur()
 
   const [lines, setLines] = useState<DraftLine[]>([])
+  /** Key of the line the size rail edits; every added product has its own. */
+  const [activeLineKey, setActiveLineKey] = useState<string | null>(null)
   const [totalDa, setTotalDa] = useState(0)
   const [mode, setMode] = useState<'cash' | 'avance'>('cash')
   const [avanceDa, setAvanceDa] = useState(0)
@@ -148,16 +150,27 @@ export function SaleSheet({
   const submitting = useRef(false)
 
   const product = products.find((item) => item.id === productId) ?? null
-  const productVariants = useMemo(
+  /**
+   * The line the size rail edits. It starts on the first line and follows the
+   * row the operator taps; each line keeps its own variant, price and cost, so
+   * changing line 2 never touches line 1.
+   */
+  const activeLine = lines.find((line) => line.key === activeLineKey) ?? lines[0] ?? null
+  const activeProductId = activeLine?.productId ?? null
+  const activeLineVariants = useMemo(
     () =>
-      [...variants]
-        .filter((variant) => variant.productId === productId)
-        .sort((a, b) => a.sortOrder - b.sortOrder),
-    [variants, productId],
+      activeProductId == null
+        ? []
+        : [...variants]
+            .filter((variant) => variant.productId === activeProductId)
+            .sort((a, b) => a.sortOrder - b.sortOrder),
+    [variants, activeProductId],
   )
-  const selectedVariant = lines[0]?.variantId
-    ? productVariants.find((variant) => variant.id === lines[0]?.variantId)
+  const selectedVariant = activeLine?.variantId
+    ? activeLineVariants.find((variant) => variant.id === activeLine.variantId)
     : undefined
+  /** The model named in the size section, so a 2-line cart is never ambiguous. */
+  const activeLineName = activeLine ? (lang === 'ar' ? activeLine.nameAr : activeLine.nameFr) : ''
 
   const variantById = useMemo(
     () => new Map(variants.map((variant) => [variant.id, variant])),
@@ -235,6 +248,7 @@ export function SaleSheet({
         customName: '',
       }
       setLines([draft])
+      setActiveLineKey(draft.key)
       setTotalDa(0)
       setKeypad('total')
       setBuffer(null)
@@ -246,20 +260,21 @@ export function SaleSheet({
         .sort((a, b) => a.sortOrder - b.sortOrder)
       const preferred = owned.find((variant) => variant.isDefault) ?? owned[0]
       if (found && preferred) {
-        setLines([
-          draftFromVariant(
-            found.id,
-            found.nameFr,
-            found.nameAr,
-            found.emblem,
-            // A product whose category was removed still gets a valid snapshot.
-            resolveProductCategory(found, resolveCategories(state.settings)),
-            preferred,
-          ),
-        ])
+        const draft = draftFromVariant(
+          found.id,
+          found.nameFr,
+          found.nameAr,
+          found.emblem,
+          // A product whose category was removed still gets a valid snapshot.
+          resolveProductCategory(found, resolveCategories(state.settings)),
+          preferred,
+        )
+        setLines([draft])
+        setActiveLineKey(draft.key)
         setTotalDa(preferred.sellPriceDa)
       } else {
         setLines([])
+        setActiveLineKey(null)
         setTotalDa(0)
       }
       // The picker starts on the reserve used last, whatever the size: it is
@@ -303,21 +318,27 @@ export function SaleSheet({
   }, [mode, totalDa])
 
   const changeVariant = (variant: Variant) => {
-    const previousPrice = lines[0]?.catalogUnitDa ?? 0
-    const nextLines = lines.map((line, index) =>
-      index === 0
-        ? {
-            ...line,
-            variantId: variant.id,
-            sizeLabel: variant.sizeLabel,
-            catalogUnitDa: variant.sellPriceDa,
-            costDa: variant.costPriceDa,
-          }
-        : line,
+    if (!activeLine) return
+    const lineKey = activeLine.key
+    const previousPrice = activeLine.catalogUnitDa
+    setLines((current) =>
+      current.map((line) =>
+        line.key === lineKey
+          ? {
+              ...line,
+              variantId: variant.id,
+              sizeLabel: variant.sizeLabel,
+              catalogUnitDa: variant.sellPriceDa,
+              costDa: variant.costPriceDa,
+            }
+          : line,
+      ),
     )
-    setLines(nextLines)
-    // Keep the negotiated total and any other lines; carry over the price delta.
-    setTotalDa((current) => Math.max(0, current + variant.sellPriceDa - previousPrice))
+    // Keep the negotiated total and every other line: only this line's price
+    // difference moves the total, so the discount stays exactly as negotiated.
+    setTotalDa((current) =>
+      Math.max(0, current + (variant.sellPriceDa - previousPrice) * activeLine.qty),
+    )
     setLossArmed(false)
     setMotif(null)
   }
@@ -337,18 +358,17 @@ export function SaleSheet({
       .sort((a, b) => a.sortOrder - b.sortOrder)
     const preferred = owned.find((variant) => variant.isDefault) ?? owned[0]
     if (!found || !preferred) return
-    const nextLines = [
-      ...lines,
-      draftFromVariant(
-        found.id,
-        found.nameFr,
-        found.nameAr,
-        found.emblem,
-        resolveProductCategory(found, resolveCategories(state.settings)),
-        preferred,
-      ),
-    ]
-    setLines(nextLines)
+    const draft = draftFromVariant(
+      found.id,
+      found.nameFr,
+      found.nameAr,
+      found.emblem,
+      resolveProductCategory(found, resolveCategories(state.settings)),
+      preferred,
+    )
+    setLines([...lines, draft])
+    // The product just added is the one being sized: no second tap needed.
+    setActiveLineKey(draft.key)
     setTotalDa((current) => current + preferred.sellPriceDa)
     setPickerOpen(false)
     setLossArmed(false)
@@ -359,6 +379,9 @@ export function SaleSheet({
     const next = lines.filter((line) => line.key !== key)
     if (next.length === 0) return
     setLines(next)
+    // Removing the line being edited hands the size rail to the first remaining
+    // one, so the section always names a line that exists.
+    if (key === activeLine?.key) setActiveLineKey(next[0]?.key ?? null)
     setTotalDa(next.reduce((sum, line) => sum + line.catalogUnitDa * line.qty, 0))
     setLossArmed(false)
     setMotif(null)
@@ -624,11 +647,15 @@ export function SaleSheet({
             </div>
           )}
 
-          {!custom && productVariants.length > 1 && (
+          {!custom && activeLine?.productId != null && activeLineVariants.length > 1 && (
             <div className="flex flex-col gap-2">
-              <SectionLabel>{t('sheet.size')}</SectionLabel>
+              {/* Names the model being sized: with two lines the plain « Taille »
+                  would leave the operator guessing which one it changes. */}
+              <SectionLabel>
+                {t('sheet.size')} · {activeLineName}
+              </SectionLabel>
               <div className="rail-fade no-scrollbar flex gap-2 overflow-x-auto pb-1">
-                {productVariants.map((variant) => {
+                {activeLineVariants.map((variant) => {
                   const active = variant.id === selectedVariant?.id
                   return (
                     <button
@@ -695,32 +722,57 @@ export function SaleSheet({
             <div className="flex flex-col gap-2">
               <SectionLabel>{t('sheet.items')}</SectionLabel>
               <div className="flex flex-col gap-2">
-                {lines.map((line) => (
-                  <div
-                    key={line.key}
-                    className="flex items-center gap-3 rounded-xl bg-secondary/70 px-3 py-2.5"
-                  >
-                    <span className="grid size-8 place-items-center rounded-lg bg-card">
-                      <ProductEmblem emblem={line.emblem} className="size-6" />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-caption font-semibold">
-                        {lang === 'ar' ? line.nameAr : line.nameFr}
-                      </span>
-                      <span className="block text-[0.625rem] text-muted-foreground">
-                        {sizeText(line.sizeLabel)} · {formatDa(line.catalogUnitDa)}
-                      </span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => removeLine(line.key)}
-                      aria-label={t('sheet.remove')}
-                      className="grid size-8 place-items-center rounded-full text-muted-foreground"
+                {lines.map((line) => {
+                  const isActive = line.key === activeLine?.key
+                  return (
+                    <div
+                      key={line.key}
+                      data-line-key={line.key}
+                      data-line-active={isActive ? 'true' : 'false'}
+                      className={cn(
+                        'flex items-center gap-1 rounded-xl pe-1.5 transition-colors',
+                        isActive ? 'bg-secondary' : 'bg-secondary/50',
+                      )}
                     >
-                      <XIcon className="size-4" aria-hidden="true" />
-                    </button>
-                  </div>
-                ))}
+                      {/* Tapping the row hands the size rail to this line: with
+                          two products the size belongs to the line, not the sheet. */}
+                      <button
+                        type="button"
+                        onClick={() => setActiveLineKey(line.key)}
+                        aria-pressed={isActive}
+                        className="flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-xl py-2 pe-1 ps-3 text-start"
+                      >
+                        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-card">
+                          <ProductEmblem emblem={line.emblem} className="size-6" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center gap-1.5">
+                            <span className="block truncate text-caption font-semibold">
+                              {lang === 'ar' ? line.nameAr : line.nameFr}
+                            </span>
+                            {isActive && (
+                              <span
+                                aria-hidden="true"
+                                className="size-1.5 shrink-0 rounded-full bg-foreground"
+                              />
+                            )}
+                          </span>
+                          <span className="block text-[0.625rem] text-muted-foreground">
+                            {sizeText(line.sizeLabel)} · {formatDa(line.catalogUnitDa)}
+                          </span>
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeLine(line.key)}
+                        aria-label={t('sheet.remove')}
+                        className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground"
+                      >
+                        <XIcon className="size-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )
+                })}
               </div>
             </div>
           )}
