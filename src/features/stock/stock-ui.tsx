@@ -1,6 +1,7 @@
 import { formatNumber, isolateMoney } from '@/domain/money'
 import { groupByFamily, normalizeKey } from '@/domain/options'
-import { cellOf, pendingQtyOf, type StockCell, type StockIndex } from '@/domain/stock'
+import type { StockCell, StockIndex } from '@/domain/stock'
+import { orderQtyOf, stockLineView } from '@/domain/stock-view'
 import type { OrderState, StockId, StockMovementKind, Variant } from '@/domain/types'
 import type { I18nKey } from '@/i18n'
 
@@ -77,9 +78,10 @@ export function shadeDisplayOf(
   pending: { qty: number; counted: boolean } | null,
 ): ShadeDisplay {
   if (availability === 'commande') {
-    // A bed's truth is its work queue; a queue never goes below zero.
-    if (pending?.counted !== true) return { kind: 'order' }
-    return { kind: 'orderQty', qty: Math.max(0, pending.qty) }
+    // ADR 0013: a bed's quantity is ALWAYS shown — it is the sum of its order
+    // cards plus the anonymous baseline, known with or without a count. The
+    // old "En commande" placeholder hid a number the ledger already knew.
+    return { kind: 'orderQty', qty: Math.max(0, pending?.qty ?? 0) }
   }
   if (!cell.counted) return { kind: 'uncounted' }
   if (cell.qty > 0) return { kind: 'available', qty: cell.qty }
@@ -163,23 +165,18 @@ export interface SizeTotal {
 }
 
 export function sizeTotalOf(
-  variants: readonly Pick<Variant, 'id' | 'availability'>[],
+  variants: readonly Pick<Variant, 'id' | 'availability' | 'productId'>[],
   stockIndex: StockIndex,
-  stockId: StockId,
 ): SizeTotal {
   const allBeds =
     variants.length > 0 && variants.every((variant) => variant.availability === 'commande')
   if (allBeds) {
-    let counted = false
+    // ADR 0013: both reserves, always a number (cards + anonymous baseline).
     let qty = 0
     for (const variant of variants) {
-      const pending = pendingQtyOf(stockIndex, variant.id, stockId)
-      if (!pending.counted) continue
-      counted = true
-      qty += Math.max(0, pending.qty)
+      qty += orderQtyOf(stockIndex, variant.id, 'stock1', variant.availability)
+      qty += orderQtyOf(stockIndex, variant.id, 'stock2', variant.availability)
     }
-    // No counted cell, or a counted empty queue: « En commande », never « 0 ».
-    if (!counted || qty <= 0) return { display: { kind: 'order' }, value: 'commande' }
     return { display: { kind: 'orderQty', qty }, value: String(qty) }
   }
 
@@ -187,10 +184,10 @@ export function sizeTotalOf(
   let qty = 0
   for (const variant of variants) {
     if (variant.availability !== 'stock') continue
-    const cell = cellOf(stockIndex, variant.id, stockId)
-    if (!cell.counted) continue
+    const line = stockLineView(stockIndex, variant)
+    if (line.shelfState === 'inconnu') continue
     counted = true
-    qty += cell.qty
+    qty += line.shelfTotal
   }
   // An uncounted size has no known physical quantity: « — », not an invented 0.
   if (!counted) return { display: { kind: 'uncounted' }, value: 'uncounted' }
@@ -227,11 +224,7 @@ export interface ColorSummary {
   onOrder: number
 }
 
-export function colorSummaryOf(
-  variants: readonly Variant[],
-  stockIndex: StockIndex,
-  stockId: StockId,
-): ColorSummary {
+export function colorSummaryOf(variants: readonly Variant[], stockIndex: StockIndex): ColorSummary {
   let colors = 0
   const shadeKeys = new Set<string>()
   let onOrder = 0
@@ -241,12 +234,21 @@ export function colorSummaryOf(
     for (const variant of group.variants) {
       const shade = normalizeKey(variant.optionLabel ?? '')
       if (!colorless && shade) shadeKeys.add(`${group.familyKey}|${shade}`)
-      if (variant.availability === 'commande') {
-        onOrder += Math.max(0, pendingQtyOf(stockIndex, variant.id, stockId).qty)
-      }
+      // ADR 0014: orders can pend on ANY variant — sum them all.
+      onOrder += orderQtyOf(stockIndex, variant.id, 'stock1', variant.availability)
+      onOrder += orderQtyOf(stockIndex, variant.id, 'stock2', variant.availability)
     }
   }
   return { colors, shades: shadeKeys.size, onOrder }
+}
+
+/**
+ * History label of one ledger row (ADR 0013): a negative `reception` is a
+ * removal ("Retrait"), never a reception — there is no extra ledger kind.
+ */
+export function movementLabelKey(kind: StockMovementKind, signedQty: number): I18nKey {
+  if (kind === 'reception' && signedQty < 0) return 'stock.retrait'
+  return MOVEMENT_KIND_KEY[kind]
 }
 
 /** `1 couleur` / `{n} couleurs` — the house singular/plural pattern. */

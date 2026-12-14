@@ -30,6 +30,18 @@ export function signedQty(movement: StockMovement): number {
 }
 
 /**
+ * THE single definition of a stock row that becomes a visible pending-order
+ * card (ADR 0013): an active, positive `commande` impact. The displayed bed
+ * total and the buyer-card list use this same predicate, so by construction
+ * `orderTotal === Σ cards + anonymous baseline` — they can never disagree.
+ * A zero-delta `commande` row (a quantity corrected to nothing through
+ * `updateLine`) is not a card and contributes nothing anywhere.
+ */
+export function isCardImpact(movement: StockMovement): boolean {
+  return movement.kind === 'commande' && movement.active && movement.deltaQty > 0
+}
+
+/**
  * The contribution of one ordinary movement to one reserve. A transfer leaves
  * its source through `deltaQty` (negative) and enters its destination by the
  * same absolute quantity. An `inventaire` is a baseline, never a delta: it is
@@ -211,6 +223,8 @@ export function cellOf(index: StockIndex, variantId: string, stockId: StockId): 
 export interface BedOrder {
   saleId: string
   saleLineId: string
+  /** Reserve the order was sold from — badged on the card, never hidden. */
+  stockId: StockId
   qty: number
   clientName: string | null
   clientPhone: string | null
@@ -219,6 +233,8 @@ export interface BedOrder {
   /** Order date: the sale's creation date. */
   createdAt: string
   note: string | null
+  /** Free note written on this line at sale time (ADR 0014), if any. */
+  lineNote: string | null
   /** Which shop sold it: the owner's own shop, or the linked one. */
   shop: 'own' | 'linked'
 }
@@ -236,6 +252,11 @@ export interface BedOrder {
  *
  * A legacy `vente`/`reception` row on a cell that became `commande` is ignored:
  * it belonged to the physical model and cannot be a negative order.
+ *
+ * Legacy reader (ADR 0013): the stock screens no longer display this total —
+ * the visible bed quantity is `orderQtyOf` in `stock-view.ts` (cards +
+ * anonymous baseline), which can never disagree with the buyer list. Kept
+ * exported for historical tests and diagnostics.
  */
 export function pendingQtyOf(
   index: StockIndex,
@@ -286,15 +307,15 @@ export function pendingOrders(
   const orders: BedOrder[] = []
 
   for (const movement of movements) {
-    if (movement.kind !== 'commande' || !movement.active) continue
+    if (!isCardImpact(movement)) continue
     if (movement.variantId !== variantId || movement.stockId !== stockId) continue
-    if (movement.deltaQty <= 0) continue
     const lineId = movement.saleLineId ?? movement.id
     const line = lineById.get(lineId)
     const sale = line ? saleById.get(line.saleId) : undefined
     orders.push({
       saleId: sale?.id ?? '',
       saleLineId: line?.id ?? lineId,
+      stockId,
       qty: Math.trunc(movement.deltaQty),
       clientName: sale?.clientName ?? null,
       clientPhone: sale?.clientPhone ?? null,
@@ -302,6 +323,7 @@ export function pendingOrders(
       deliveryDate: sale?.deliveryDate ?? null,
       createdAt: sale?.createdAt ?? movement.createdAt,
       note: sale?.note ?? null,
+      lineNote: line?.lineNote ?? null,
       shop,
     })
   }

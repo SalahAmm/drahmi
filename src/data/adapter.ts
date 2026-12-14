@@ -319,8 +319,8 @@ function serialize(entity: Entity, payload: unknown, shopId: string): RemoteRow 
     // amount. The table has no monetary column (migration 007), which is what
     // makes the owner's read-only cross-shop policy safe (ADR 0011).
     // `updated_at` is omitted on purpose: the DB trigger owns it.
-    case 'stock_movement':
-      return withShop(shopId, {
+    case 'stock_movement': {
+      const row = withShop(shopId, {
         id: value.id,
         stock_id: value.stockId,
         variant_id: value.variantId,
@@ -335,6 +335,11 @@ function serialize(entity: Entity, payload: unknown, shopId: string): RemoteRow 
         business_date: value.businessDate,
         created_at: value.createdAt,
       })
+      // `count_scope` only exists after migration 009 (ADR 0014): send it only
+      // when the row carries one, so a lagging base never blocks everyday sync.
+      if (value.countScope != null) row.count_scope = value.countScope
+      return row
+    }
     case 'sale': {
       const row = withShop(shopId, {
         id: value.id,
@@ -373,6 +378,10 @@ function serialize(entity: Entity, payload: unknown, shopId: string): RemoteRow 
       // Legacy lines have no category snapshot: omitting the column keeps the
       // cloud value on an upsert instead of erasing it with null.
       if (value.categoryId != null) row.category_id = value.categoryId
+      // ADR 0014 (migration 009): per-sale nature + line note, sent only when
+      // present — a lagging base keeps the historical payload untouched.
+      if (value.saleNature != null) row.sale_nature = value.saleNature
+      if (value.lineNote != null) row.line_note = value.lineNote
       // Même tri-état que la variante : une ligne d'avant V4 n'envoie aucune
       // colonne de couleur ; une ligne colorée — ou une couleur retirée — envoie
       // les cinq, `null` compris (SPEC §4.1).
@@ -499,6 +508,11 @@ export function toSaleLine(row: RemoteRow): SaleLine {
     costDa: row.cost_da == null ? null : toNumber(row.cost_da),
     qty: Math.max(1, toNumber(row.qty, 1)),
     categoryId: toStringOrNull(row.category_id),
+    // ADR 0014: absent column (base < 009) stays absent — never invented.
+    ...(row.sale_nature === 'stock' || row.sale_nature === 'commande'
+      ? { saleNature: row.sale_nature }
+      : {}),
+    ...(row.line_note != null ? { lineNote: toStringOrNull(row.line_note) } : {}),
     // Aucune clé posée quand la colonne est absente de la réponse (base 007) :
     // voir `optionsOfRow`. Poser `null` effacerait la nuance locale.
     ...optionsOfRow(row),
@@ -574,6 +588,11 @@ export function toStockMovement(row: RemoteRow): StockMovement {
     note: toStringOrNull(row.note),
     createdAt: String(row.created_at ?? new Date().toISOString()),
     businessDate: String(row.business_date ?? ''),
+    // ADR 0014: absent on pre-009 rows — the scope then follows the variant's
+    // historical nature (see domain/stock-view.ts).
+    ...(row.count_scope === 'shelf' || row.count_scope === 'orders'
+      ? { countScope: row.count_scope }
+      : {}),
   }
 }
 

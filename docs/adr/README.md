@@ -22,5 +22,7 @@ Une décision est enregistrée seulement si elle est **difficile à inverser**, 
 - [0010 — Deuxième boutique : vendeur en lecture seule](./0010-boutique-liee-vendeur.md)
 - [0011 — Stock partagé : registre, deux réserves, source choisie](./0011-stock-deux-reserves.md)
 - [0012 — Couleurs et nuances : une nuance est une variante](./0012-couleurs-et-nuances.md)
+- [0013 — Stock visible simple : un total par variante, les cartes de commandes font foi](./0013-stock-visible-simple.md)
+- [0014 — Nature par vente : le vendeur choisit « En stock » ou « Sur Commande » à chaque ligne](./0014-nature-par-vente.md)
 
 L'ADR 0004 reste un document historique : ses exemples de vocabulaire comptoir (`رأس المال`) ont été renommés depuis (voir 0008).

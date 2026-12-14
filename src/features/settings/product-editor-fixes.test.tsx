@@ -441,8 +441,8 @@ describe('P2-4 — la suppression du modèle respecte l’historique de stock', 
   })
 })
 
-describe('S1 — la nature d’une variante qui a un historique ne change jamais', () => {
-  it('verrouille les contrôles et n’applique la bascule qu’aux variantes sans historique', async () => {
+describe('ADR 0014 — la nature par défaut se change même avec un historique', () => {
+  it('applique la bascule du modèle à toutes les variantes, historique compris', async () => {
     const user = userEvent.setup()
     await seedProduct(
       [
@@ -464,12 +464,13 @@ describe('S1 — la nature d’une variante qui a un historique ne change jamais
     const lockedRow = panel.querySelector('[data-editor-shade-size="90×190"]')
     const freeRow = panel.querySelector('[data-editor-shade-size="160×190"]')
     if (!lockedRow || !freeRow) throw new Error('ligne de taille absente')
+    // ADR 0014: the toggle sets the preselected default for future sales —
+    // free even with stock history; past movements keep their own meaning.
     const lockedButtons = within(lockedRow as HTMLElement).getAllByRole('button', {
       name: /En stock|Sur commande/,
     })
     expect(lockedButtons.length).toBeGreaterThan(0)
-    expect(lockedButtons.every((button) => (button as HTMLButtonElement).disabled)).toBe(true)
-    expect(within(lockedRow as HTMLElement).getByText(/historique de stock/)).toBeInTheDocument()
+    expect(lockedButtons.every((button) => !(button as HTMLButtonElement).disabled)).toBe(true)
     expect(
       within(freeRow as HTMLElement).getByRole('button', { name: 'Sur commande' }),
     ).toBeEnabled()
@@ -479,18 +480,19 @@ describe('S1 — la nature d’une variante qui a un historique ne change jamais
     await user.click(
       within(modeSection as HTMLElement).getByRole('button', { name: 'Sur commande' }),
     )
-    expect(screen.getAllByText('Certaines tailles ont un autre mode.').length).toBeGreaterThan(0)
+    // The model toggle now applies to every variant: no exception remains.
+    expect(screen.queryByText('Certaines tailles ont un autre mode.')).not.toBeInTheDocument()
 
     await save(user)
     await waitFor(() => expect(onClose).toHaveBeenCalled())
 
     const saved = savedVariants()
-    expect(saved.find((item) => item.id === 'legacy-90')?.availability).toBe('stock')
+    expect(saved.find((item) => item.id === 'legacy-90')?.availability).toBe('commande')
     expect(saved.find((item) => item.id === 'legacy-160')?.availability).toBe('commande')
     expect(saved.find((item) => item.id === 'legacy-180')?.availability).toBe('commande')
   })
 
-  it('désactive la nature en layout legacy pour une variante comptée', async () => {
+  it('laisse la nature modifiable en layout legacy pour une variante comptée (ADR 0014)', async () => {
     await seedProduct(legacyVariants(), { withStock: true })
     renderEditor()
 
@@ -500,11 +502,12 @@ describe('S1 — la nature d’une variante qui a un historique ne change jamais
       name: /En stock|Sur commande/,
     })
     expect(natureButtons.length).toBe(2)
-    expect(natureButtons.every((button) => (button as HTMLButtonElement).disabled)).toBe(true)
+    expect(natureButtons.every((button) => !(button as HTMLButtonElement).disabled)).toBe(true)
+    // The deletion lock hint stays: the variant itself cannot be removed.
     expect(within(row as HTMLElement).getByText(/historique de stock/)).toBeInTheDocument()
   })
 
-  it('n’écrit jamais une nature divergente arrivée par un rafraîchissement', async () => {
+  it('écrit la nature du brouillon quand un rafraîchissement a divergé (ADR 0014)', async () => {
     const user = userEvent.setup()
     await seedProduct(legacyVariants(), { withStock: true })
     const onClose = renderEditor()
@@ -518,8 +521,9 @@ describe('S1 — la nature d’une variante qui a un historique ne change jamais
             item.id === 'legacy-90' ? { ...item, availability: 'commande' } : item,
           ),
       })
-      // A real refresh writes IndexedDB too; the repository guard compares the
-      // incoming nature with the stored row, so both must show « Sur Commande ».
+      // A real refresh writes IndexedDB too. ADR 0014: the draft is the
+      // operator's deliberate edit — saving writes the draft's default, and
+      // past movements keep their own meaning regardless.
       const db = await getDb()
       const stored = await db.get('variants', 'legacy-90')
       if (stored) await db.put('variants', { ...stored, availability: 'commande' })
@@ -528,7 +532,7 @@ describe('S1 — la nature d’une variante qui a un historique ne change jamais
     await save(user)
     await waitFor(() => expect(onClose).toHaveBeenCalled())
 
-    expect(savedVariants().find((item) => item.id === 'legacy-90')?.availability).toBe('commande')
+    expect(savedVariants().find((item) => item.id === 'legacy-90')?.availability).toBe('stock')
   })
 })
 

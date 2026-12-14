@@ -364,17 +364,22 @@ async function runPass(browser, options) {
     await page.keyboard.press('Escape')
     await page.waitForTimeout(5200)
 
-    // Stock: both reserves, then the item sheet with its numeric panel. Reached
-    // from the dock while no overlay is open (the settings panel comes later).
+    // Stock (ADR 0013): one combined total per variant — there are no reserve
+    // tabs any more, so the first-count CTA and the item sheet are reached
+    // directly from the dock while no overlay is open.
     await page.getByRole('button', { name: 'Stock', exact: true }).click()
     await page.waitForTimeout(900)
     await shot(page, '20-stock-light')
     await measure(page, 'stock-390-light')
-    // The reserve tabs carry a piece count in their accessible name
-    // (« Stock 2 21 »), so the match is a prefix, not an exact label.
-    await page.getByRole('button', { name: /^Stock 2/ }).click()
-    await page.waitForTimeout(600)
-    await shot(page, '20b-stock-reserve2')
+    // ADR 0013/0014: the guided first count opens from the home CTA.
+    const firstCountCta = page.locator('[data-stock-first-count]')
+    if ((await firstCountCta.count()) > 0) {
+      await firstCountCta.first().click()
+      await page.waitForTimeout(700)
+      await shot(page, '20b-stock-first-count')
+      await page.getByRole('button', { name: 'Fermer', exact: true }).first().click()
+      await page.waitForTimeout(400)
+    }
     const stockChip = page.locator('[data-stock-row] button').first()
     if ((await stockChip.count()) > 0) {
       await stockChip.click()

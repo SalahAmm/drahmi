@@ -504,7 +504,7 @@ describe('SaleSheet reserve selector', () => {
     expect(snapshot.stockMovements[0]).toMatchObject({ deltaQty: -1, active: true })
   })
 
-  it('always offers exactly the two reserves, with no « Sur commande » option', () => {
+  it('always offers exactly the two reserves, plus the per-sale nature choice (ADR 0014)', () => {
     useAppStore.setState({
       products: [ORDER_PRODUCT],
       variants: [ORDER_VARIANT],
@@ -526,8 +526,10 @@ describe('SaleSheet reserve selector', () => {
       'aria-pressed',
       'false',
     )
-    // The old « Sur commande » source is gone: no third option exists.
-    expect(screen.queryByRole('button', { name: /Sur commande/ })).not.toBeInTheDocument()
+    // ADR 0014: « Sur commande » is no longer a reserve — it is the per-line
+    // nature choice, preselected from the variant (this bed defaults to it).
+    expect(screen.getByRole('button', { name: fr('sheet.natureOrder') })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: fr('sheet.natureStock') })).toBeInTheDocument()
     expect(screen.queryByText(/Pas encore dans le stock/)).not.toBeInTheDocument()
     // A cart made only of beds is a set of pending orders: the hint says so.
     expect(screen.getByText(fr('stock.sourceOrderHint'))).toBeInTheDocument()
@@ -575,13 +577,12 @@ describe('SaleSheet reserve selector', () => {
     // Adding a made-to-order model keeps the same two-reserve picker.
     await user.click(screen.getByRole('button', { name: fr('sheet.addItem') }))
     await user.click(screen.getByRole('button', { name: /Lit Niva/ }))
-    expect(screen.queryByRole('button', { name: /Sur commande/ })).not.toBeInTheDocument()
+    // ADR 0014: the nature choice is per line — the bed line shows it.
+    expect(screen.getByRole('button', { name: fr('sheet.natureOrder') })).toBeInTheDocument()
 
-    // The mattress count is known, but a bed makes a reserve total meaningless:
-    // « Stock 1 : 12 » would mix pieces and pending orders. No count at all.
-    expect(plain(screen.getByRole('button', { name: /Stock 1/ }).textContent ?? '').trim()).toBe(
-      fr('stock.tab1'),
-    )
+    // ADR 0014: counts cover the shelf lines only (the counted mattress, 12);
+    // the pending bed never pollutes the reserve total.
+    expect(plain(screen.getByRole('button', { name: /Stock 1/ }).textContent ?? '')).toContain('12')
     expect(plain(screen.getByRole('button', { name: /Stock 2/ }).textContent ?? '').trim()).toBe(
       fr('stock.tab2'),
     )
@@ -641,20 +642,25 @@ describe('SaleSheet buyer fields for a pending bed', () => {
   it('shows the optional buyer fields only when the cart holds a bed', () => {
     useStockCatalogueForTest()
     renderStockProduct()
-    // A mattress sale asks for nothing: the two fields belong to a bed.
+    // A mattress sale asks for no buyer: the two buyer fields belong to a
+    // pending order. (ADR 0014: the per-line note input is always there.)
     expect(screen.queryByText(fr('sheet.clientName'), { exact: false })).not.toBeInTheDocument()
-    expect(screen.queryAllByRole('textbox')).toHaveLength(0)
+    expect(screen.queryAllByRole('textbox')).toHaveLength(1)
 
     cleanup()
     useBedCatalogue()
     renderBed()
 
-    expect(screen.getAllByRole('textbox')).toHaveLength(2)
+    // Note + buyer name + phone.
+    expect(screen.getAllByRole('textbox')).toHaveLength(3)
     const name = screen.getByText(fr('sheet.clientName'), { exact: false })
     const phone = screen.getByText(fr('sheet.clientPhone'), { exact: false })
-    // Both are explicitly optional: the operator may sell now and ask later.
-    expect(name.textContent).toContain(fr('common.optional'))
+    // ADR 0013: for a bed the name is prompted (default « Sans nom » shown as
+    // placeholder, stored null) without the "optional" suffix; the phone
+    // stays explicitly optional. Neither ever blocks the sale.
+    expect(name.textContent).not.toContain(fr('common.optional'))
     expect(phone.textContent).toContain(fr('common.optional'))
+    expect(screen.getByPlaceholderText(fr('stock.orderNoName'))).toBeInTheDocument()
   })
 
   it('never blocks a bed sale on empty buyer fields', async () => {
@@ -679,8 +685,8 @@ describe('SaleSheet buyer fields for a pending bed', () => {
     useBedCatalogue()
     renderBed()
 
-    const [name, phone] = screen.getAllByRole('textbox')
-    if (!name || !phone) throw new Error('Buyer inputs missing')
+    const name = screen.getByPlaceholderText(fr('stock.orderNoName'))
+    const phone = screen.getByLabelText(new RegExp(fr('sheet.clientPhone')))
     await user.type(name, '  Ali  ')
     await user.type(phone, '0550 11 22 33')
 

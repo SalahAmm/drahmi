@@ -30,6 +30,7 @@ import type {
   Sale,
   SaleLine,
   Settings,
+  StockCountScope,
   StockId,
   StockMovement,
   Variant,
@@ -196,6 +197,8 @@ export interface CountStockInput {
   stockId: StockId
   countedQty: number
   note?: string | null
+  /** ADR 0014: shelf pieces or pending orders. Omitted = variant default. */
+  countScope?: StockCountScope
 }
 
 /** What `receiveStock` needs: a positive quantity entering one reserve. */
@@ -211,6 +214,14 @@ export interface MoveStockInput {
   variantId: string
   fromStockId: StockId
   toStockId: StockId
+  qty: number
+  note?: string | null
+}
+
+/** What `removeStock` needs: a positive quantity leaving a shelf (damage, loss). */
+export interface RemoveStockInput {
+  variantId: string
+  stockId: StockId
   qty: number
   note?: string | null
 }
@@ -305,6 +316,8 @@ export interface AppState {
         | 'optionLabel'
         | 'optionLabelAr'
         | 'optionHex'
+        | 'saleNature'
+        | 'lineNote'
       >
     >,
     options?: repo.UpdateLineOptions,
@@ -319,10 +332,16 @@ export interface AppState {
   deleteProduct: (productId: string) => Promise<void>
   /** Counts a reserve: records the gap between the shelf and the ledger. */
   countStock: (input: CountStockInput) => Promise<StockMovement>
-  /** Receives goods into a reserve; the first entry on a cell counts it. */
+  /** Receives goods into a reserve; always a delta, never a baseline. */
   receiveStock: (input: ReceiveStockInput) => Promise<StockMovement>
   /** Moves pieces between both reserves; both cells must be counted. */
   moveStock: (input: MoveStockInput) => Promise<StockMovement>
+  /** Takes counted shelf pieces out (damage, loss, supplier return). */
+  removeStock: (input: RemoveStockInput) => Promise<StockMovement>
+  /** Undoes the last manual stock action of a variant; null when there is none. */
+  undoStock: (movementId: string) => Promise<StockMovement | null>
+  /** Writes the missing stock impact of a sold line; null when already there. */
+  backfillImpact: (input: { saleLineId: string; stockId: StockId }) => Promise<StockMovement | null>
   /**
    * Refreshes the read-only mirror of the linked shop's stock.
    *
@@ -897,6 +916,24 @@ export const useAppStore = create<AppState>()((set, get) => {
     receiveStock: async (input) => {
       const movement = await repo.receiveStock(input, get().settings)
       await get().refresh()
+      return movement
+    },
+
+    removeStock: async (input) => {
+      const movement = await repo.removeStock(input, get().settings)
+      await get().refresh()
+      return movement
+    },
+
+    undoStock: async (movementId) => {
+      const movement = await repo.undoStockMovement(movementId)
+      if (movement) await get().refresh()
+      return movement
+    },
+
+    backfillImpact: async (input) => {
+      const movement = await repo.backfillStockImpact(input, get().settings)
+      if (movement) await get().refresh()
       return movement
     },
 

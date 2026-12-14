@@ -47,7 +47,9 @@ Git (« couldn't find a Git account for the commit author »).
 ## Sauvegardes
 
 - **Automatique :** GitHub Actions `backup.yml`, chaque nuit, export JSON des
-  tables publiques via PostgREST (toutes les boutiques, `shop_links` inclus). Artifact privé conservé
+  tables publiques via PostgREST (toutes les boutiques ; `shop_links` et
+  `shop_credentials` ne sont **pas** exportés par `scripts/backup-cloud.mjs`).
+  Artifact privé conservé
   30 jours. Secrets `SUPABASE_URL` et `SUPABASE_SERVICE_ROLE_KEY` dans GitHub → Settings → Secrets.
 - **Locale :** `D:\Drahmi\.backups\*.json` (gitignoré), créée avant toute
   migration ou opération risquée.

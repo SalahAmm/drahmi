@@ -104,7 +104,10 @@ export function App() {
   useThemeEffect()
   useLanguageEffect()
 
-  const needsInstall = isIosDevice() && !isStandalone() && !preview
+  // The install gate is for a real iPhone Safari first visit only: never in
+  // dev mode (a test tab is not a phone to install from), and the gate itself
+  // always offers a way through (showPreview below).
+  const needsInstall = isIosDevice() && !isStandalone() && !preview && !import.meta.env.DEV
 
   return (
     <MotionConfig reducedMotion="user">
@@ -115,7 +118,7 @@ export function App() {
           ) : loadError ? (
             <LoadError message={loadError} />
           ) : needsInstall ? (
-            <InstallGate showPreview={false} onPreview={() => setPreview(true)} />
+            <InstallGate showPreview onPreview={() => setPreview(true)} />
           ) : !unlocked ? (
             <LockScreen />
           ) : !settings.onboarded && !vendeur ? (

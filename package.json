@@ -13,6 +13,7 @@
     "lint": "oxlint",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:e2e": "node scripts/e2e-full.mjs",
     "qa": "node scripts/qa-screenshots.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

@@ -22,20 +22,25 @@ import type {
 import { resetMonotonicClock } from './clock'
 import { getDb } from './db'
 import {
+  backfillStockImpact,
   cancelSale,
   countStock,
   createSale,
   deliverSale,
   exportBackup,
   importBackup,
+  isStockCountNeedsReconciliation,
   loadSnapshot,
   moveStock,
   receiveStock,
+  removeStock,
   resetEverything,
   restoreVoidedSale,
+  undoStockMovement,
   updateLine,
   voidMistakenSale,
 } from './repo'
+import { orderQtyOf, shelfQtyOf } from '@/domain/stock-view'
 import { DEFAULT_SETTINGS } from './seed'
 
 /**
@@ -1153,15 +1158,18 @@ describe('manual ledger operations', () => {
     ).toBe(9)
   })
 
-  it('receives into an uncounted cell as its baseline', async () => {
+  it('receives into an uncounted cell as a reception, never a baseline (ADR 0013)', async () => {
     const baseline = await receiveStock(
       { variantId: 'variant-160', stockId: 'stock1', qty: 5 },
       settings,
     )
 
-    expect(baseline.kind).toBe('inventaire')
+    // A baseline would erase every earlier movement from the projection; a
+    // reception adds up and the cell stays "not counted" until a real count.
+    expect(baseline.kind).toBe('reception')
     expect(baseline.deltaQty).toBe(5)
-    expect(isCounted(await ownLedger(), 'variant-160', 'stock1')).toBe(true)
+    expect(isCounted(await ownLedger(), 'variant-160', 'stock1')).toBe(false)
+    expect(stockQtyOf(await ownLedger(), 'variant-160', 'stock1')).toBe(5)
   })
 
   it('receives into a counted cell as a reception', async () => {
@@ -1337,5 +1345,208 @@ describe('backups and resets', () => {
     expect(await db.count('linkedStock')).toBe(0)
     // The catalogue comes back; the ledger does not.
     expect((await loadSnapshot()).products.length).toBeGreaterThan(0)
+  })
+})
+
+describe('stock v5 commands (ADR 0013)', () => {
+  it('removes counted shelf pieces as a negative reception', async () => {
+    await countStock({ variantId: 'variant-160', stockId: 'stock1', countedQty: 5 }, settings)
+
+    const removed = await removeStock(
+      { variantId: 'variant-160', stockId: 'stock1', qty: 2 },
+      settings,
+    )
+
+    expect(removed.kind).toBe('reception')
+    expect(removed.deltaQty).toBe(-2)
+    expect(stockQtyOf(await ownLedger(), 'variant-160', 'stock1')).toBe(3)
+  })
+
+  it('refuses a removal from an uncounted shelf (any variant, ADR 0014)', async () => {
+    await expect(
+      removeStock({ variantId: 'variant-160', stockId: 'stock1', qty: 1 }, settings),
+    ).rejects.toThrow('Comptez d’abord ce stock.')
+    // A bed-default variant can hold shelf pieces too — but only a shelf
+    // count (not an orders count) proves them.
+    await expect(
+      removeStock({ variantId: 'variant-order', stockId: 'stock1', qty: 1 }, settings),
+    ).rejects.toThrow('Comptez d’abord ce stock.')
+  })
+
+  it('undoes only the last manual action, idempotently', async () => {
+    const counted = await countStock(
+      { variantId: 'variant-160', stockId: 'stock1', countedQty: 5 },
+      settings,
+    )
+    const received = await receiveStock(
+      { variantId: 'variant-160', stockId: 'stock1', qty: 3 },
+      settings,
+    )
+    expect(stockQtyOf(await ownLedger(), 'variant-160', 'stock1')).toBe(8)
+
+    // The count is no longer the last manual action: refused.
+    expect(await undoStockMovement(counted.id)).toBeNull()
+    expect(stockQtyOf(await ownLedger(), 'variant-160', 'stock1')).toBe(8)
+
+    const undone = await undoStockMovement(received.id)
+    expect(undone?.active).toBe(false)
+    expect(undone?.deactivatedBy).toBe('cancel')
+    expect(stockQtyOf(await ownLedger(), 'variant-160', 'stock1')).toBe(5)
+
+    // Already inactive: no-op.
+    expect(await undoStockMovement(received.id)).toBeNull()
+  })
+
+  it('never undoes a sale impact through the stock undo', async () => {
+    await countStock({ variantId: 'variant-160', stockId: 'stock1', countedQty: 5 }, settings)
+    await createSale(
+      saleInput({ lines: [saleLine('variant-160', { stockId: 'stock1' })] }),
+      settings,
+    )
+    const saleLineId = (await loadSnapshot()).lines[0]?.id ?? ''
+    expect(saleLineId).not.toBe('')
+
+    expect(await undoStockMovement(saleLineId)).toBeNull()
+    expect(stockQtyOf(await ownLedger(), 'variant-160', 'stock1')).toBe(4)
+  })
+
+  it('refuses a bed count below the named orders and writes nothing', async () => {
+    await createSale(
+      saleInput({
+        lines: [saleLine('variant-order', { stockId: 'stock1', qty: 2 })],
+        clientName: 'Ali',
+        orderState: 'ordered',
+      }),
+      settings,
+    )
+    const before = await ownLedger()
+
+    let caught: unknown = null
+    try {
+      await countStock({ variantId: 'variant-order', stockId: 'stock1', countedQty: 1 }, settings)
+    } catch (error) {
+      caught = error
+    }
+
+    expect(isStockCountNeedsReconciliation(caught)).toBe(true)
+    expect(await ownLedger()).toEqual(before)
+    // Counting at (or above) the named orders still works.
+    await countStock({ variantId: 'variant-order', stockId: 'stock1', countedQty: 2 }, settings)
+    expect(
+      orderQtyOf(buildStockIndex(await ownLedger()), 'variant-order', 'stock1', 'commande'),
+    ).toBe(2)
+  })
+
+  it('backfills the missing impact of a bed sale exactly once', async () => {
+    await createSale(
+      saleInput({
+        lines: [saleLine('variant-order', { stockId: null, qty: 1 })],
+        clientName: 'Karim',
+        orderState: 'ordered',
+      }),
+      settings,
+    )
+    const line = (await loadSnapshot()).lines[0]
+    if (!line) throw new Error('sale line missing')
+    expect(
+      orderQtyOf(buildStockIndex(await ownLedger()), 'variant-order', 'stock2', 'commande'),
+    ).toBe(0)
+
+    const created = await backfillStockImpact({ saleLineId: line.id, stockId: 'stock2' }, settings)
+    expect(created?.kind).toBe('commande')
+    expect(created?.deltaQty).toBe(1)
+    expect(created?.id).toBe(line.id)
+    expect(
+      orderQtyOf(buildStockIndex(await ownLedger()), 'variant-order', 'stock2', 'commande'),
+    ).toBe(1)
+
+    // Deterministic id: a second repair is a no-op, never a double count.
+    expect(
+      await backfillStockImpact({ saleLineId: line.id, stockId: 'stock2' }, settings),
+    ).toBeNull()
+    expect(
+      orderQtyOf(buildStockIndex(await ownLedger()), 'variant-order', 'stock2', 'commande'),
+    ).toBe(1)
+  })
+
+  it('sells a made-to-order variant from the shelf when the line chooses stock (ADR 0014)', async () => {
+    await countStock(
+      { variantId: 'variant-order', stockId: 'stock1', countedQty: 3, countScope: 'shelf' },
+      settings,
+    )
+
+    await createSale(
+      saleInput({
+        lines: [saleLine('variant-order', { stockId: 'stock1', saleNature: 'stock' })],
+      }),
+      settings,
+    )
+
+    const [impact] = (await ownLedger()).filter((row) => row.kind === 'vente')
+    expect(impact).toMatchObject({ stockId: 'stock1', deltaQty: -1 })
+    expect(shelfQtyOf(await ownLedger(), 'variant-order', 'stock1', 'commande').qty).toBe(2)
+    const line = (await loadSnapshot()).lines[0]
+    expect(line?.saleNature).toBe('stock')
+  })
+
+  it('sells a shelf variant as a pending order when the line chooses commande (ADR 0014)', async () => {
+    await createSale(
+      saleInput({
+        lines: [saleLine('variant-160', { stockId: 'stock2', saleNature: 'commande' })],
+        clientName: 'Sara',
+        orderState: 'ordered',
+      }),
+      settings,
+    )
+
+    const index = buildStockIndex(await ownLedger())
+    expect(orderQtyOf(index, 'variant-160', 'stock2', 'stock')).toBe(1)
+    // The shelf sum is untouched: no piece left it.
+    expect(shelfQtyOf(await ownLedger(), 'variant-160', 'stock2', 'stock').qty).toBe(0)
+  })
+
+  it('keeps shelf and orders baselines independent on one mixed cell (ADR 0014)', async () => {
+    // A bought bed counted on the shelf…
+    await countStock(
+      { variantId: 'variant-order', stockId: 'stock1', countedQty: 2, countScope: 'shelf' },
+      settings,
+    )
+    // …and one workshop order sold the same day.
+    await createSale(
+      saleInput({
+        lines: [saleLine('variant-order', { stockId: 'stock1', saleNature: 'commande' })],
+        orderState: 'ordered',
+      }),
+      settings,
+    )
+    // Counting the orders queue (1 named) must not move the shelf baseline.
+    await countStock(
+      { variantId: 'variant-order', stockId: 'stock1', countedQty: 1, countScope: 'orders' },
+      settings,
+    )
+
+    const index = buildStockIndex(await ownLedger())
+    expect(shelfQtyOf(await ownLedger(), 'variant-order', 'stock1', 'commande').qty).toBe(2)
+    expect(orderQtyOf(index, 'variant-order', 'stock1', 'commande')).toBe(1)
+  })
+
+  it('persists the per-line note on the sale line (ADR 0014)', async () => {
+    await createSale(
+      saleInput({
+        lines: [
+          saleLine('variant-order', {
+            stockId: 'stock1',
+            saleNature: 'commande',
+            lineNote: 'Beige sable, pieds bois',
+          }),
+        ],
+        orderState: 'ordered',
+      }),
+      settings,
+    )
+
+    const line = (await loadSnapshot()).lines[0]
+    expect(line?.lineNote).toBe('Beige sable, pieds bois')
+    expect(line?.saleNature).toBe('commande')
   })
 })

@@ -303,81 +303,57 @@ afterEach(() => {
 })
 
 describe('StockScreen reserves', () => {
-  it('shows Stock 1 first and its own quantities, then Stock 2 when asked', async () => {
-    const user = userEvent.setup()
+  it('shows both reserves combined in one total per size (ADR 0013)', () => {
     renderStock()
 
-    expect(document.querySelector('[data-stock-tab]')?.getAttribute('data-stock-tab')).toBe(
-      'stock1',
-    )
-    // Five sizes now: the made-to-order 200×200 is listed too, with no count at
-    // all (`commande`), never a piece quantity.
-    expect(rowQuantities(PRODUCT_MATELAS.id)).toEqual(['3', 'uncounted', 'commande', '0', '4'])
-
-    await user.click(screen.getByRole('button', { name: /Stock 2/ }))
-
-    expect(document.querySelector('[data-stock-tab]')?.getAttribute('data-stock-tab')).toBe(
-      'stock2',
-    )
-    // The same sizes read differently in the other reserve: a is unknown there,
-    // b is counted, the made-to-order size still holds no known order, zero was
-    // never counted and both still holds 3 pieces.
-    expect(rowQuantities(PRODUCT_MATELAS.id)).toEqual([
-      'uncounted',
-      '2',
-      'commande',
-      'uncounted',
-      '3',
-    ])
+    expect(document.querySelector('[data-stock-tab]')?.getAttribute('data-stock-tab')).toBe('total')
+    // a: Stock1 counted 3 (Stock2 unknown) → 3; b: Stock2 counted 2 → 2;
+    // the made-to-order 200×200 always shows its order number (0 here);
+    // zero: counted 0 in Stock1 → 0; both: 4 + 3 = 7 across the reserves.
+    expect(rowQuantities(PRODUCT_MATELAS.id)).toEqual(['3', '2', '0', '0', '7'])
+    // No per-reserve tabs remain on the home screen.
+    expect(screen.queryByRole('button', { name: fr('stock.tab1') })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: fr('stock.tab2') })).not.toBeInTheDocument()
   })
 
-  it('sums the counted pieces of the selected reserve in the hero number', async () => {
-    const user = userEvent.setup()
+  it('sums the counted pieces of BOTH reserves in the hero number', () => {
     renderStock()
 
-    // Stock 1: 3 + 0 + 4 + 2; Stock 2: 2 + 3. Unknown cells never add up.
-    expect(within(summaryCard()).getByText('9')).toBeInTheDocument()
+    // Counted pieces: Stock1 3+0+4+2 (autre) and Stock2 2+3 = 14.
+    expect(within(summaryCard()).getByText('14')).toBeInTheDocument()
     expect(within(summaryCard()).getByText(fr('stock.pieces'))).toBeInTheDocument()
-    // Four of the five tracked sizes are counted, one was never counted.
+    // Shelf cells: 5 stock variants × 2 reserves = 10, of which 6 counted.
     expect(
       within(summaryCard()).getByText(
-        textIs(fr('stock.progress', { done: quantity(4), total: quantity(5) })),
+        textIs(fr('stock.progress', { done: quantity(6), total: quantity(10) })),
       ),
     ).toBeInTheDocument()
     expect(
-      within(summaryCard()).getByText(textIs(fr('stock.toCount', { n: quantity(1) }))),
-    ).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: /Stock 2/ }))
-
-    expect(within(summaryCard()).getByText('5')).toBeInTheDocument()
-    expect(
-      within(summaryCard()).getByText(
-        textIs(fr('stock.progress', { done: quantity(2), total: quantity(5) })),
-      ),
-    ).toBeInTheDocument()
-    expect(
-      within(summaryCard()).getByText(textIs(fr('stock.toCount', { n: quantity(3) }))),
+      within(summaryCard()).getByText(textIs(fr('stock.toCount', { n: quantity(4) }))),
     ).toBeInTheDocument()
   })
 
-  it('labels a counted zero « Rupture » and an untouched cell « Non compté »', () => {
+  it('labels a counted zero « Rupture » and marks the unknown reserve with « ? »', () => {
     renderStock()
 
     const row = stockRow(PRODUCT_MATELAS.id)
     expect(within(row).getAllByText(fr('stock.rupture')).length).toBeGreaterThanOrEqual(1)
-    expect(within(row).getAllByText(fr('stock.notCounted')).length).toBeGreaterThanOrEqual(1)
+    // A partially counted size shows its per-reserve micro-line instead of a
+    // bare "not counted" word on the chip.
+    expect(plain(row.textContent ?? '')).toContain('?')
   })
 
-  it('lists every catalogue size, and a made-to-order one says « En commande »', () => {
+  it('lists every catalogue size, and a made-to-order one shows its order number', () => {
     renderStock()
 
     const row = stockRow(PRODUCT_MATELAS.id)
     // The availability label is a sales mode, not a stock gate: all five sizes
-    // are listed, and a not-yet-counted made-to-order size says so plainly.
+    // are listed, and a bed always shows a number (0 orders here, ADR 0013).
     expect(row.querySelectorAll('[data-stock-quantity]')).toHaveLength(5)
     expect(plain(row.textContent ?? '')).toContain('200×200')
-    expect(within(row).getByText(fr('stock.onOrderShort'))).toBeInTheDocument()
+    expect(
+      within(row).getByText(textIs(fr('stock.onOrder', { n: quantity(0) }))),
+    ).toBeInTheDocument()
     // A bed is never labelled like a sale mode on the stock screen.
     expect(within(row).queryByText(fr('sell.surCommande'))).not.toBeInTheDocument()
     // A model whose only size is made-to-order now gets a card too.
@@ -397,21 +373,20 @@ describe('StockScreen reserves', () => {
     expect(
       within(bedRow).getByText(textIs(fr('stock.onOrder', { n: quantity(2) }))),
     ).toBeInTheDocument()
-    // Hero: the physique pieces only, 9. The bed's 2 must never add up to 11.
-    expect(within(summaryCard()).getByText('9')).toBeInTheDocument()
-    expect(within(summaryCard()).queryByText('11')).not.toBeInTheDocument()
-    // The reserve's pending total is its own neutral pill.
+    // Hero: physical pieces of BOTH reserves, 14. The bed's 2 must never add up.
+    expect(within(summaryCard()).getByText('14')).toBeInTheDocument()
+    expect(within(summaryCard()).queryByText('16')).not.toBeInTheDocument()
+    // The pending total is its own neutral pill.
     expect(
       within(summaryCard()).getByText(textIs(fr('stock.onOrderTotal', { n: quantity(2) }))),
     ).toBeInTheDocument()
-    // « À compter » and the progress denominator stay on the stock assortment:
-    // 5 stock sizes, 4 counted, 1 missing — the bed never inflates the obligation.
+    // « À compter » stays on the shelf assortment: 10 cells, 6 counted, 4 missing.
     expect(
-      within(summaryCard()).getByText(textIs(fr('stock.toCount', { n: quantity(1) }))),
+      within(summaryCard()).getByText(textIs(fr('stock.toCount', { n: quantity(4) }))),
     ).toBeInTheDocument()
     expect(
       within(summaryCard()).getByText(
-        textIs(fr('stock.progress', { done: quantity(4), total: quantity(5) })),
+        textIs(fr('stock.progress', { done: quantity(6), total: quantity(10) })),
       ),
     ).toBeInTheDocument()
   })
@@ -443,11 +418,10 @@ describe('StockScreen reserves', () => {
     expect(within(summaryCard()).queryByText('5')).not.toBeInTheDocument()
   })
 
-  it('shows the counted reserve pieces as the tab count', () => {
+  it('shows the combined counted pieces in the hero (no reserve tabs)', () => {
     renderStock()
 
-    const stock2 = screen.getByRole('button', { name: /Stock 2/ })
-    expect(plain(stock2.textContent ?? '')).toContain('5')
+    expect(within(summaryCard()).getByText('14')).toBeInTheDocument()
   })
 
   it('lowers a bed cell when a pre-count order is delivered', () => {
@@ -533,9 +507,9 @@ describe('StockScreen reserves', () => {
     expect(
       within(summaryCard()).getByText(textIs(fr('stock.onOrderTotal', { n: quantity(2) }))),
     ).toBeInTheDocument()
-    // « À compter » stays on the five stock sizes: a bed is never an obligation.
+    // « À compter » stays on the shelf assortment: 5 stock variants × 2 reserves.
     expect(
-      within(summaryCard()).getByText(textIs(fr('stock.toCount', { n: quantity(5) }))),
+      within(summaryCard()).getByText(textIs(fr('stock.toCount', { n: quantity(10) }))),
     ).toBeInTheDocument()
   })
 })
@@ -679,7 +653,8 @@ describe('StockItemSheet pending bed orders', () => {
     await openBedSheet(user)
 
     expect(screen.getByText(fr('stock.orderSheetHint'))).toBeInTheDocument()
-    expect(screen.getByText(fr('stock.ordersTitle'))).toBeInTheDocument()
+    // The big-number label and the section both carry the orders title.
+    expect(screen.getAllByText(fr('stock.ordersTitle')).length).toBeGreaterThanOrEqual(1)
     // The buyer comes from the sale, never from the quantity row.
     expect(screen.getByText('Ali')).toBeInTheDocument()
     expect(screen.getByText('0550 11 22 33')).toBeInTheDocument()
@@ -739,7 +714,8 @@ describe('StockItemSheet pending bed orders', () => {
     // The resolved linked buyer is shown…
     expect(screen.getByText('Karim')).toBeInTheDocument()
     // …and the unresolved one is named after the shop, never « Sans nom ».
-    expect(screen.getByText(fr('stock.orderLinkedShop'))).toBeInTheDocument()
+    // (The name and the shop badge both carry it: at least one occurrence.)
+    expect(screen.getAllByText(fr('stock.orderLinkedShop')).length).toBeGreaterThanOrEqual(1)
     expect(screen.queryByText(fr('stock.orderNoName'))).not.toBeInTheDocument()
     // The owner's nameless remainder is 3, not the whole 5-bed queue.
     expect(
@@ -835,6 +811,7 @@ describe('StockItemSheet operations', () => {
         variantId: V_A.id,
         stockId: 'stock1',
         countedQty: 8,
+        countScope: 'shelf',
       }),
     )
     expect(toastAdd).toHaveBeenCalledWith({ title: fr('stock.saved'), type: 'success' })
@@ -886,15 +863,16 @@ describe('StockItemSheet operations', () => {
     expect(inventoryText).not.toContain('+5')
     expect(inventoryText).not.toContain('−5')
 
-    // A transfer seen from its destination says where the pieces came from.
+    // ADR 0013: history shows BOTH reserves; the transfer row names its
+    // destination reserve in the sub-line.
     const transferEntry = screen.getByText(fr('stock.transfer')).closest('li')
     if (!transferEntry) throw new Error('Transfer history row missing')
     expect(plain(transferEntry.textContent ?? '')).toContain(
-      fr('stock.moveFrom', { stock: fr('stock.tab2') }),
+      fr('stock.moveTitle', { stock: fr('stock.tab1') }),
     )
   })
 
-  it('never shows the other reserve’s inventory in the history', async () => {
+  it('shows BOTH reserves’ inventories in the history, each badged (ADR 0013)', async () => {
     const user = userEvent.setup()
     const stock1Count = movement({
       id: 'inventory-stock1',
@@ -915,14 +893,13 @@ describe('StockItemSheet operations', () => {
 
     await openSheet(user, '140×190')
 
-    // The sheet shows Stock 1: one inventory row, its own. The Stock 2 count
-    // contributes nothing to this reserve and is not "how this shelf got here".
+    // ADR 0013: the sheet is no longer scoped to one reserve — both counts
+    // appear, each badged with its reserve, so nothing reads as "لا شيء".
     const entries = screen.getAllByText(fr('stock.inventory'))
-    expect(entries).toHaveLength(1)
-    const row = entries[0]?.closest('li')
-    if (!row) throw new Error('Inventory history row missing')
-    expect(plain(row.textContent ?? '')).toContain('4')
-    expect(plain(row.textContent ?? '')).not.toContain('3')
+    expect(entries).toHaveLength(2)
+    const texts = entries.map((entry) => plain(entry.closest('li')?.textContent ?? ''))
+    expect(texts.some((text) => text.includes('4') && text.includes(fr('stock.tab1')))).toBe(true)
+    expect(texts.some((text) => text.includes('3') && text.includes(fr('stock.tab2')))).toBe(true)
   })
 
   it('adds a reception with a positive quantity only', async () => {
@@ -1018,13 +995,12 @@ describe('StockScreen Arabic rendering', () => {
     renderStock('ar')
 
     expect(screen.getByText(ar('stock.title'))).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /المخزن 1/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /المخزن 2/ })).toBeInTheDocument()
-    expect(within(summaryCard()).getByText('9')).toBeInTheDocument()
+    // ADR 0013: no reserve tabs on the home screen — one combined hero.
+    expect(screen.queryByRole('button', { name: /المخزن 1/ })).not.toBeInTheDocument()
+    expect(within(summaryCard()).getByText('14')).toBeInTheDocument()
     expect(within(summaryCard()).getByText(ar('stock.pieces'))).toBeInTheDocument()
-    expect(
-      within(stockRow(PRODUCT_MATELAS.id)).getAllByText(ar('stock.notCounted')).length,
-    ).toBeGreaterThanOrEqual(1)
+    // Partially counted sizes mark the unknown reserve with « ? ».
+    expect(plain(stockRow(PRODUCT_MATELAS.id).textContent ?? '')).toContain('?')
     // No French stock vocabulary leaks into the Arabic interface.
     expect(screen.queryByText(fr('stock.title'))).not.toBeInTheDocument()
   })

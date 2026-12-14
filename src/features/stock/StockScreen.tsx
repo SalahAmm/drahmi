@@ -5,6 +5,7 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { EmptyState, ProductEmblem } from '@/components/brand'
 import { FilterTabs } from '@/components/controls'
 import { categoryLabel, resolveCategories } from '@/domain/categories'
+import { linkedRange } from '@/domain/linked-stats'
 import { businessDateOf, formatDateShort, formatTime, todayKey } from '@/domain/dates'
 import { formatNumber, sizeText } from '@/domain/money'
 import {
@@ -17,22 +18,17 @@ import {
   shadeName,
   sizeKey,
 } from '@/domain/options'
-import {
-  STOCK_IDS,
-  cellOf,
-  pendingQtyOf,
-  piecesOf,
-  ruptureCount,
-  uncountedCount,
-  type StockIndex,
-} from '@/domain/stock'
+import { STOCK_IDS, isCardImpact, type StockIndex } from '@/domain/stock'
+import type { StockLineView } from '@/domain/stock-view'
 import type { CategoryId, Product, StockId, Variant } from '@/domain/types'
 import { useI18n } from '@/i18n'
+import { readStockSource } from '@/lib/stock-source'
 import { cn } from '@/lib/utils'
-import { useStockIndex } from '@/state/hooks'
+import { useStockBoard, useStockIndex } from '@/state/hooks'
 import { useLinkedShopStore } from '@/state/linked-shop'
 import { useAppStore } from '@/state/store'
 
+import { FirstCountSheet } from './FirstCountSheet'
 import { StockItemSheet } from './StockSheets'
 import {
   colorSummaryOf,
@@ -51,18 +47,6 @@ import {
 
 /** `all` or the id of one of the operator's categories. */
 type CategoryFilter = 'all' | CategoryId
-
-interface ReserveSummary {
-  /** Physical pieces only: counted cells of the `En stock` assortment. */
-  pieces: number
-  ruptures: number
-  uncounted: number
-  counted: number
-  /** Counted `En stock` cells: 0 means the physical quantity is unknown. */
-  known: number
-  /** Pending bed orders counted in this reserve (counted `commande` cells). */
-  onOrder: number
-}
 
 /** Products without a resolved variant list render no sizes, not a crash. */
 const NO_VARIANTS: readonly Variant[] = []
@@ -93,15 +77,22 @@ export function StockScreen() {
   const { t, lang } = useI18n()
   const products = useAppStore((state) => state.products)
   const variants = useAppStore((state) => state.variants)
+  const sales = useAppStore((state) => state.sales)
+  const saleLines = useAppStore((state) => state.lines)
+  const stockMovements = useAppStore((state) => state.stockMovements)
   const settings = useAppStore((state) => state.settings)
   const stockSyncedAt = useAppStore((state) => state.stockSyncedAt)
   const syncStock = useAppStore((state) => state.syncStock)
   const linkedShop = useLinkedShopStore((state) => state.link)
   const stockIndex = useStockIndex()
+  const board = useStockBoard()
 
-  const [stockId, setStockId] = useState<StockId>('stock1')
   const [categoryId, setCategoryId] = useState<CategoryFilter>('all')
+  const [query, setQuery] = useState('')
   const [online, setOnline] = useState(() => navigator.onLine)
+  const [firstCountOpen, setFirstCountOpen] = useState(false)
+  // The sheet opens on the reserve the last SALE used (remembered on this
+  // device) — never a hard-coded Stock 1 that hides Stock 2 orders (ADR 0013).
   const [selection, setSelection] = useState<{ variantId: string; stockId: StockId } | null>(null)
   const [sheetOpen, setSheetOpen] = useState(false)
   // V4 — one coloured model open at a time. `selectedSizeKey` is the normalised
@@ -130,65 +121,85 @@ export function StockScreen() {
   }, [variants])
 
   /**
-   * Sizes that must be counted (the normal shelf assortment). Made-to-order
-   * sizes are optional: counting one is allowed but never demanded, so they do
-   * not inflate the "à compter" obligation.
+   * ADR 0013: the home screen reads ONE board — one total per variant across
+   * both reserves. No reserve can hide an order of the other reserve, and a
+   * bed quantity is always shown (cards + anonymous baseline).
    */
-  const inventoryVariants = useMemo(
-    () => variants.filter((variant) => variant.availability === 'stock'),
-    [variants],
-  )
-  /**
-   * Beds are not pieces on a shelf: a `commande` cell counts sold orders that
-   * have not been delivered yet. The two natures share the ledger but never the
-   * summary: pieces and ruptures describe the shelves, the order pill describes
-   * the beds.
-   */
-  const orderVariants = useMemo(
-    () => variants.filter((variant) => variant.availability === 'commande'),
-    [variants],
-  )
+  const totals = board.totals
+  const partialReserve = useMemo<StockId | null>(() => {
+    if (totals.shelfState !== 'partiel') return null
+    const uncounted = (reserve: StockId) =>
+      variants.some(
+        (variant) =>
+          variant.availability === 'stock' &&
+          !board.lines.get(variant.id)?.reserves[reserve].counted,
+      )
+    return uncounted('stock1') ? 'stock1' : uncounted('stock2') ? 'stock2' : null
+  }, [board, totals.shelfState, variants])
 
-  const summary = useMemo(() => {
-    const perStock: Record<StockId, ReserveSummary> = {
-      stock1: { pieces: 0, ruptures: 0, uncounted: 0, counted: 0, known: 0, onOrder: 0 },
-      stock2: { pieces: 0, ruptures: 0, uncounted: 0, counted: 0, known: 0, onOrder: 0 },
+  /** Variants with a pending bed sold to a buyer matching the search. */
+  const linkedStockMovements = useAppStore((state) => state.linkedStock)
+  const linkedSnapshot = useLinkedShopStore((state) => state.snapshot)
+  const buyerMatchVariantIds = useMemo(() => {
+    const needle = query.trim().toLowerCase()
+    if (!needle) return null
+    const matched = new Set<string>()
+    // Both ledgers: a buyer search must find Boutique 2 orders too — their
+    // cards live on this same screen (ADR 0014 cross-shop proof).
+    const sources = [
+      { movements: stockMovements, lines: saleLines, sales },
+      {
+        movements: linkedStockMovements,
+        lines: linkedSnapshot?.lines ?? [],
+        sales: linkedSnapshot?.sales ?? [],
+      },
+    ]
+    for (const source of sources) {
+      const saleById = new Map(source.sales.map((sale) => [sale.id, sale]))
+      const saleIdByLine = new Map(source.lines.map((line) => [line.id, line.saleId]))
+      for (const movement of source.movements) {
+        if (!isCardImpact(movement)) continue
+        const lineId = movement.saleLineId ?? movement.id
+        const sale = saleById.get(saleIdByLine.get(lineId) ?? '')
+        const name = (sale?.clientName ?? '').toLowerCase()
+        if (name.includes(needle)) matched.add(movement.variantId)
+      }
     }
-    for (const id of STOCK_IDS) {
-      const missing = uncountedCount(stockIndex, inventoryVariants, id)
-      let known = 0
-      for (const variant of inventoryVariants) {
-        if (cellOf(stockIndex, variant.id, id).counted) known += 1
-      }
-      let onOrder = 0
-      for (const variant of orderVariants) {
-        // A work queue, not a shelf: every active pending order counts, even
-        // one sold before the operator's starting count.
-        onOrder += Math.max(0, pendingQtyOf(stockIndex, variant.id, id).qty)
-      }
-      perStock[id] = {
-        pieces: piecesOf(stockIndex, inventoryVariants, id),
-        ruptures: ruptureCount(stockIndex, inventoryVariants, id),
-        uncounted: missing,
-        counted: inventoryVariants.length - missing,
-        known,
-        onOrder,
-      }
-    }
-    return perStock
-  }, [stockIndex, inventoryVariants, orderVariants])
+    return matched
+  }, [query, sales, saleLines, stockMovements, linkedStockMovements, linkedSnapshot])
 
   const stockProducts = useMemo(() => {
+    const needle = query.trim().toLowerCase()
     const scoped =
       categoryId === 'all' ? products : products.filter((product) => product.family === categoryId)
     return [...scoped]
       .filter((product) => variantsByProduct.has(product.id))
+      .filter((product) => {
+        if (!needle) return true
+        const names = `${product.nameFr} ${product.nameAr}`.toLowerCase()
+        if (names.includes(needle)) return true
+        const owned = variantsByProduct.get(product.id) ?? []
+        return owned.some((variant) => buyerMatchVariantIds?.has(variant.id))
+      })
       .sort((a, b) => {
         // Pinned models first, exactly like the sale catalogue.
         if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
         return a.sortOrder - b.sortOrder
       })
-  }, [products, categoryId, variantsByProduct])
+  }, [products, categoryId, variantsByProduct, query, buyerMatchVariantIds])
+
+  // Linked buyer names (cards + search) live in the Boutique 2 snapshot,
+  // which normally loads only when that tab is visited. The Stock screen is
+  // where the operator looks for WHO a bed belongs to — so it pulls the
+  // snapshot itself on mount (wide window; the tab re-fetches its own period).
+  const refreshLinked = useLinkedShopStore((state) => state.refresh)
+  useEffect(() => {
+    if (linkedShop && !linkedSnapshot) {
+      void refreshLinked(linkedRange('year', settings.dayStartHour))
+    }
+    // Once per linked shop per mount: the snapshot check keeps it idempotent.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkedShop?.id])
 
   // The linked shop's mirror refreshes in the background: render the last one
   // immediately, then ask again (the module throttles the call with a 2 min TTL).
@@ -226,8 +237,10 @@ export function StockScreen() {
     }
   }, [categoryId, categories])
 
-  const openItem = useCallback((variantId: string, reserve: StockId) => {
-    setSelection({ variantId, stockId: reserve })
+  const openItem = useCallback((variantId: string) => {
+    // Open on the reserve the last sale used — Stock 2 orders must not hide
+    // behind a Stock 1 default (the screenshot bug, ADR 0013).
+    setSelection({ variantId, stockId: readStockSource() })
     setSheetOpen(true)
   }, [])
 
@@ -263,15 +276,14 @@ export function StockScreen() {
     [products],
   )
 
-  const current = summary[stockId]
   // Any counted cell counts — including a made-to-order size the operator put on
   // a shelf — so the empty state disappears as soon as something was counted.
   const anyCounted = useMemo(
     () =>
       variants.some((variant) =>
-        STOCK_IDS.some((id) => cellOf(stockIndex, variant.id, id).counted),
+        STOCK_IDS.some((id) => board.lines.get(variant.id)?.reserves[id].counted),
       ),
-    [variants, stockIndex],
+    [variants, board],
   )
   // An old mirror must not read as "updated at 09:12": after a weekend offline,
   // the hour alone would look fresh. Show the day as soon as it is not today.
@@ -293,10 +305,8 @@ export function StockScreen() {
     : linkedShop
       ? t('stock.lastSyncNone')
       : null
-  const totalStockVariants = inventoryVariants.length
-
   return (
-    <div data-stock-tab={stockId} className="flex flex-col gap-4 px-4 pb-6 pt-4">
+    <div data-stock-tab="total" className="flex flex-col gap-4 px-4 pb-6 pt-4">
       <div className="px-1">
         <h1 className="text-h1">{t('stock.title')}</h1>
         {freshness && (
@@ -304,41 +314,58 @@ export function StockScreen() {
         )}
       </div>
 
-      <FilterTabs
-        layoutId="stock-view"
-        options={[
-          {
-            value: 'stock1',
-            label: t('stock.tab1'),
-            count: summary.stock1.pieces > 0 ? summary.stock1.pieces : undefined,
-          },
-          {
-            value: 'stock2',
-            label: t('stock.tab2'),
-            count: summary.stock2.pieces > 0 ? summary.stock2.pieces : undefined,
-          },
-        ]}
-        value={stockId}
-        onChange={(next) => setStockId(next)}
-      />
+      {linkedShop && !stockSyncedAt && (
+        <div
+          data-stock-linked-never=""
+          className="flex items-center justify-between gap-3 rounded-2xl bg-secondary px-4 py-3"
+        >
+          <p className="text-caption font-medium leading-snug">{t('stock.linkedNeverSynced')}</p>
+          <button
+            type="button"
+            onClick={() => void syncStock({ force: true })}
+            className="flex min-h-11 shrink-0 items-center justify-center rounded-xl bg-card px-3 text-caption font-semibold"
+          >
+            {t('stock.retrySync')}
+          </button>
+        </div>
+      )}
 
       <StockSummaryCard
-        label={t(stockLabelKey(stockId))}
-        pieces={current.pieces}
-        ruptures={current.ruptures}
-        uncounted={current.uncounted}
-        counted={current.counted}
-        known={current.known}
-        onOrder={current.onOrder}
-        total={totalStockVariants}
+        pieces={totals.pieces}
+        shelfState={totals.shelfState}
+        ruptures={totals.ruptures}
+        onOrder={totals.onOrder}
+        toCountCells={totals.toCountCells}
+        countedCells={totals.countedShelfCells}
+        totalCells={totals.shelfCells}
+        partialReserveLabel={partialReserve ? t(stockLabelKey(partialReserve)) : null}
+        onFirstCount={() => setFirstCountOpen(true)}
+      />
+
+      <input
+        type="search"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        placeholder={t('stock.searchPlaceholder')}
+        aria-label={t('stock.searchPlaceholder')}
+        className="min-h-12 w-full rounded-2xl bg-card px-4 text-body shadow-card outline-none placeholder:text-faint-foreground"
       />
 
       {!anyCounted && (
         <div data-stock-empty="" className="rounded-[1.5rem] bg-card shadow-card">
           <EmptyState title={t('stock.emptyTitle')} body={t('stock.emptyBody')} className="pb-3" />
-          <p className="px-6 pb-8 text-center text-caption leading-snug text-muted-foreground">
-            {t('stock.bedsHint')}
-          </p>
+          <div className="px-6 pb-6">
+            <button
+              type="button"
+              onClick={() => setFirstCountOpen(true)}
+              className="flex min-h-12 w-full items-center justify-center rounded-xl bg-primary text-caption font-semibold text-primary-foreground"
+            >
+              {t('stock.firstCountTitle')}
+            </button>
+            <p className="mt-3 text-center text-caption leading-snug text-muted-foreground">
+              {t('stock.bedsHint')}
+            </p>
+          </div>
         </div>
       )}
 
@@ -365,7 +392,7 @@ export function StockScreen() {
               key={product.id}
               product={product}
               variants={variantsByProduct.get(product.id) ?? NO_VARIANTS}
-              stockId={stockId}
+              lines={board.lines}
               stockIndex={stockIndex}
               order={order}
               onOpen={openItem}
@@ -377,7 +404,9 @@ export function StockScreen() {
           ))}
         </AnimatePresence>
         {stockProducts.length === 0 && (
-          <p className="py-10 text-center text-caption text-muted-foreground">{t('common.none')}</p>
+          <p className="py-10 text-center text-caption text-muted-foreground">
+            {query.trim() ? t('stock.searchEmpty') : t('common.none')}
+          </p>
         )}
       </div>
 
@@ -385,8 +414,9 @@ export function StockScreen() {
         open={sheetOpen}
         onClose={() => setSheetOpen(false)}
         variantId={selection?.variantId ?? null}
-        stockId={selection?.stockId ?? stockId}
+        stockId={selection?.stockId ?? readStockSource()}
       />
+      <FirstCountSheet open={firstCountOpen} onClose={() => setFirstCountOpen(false)} />
     </div>
   )
 }
@@ -403,37 +433,33 @@ export function StockScreen() {
  * shortfall deserves attention — never crimson: a quantity is not money lost.
  */
 function StockSummaryCard({
-  label,
   pieces,
+  shelfState,
   ruptures,
-  uncounted,
-  counted,
-  known,
   onOrder,
-  total,
+  toCountCells,
+  countedCells,
+  totalCells,
+  partialReserveLabel,
+  onFirstCount,
 }: {
-  label: string
-  pieces: number
+  pieces: number | null
+  shelfState: 'connu' | 'partiel' | 'inconnu'
   ruptures: number
-  uncounted: number
-  counted: number
-  known: number
   onOrder: number
-  total: number
+  toCountCells: number
+  countedCells: number
+  totalCells: number
+  partialReserveLabel: string | null
+  onFirstCount: () => void
 }) {
   const { t } = useI18n()
-  const ratio = total > 0 ? counted / total : 0
-  // An uncounted reserve has no known quantity: showing "0 pièces" would be a
-  // lie the operator could act on. Only a counted `En stock` cell proves the
-  // physical quantity is known.
-  const unknown = known === 0
+  const ratio = totalCells > 0 ? countedCells / totalCells : 0
+  const unknown = pieces === null
 
   return (
-    <section className="rounded-[1.5rem] bg-card p-4 shadow-card">
-      <p className="text-[0.6875rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-        {label}
-      </p>
-      <div className="mt-2 flex items-baseline gap-2">
+    <section className="rounded-[1.5rem] bg-card p-4 shadow-card" data-stock-total="">
+      <div className="mt-1 flex items-baseline gap-2">
         {unknown ? (
           <span className="text-h2 font-semibold leading-none text-muted-foreground">
             {t('stock.notCounted')}
@@ -455,10 +481,13 @@ function StockSummaryCard({
           {pieces === 1 ? t('stock.pieceOne') : t('stock.pieces')}
         </p>
       )}
+      {shelfState === 'partiel' && partialReserveLabel && (
+        <p className="mt-1 text-caption font-medium leading-snug text-muted-foreground">
+          {t('stock.partialHint', { stock: partialReserveLabel })}
+        </p>
+      )}
 
       <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-hairline pt-3">
-        {/* A bed's pending total never reads as a rupture: it is a work queue,
-            not a shelf. */}
         {onOrder > 0 && (
           <span className="inline-flex items-center rounded-full bg-secondary px-3 py-1.5 text-[0.6875rem] font-semibold text-foreground">
             {t('stock.onOrderTotal', { n: quantityText(onOrder) })}
@@ -472,12 +501,22 @@ function StockSummaryCard({
             </span>
           </span>
         )}
-        <span className="inline-flex items-center rounded-full bg-secondary px-3 py-1.5 text-[0.6875rem] font-semibold tabular-nums text-foreground">
-          {t('stock.toCount', { n: quantityText(uncounted) })}
-        </span>
       </div>
 
-      {total > 0 && (
+      {toCountCells > 0 && (
+        <button
+          type="button"
+          data-stock-first-count=""
+          onClick={onFirstCount}
+          className="mt-3 flex min-h-12 w-full items-center justify-center rounded-xl bg-secondary px-3 text-caption font-semibold text-foreground transition-transform active:scale-[0.99]"
+        >
+          {toCountCells === 1
+            ? t('stock.toCountOne')
+            : t('stock.toCount', { n: quantityText(toCountCells) })}
+        </button>
+      )}
+
+      {totalCells > 0 && countedCells > 0 && (
         <div className="mt-3">
           <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
             <div
@@ -486,7 +525,10 @@ function StockSummaryCard({
             />
           </div>
           <p className="mt-1.5 text-[0.625rem] font-medium tabular-nums text-faint-foreground">
-            {t('stock.progress', { done: quantityText(counted), total: quantityText(total) })}
+            {t('stock.progress', {
+              done: quantityText(countedCells),
+              total: quantityText(totalCells),
+            })}
           </p>
         </div>
       )}
@@ -497,10 +539,10 @@ function StockSummaryCard({
 interface ModelCardProps {
   product: Product
   variants: readonly Variant[]
-  stockId: StockId
+  lines: ReadonlyMap<string, StockLineView>
   stockIndex: StockIndex
   order: number
-  onOpen: (variantId: string, stockId: StockId) => void
+  onOpen: (variantId: string) => void
 }
 
 interface ShelfCardProps extends ModelCardProps {
@@ -519,7 +561,7 @@ interface ShelfCardProps extends ModelCardProps {
 const ModelCard = memo(function ModelCard({
   product,
   variants,
-  stockId,
+  lines,
   stockIndex,
   order,
   onOpen,
@@ -534,7 +576,7 @@ const ModelCard = memo(function ModelCard({
       <LegacyModelCard
         product={product}
         variants={variants}
-        stockId={stockId}
+        lines={lines}
         stockIndex={stockIndex}
         order={order}
         onOpen={onOpen}
@@ -545,7 +587,7 @@ const ModelCard = memo(function ModelCard({
     <ColorModelCard
       product={product}
       variants={variants}
-      stockId={stockId}
+      lines={lines}
       stockIndex={stockIndex}
       order={order}
       onOpen={onOpen}
@@ -561,11 +603,12 @@ const ModelCard = memo(function ModelCard({
 const LegacyModelCard = memo(function LegacyModelCard({
   product,
   variants,
-  stockId,
-  stockIndex,
+  lines,
+  stockIndex: _stockIndex,
   order,
   onOpen,
 }: ModelCardProps) {
+  void _stockIndex
   const { t, lang } = useI18n()
   const name = lang === 'ar' ? product.nameAr : product.nameFr
 
@@ -588,41 +631,55 @@ const LegacyModelCard = memo(function LegacyModelCard({
 
       <div className="mt-3 grid grid-cols-3 gap-1.5">
         {variants.map((variant) => {
-          const cell = cellOf(stockIndex, variant.id, stockId)
+          const line = lines.get(variant.id)
           const madeToOrder = variant.availability === 'commande'
-          // Bed cells are a work queue, not a shelf: their truth is the unnamed
-          // starting count plus every active pending order, whatever its date.
-          const pending = madeToOrder ? pendingQtyOf(stockIndex, variant.id, stockId) : null
-          const pendingQty = pending ? Math.max(0, pending.qty) : 0
-          // A bed is never a piece on a shelf: it never reads « Rupture » and
-          // never shows an invented 0. Both bed states stay in one muted,
-          // neutral visual family.
-          const state = madeToOrder
+          const shelfTotal = line?.shelfTotal ?? 0
+          const orderTotal = line?.orderTotal ?? 0
+          // ADR 0014: a variant can live both lives. The chip's main value is
+          // the orders queue when it exists (and leads), otherwise the shelf;
+          // the other counter rides in the micro-line.
+          const showOrdersMain = madeToOrder || orderTotal > 0
+          const state = showOrdersMain
             ? 'order'
-            : cell.counted
-              ? cell.qty > 0
+            : !line || line.shelfState === 'inconnu'
+              ? 'uncounted'
+              : shelfTotal > 0
                 ? 'available'
-                : cell.qty < 0
+                : shelfTotal < 0
                   ? 'deficit'
                   : 'rupture'
-              : 'uncounted'
-          // Only a counted bed cell shows its quantity: an uncounted one says
-          // « En commande » instead of inventing a verified number.
-          const showsPendingQty = madeToOrder && pending?.counted === true
+          const reserveMicro = (() => {
+            if (!line) return null
+            const shelfMicro = (() => {
+              const a = line.reserves.stock1.counted ? String(line.reserves.stock1.qty ?? 0) : '?'
+              const b = line.reserves.stock2.counted ? String(line.reserves.stock2.qty ?? 0) : '?'
+              return line.shelfState === 'partiel' || a !== b ? `S1 ${a} · S2 ${b}` : null
+            })()
+            if (showOrdersMain) {
+              const a = line.reserves.stock1.orderQty
+              const b = line.reserves.stock2.orderQty
+              const ordersMicro = a !== b ? `S1 ${formatNumber(a)} · S2 ${formatNumber(b)}` : null
+              return ordersMicro
+            }
+            if (orderTotal > 0) {
+              return shelfMicro
+                ? `${shelfMicro} · +${formatNumber(orderTotal)}`
+                : `+${formatNumber(orderTotal)}`
+            }
+            return shelfMicro
+          })()
           return (
             <button
               key={variant.id}
               type="button"
               data-stock-quantity={
-                madeToOrder
-                  ? showsPendingQty
-                    ? String(pendingQty)
-                    : 'commande'
-                  : cell.counted
-                    ? String(cell.qty)
-                    : 'uncounted'
+                showOrdersMain
+                  ? String(orderTotal)
+                  : state === 'uncounted'
+                    ? 'uncounted'
+                    : String(shelfTotal)
               }
-              onClick={() => onOpen(variant.id, stockId)}
+              onClick={() => onOpen(variant.id)}
               className={cn(
                 'flex min-h-11 flex-col items-center justify-center gap-0 rounded-xl px-1.5 py-1 text-center transition-transform active:scale-[0.98]',
                 (state === 'available' || state === 'rupture') && 'bg-secondary',
@@ -646,22 +703,25 @@ const LegacyModelCard = memo(function LegacyModelCard({
                   (state === 'rupture' || state === 'uncounted') &&
                     'font-semibold text-muted-foreground',
                   state === 'deficit' && 'font-bold text-capital',
-                  state === 'order' &&
-                    (showsPendingQty
-                      ? 'font-semibold text-foreground'
-                      : 'font-medium text-muted-foreground'),
+                  state === 'order' && 'font-semibold text-foreground',
                 )}
               >
                 {state === 'uncounted'
                   ? t('stock.notCounted')
                   : state === 'order'
-                    ? showsPendingQty
-                      ? t('stock.onOrder', { n: quantityText(pendingQty) })
-                      : t('stock.onOrderShort')
+                    ? t('stock.onOrder', { n: quantityText(orderTotal) })
                     : state === 'available'
-                      ? formatNumber(cell.qty)
+                      ? formatNumber(shelfTotal)
                       : t('stock.rupture')}
               </span>
+              {reserveMicro && (
+                <span
+                  dir="ltr"
+                  className="max-w-full truncate text-[0.5625rem] font-medium tabular-nums text-faint-foreground"
+                >
+                  {reserveMicro}
+                </span>
+              )}
             </button>
           )
         })}
@@ -680,7 +740,7 @@ const LegacyModelCard = memo(function LegacyModelCard({
 function ColorModelCard({
   product,
   variants,
-  stockId,
+  lines,
   stockIndex,
   order,
   onOpen,
@@ -697,14 +757,11 @@ function ColorModelCard({
     () =>
       groupBySize(variants).map((group) => ({
         group,
-        total: sizeTotalOf(group.variants, stockIndex, stockId),
+        total: sizeTotalOf(group.variants, stockIndex),
       })),
-    [variants, stockIndex, stockId],
+    [variants, stockIndex],
   )
-  const summary = useMemo(
-    () => colorSummaryOf(variants, stockIndex, stockId),
-    [variants, stockIndex, stockId],
-  )
+  const summary = useMemo(() => colorSummaryOf(variants, stockIndex), [variants, stockIndex])
   const selectedIndex = useMemo(() => {
     if (!selectedSizeKey) return 0
     const index = sizeRows.findIndex(({ group }) => sizeKey(group.sizeLabel) === selectedSizeKey)
@@ -724,19 +781,20 @@ function ColorModelCard({
       const colorless = group.familyKey === ''
       if (!colorless) colors += 1
       for (const variant of group.variants) {
+        const line = lines.get(variant.id)
+        if (!line) continue
         if (variant.availability === 'commande') {
-          if (pendingQtyOf(stockIndex, variant.id, stockId).counted) anyCounted = true
+          if (line.orderTotal > 0) anyCounted = true
           continue
         }
-        const cell = cellOf(stockIndex, variant.id, stockId)
-        if (!cell.counted) continue
+        if (line.shelfState === 'inconnu') continue
         anyCounted = true
         // A bed is a work queue, never a rupture: only shelves can be out.
-        if (cell.qty <= 0) ruptures += 1
+        ruptures += line.ruptures
       }
     }
     return { groups, colors, ruptures, anyCounted }
-  }, [selected, stockIndex, stockId])
+  }, [selected, lines])
 
   return (
     <motion.div
@@ -879,8 +937,7 @@ function ColorModelCard({
                           <ShadeRow
                             key={variant.id}
                             variant={variant}
-                            stockId={stockId}
-                            stockIndex={stockIndex}
+                            lines={lines}
                             onOpen={onOpen}
                           />
                         ))}
@@ -912,19 +969,21 @@ function ColorModelCard({
  */
 function ShadeRow({
   variant,
-  stockId,
-  stockIndex,
+  lines,
   onOpen,
 }: {
   variant: Variant
-  stockId: StockId
-  stockIndex: StockIndex
-  onOpen: (variantId: string, stockId: StockId) => void
+  lines: ReadonlyMap<string, StockLineView>
+  onOpen: (variantId: string) => void
 }) {
   const { t, lang } = useI18n()
-  const cell = cellOf(stockIndex, variant.id, stockId)
+  const line = lines.get(variant.id)
+  const cell = {
+    qty: line?.shelfTotal ?? 0,
+    counted: (line?.shelfState ?? 'inconnu') !== 'inconnu',
+  }
   const pending =
-    variant.availability === 'commande' ? pendingQtyOf(stockIndex, variant.id, stockId) : null
+    variant.availability === 'commande' ? { qty: line?.orderTotal ?? 0, counted: true } : null
   const display = shadeDisplayOf(variant.availability, cell, pending)
   const hex = optionHexOf(variant)
   // The full label comes from the domain: one helper for every surface. The
@@ -938,7 +997,7 @@ function ShadeRow({
       data-stock-shade={variant.optionLabel ?? ''}
       data-stock-quantity={shadeQuantityOf(display)}
       aria-label={`${label} — ${shadeSpokenOf(display, t)}`}
-      onClick={() => onOpen(variant.id, stockId)}
+      onClick={() => onOpen(variant.id)}
       className="flex min-h-12 w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-start transition-colors active:bg-secondary"
     >
       <span
@@ -954,6 +1013,11 @@ function ShadeRow({
       </bdi>
       <span className={cn('min-w-[5.25rem] text-end tabular-nums', shadeValueClass(display))}>
         {shadeTextOf(display, t)}
+        {/* ADR 0014: a shelf shade can also carry pending orders. */}
+        {variant.availability !== 'commande' &&
+          (line?.orderTotal ?? 0) > 0 &&
+          display.kind !== 'orderQty' &&
+          ` · ${t('stock.onOrder', { n: quantityText(line?.orderTotal ?? 0) })}`}
       </span>
     </button>
   )

@@ -452,7 +452,7 @@ describe('coloured model card', () => {
     expect(pills.map((element) => element.getAttribute('data-stock-size-total'))).toEqual([
       '3',
       '2',
-      'commande',
+      '0',
     ])
     // An aggregate is not a variant quantity: the hook never lives on the rail.
     expect(row.querySelectorAll('[data-stock-size] [data-stock-quantity]')).toHaveLength(0)
@@ -521,13 +521,13 @@ describe('coloured model card', () => {
       plain(fr('stock.onOrder', { n: quantity(2) })),
     )
 
-    // A size whose only shades are beds reads « En commande », never 0 nor Rupture.
+    // A size whose only shades are beds always shows its order number (ADR
+    // 0013): 0 pending orders here, never a rupture.
     await user.click(sizePill(PRODUCT_NIVA.id, '200×200'))
-    expect(shadeQuantities(PRODUCT_NIVA.id)).toEqual(['commande'])
+    expect(shadeQuantities(PRODUCT_NIVA.id)).toEqual(['0'])
     const text = rowText(PRODUCT_NIVA.id)
-    expect(text).toContain(plain(fr('stock.onOrderShort')))
+    expect(text).toContain(plain(fr('stock.onOrder', { n: quantity(0) })))
     expect(text).not.toContain(fr('stock.rupture'))
-    expect(text).not.toContain(plain(fr('stock.onOrder', { n: quantity(0) })))
     // Nothing on this size was ever counted: the shelf says how to start.
     expect(text).toContain(fr('stock.ledgerHint'))
   })
@@ -601,7 +601,7 @@ describe('legacy colourless model', () => {
     await user.click(within(stockRow(PRODUCT_ORTHO.id)).getByRole('button', { name: /160×190/ }))
 
     expect(screen.getByText(fr('stock.history'))).toBeInTheDocument()
-    expect(elementWithText('p', '160×190 · Stock 1')).toBeInTheDocument()
+    expect(elementWithText('p', '160×190')).toBeInTheDocument()
   })
 })
 
@@ -630,16 +630,18 @@ describe('item sheet per shade', () => {
     await user.click(sizePill(PRODUCT_NIVA.id, '180×200'))
     await user.click(shadeRow(PRODUCT_NIVA.id, 'Nuit'))
 
-    // Subtitle: size · shade · reserve (UX-SPEC §4.7).
-    expect(elementWithText('p', '180×200 · Bleu Nuit · Stock 1')).toBeInTheDocument()
+    // Subtitle: size · shade (ADR 0013: reserves are rows inside the sheet,
+    // not part of the subtitle).
+    expect(elementWithText('p', '180×200 · Bleu Nuit')).toBeInTheDocument()
 
     const buyerRow = Array.from(document.querySelectorAll('li')).find((element) =>
       plain(element.textContent ?? '').includes('0550'),
     )
     if (!buyerRow) throw new Error('Buyer row missing')
     const buyerText = plain(buyerRow.textContent ?? '')
-    // The shade opens the micro line, before the phone and the date.
-    expect(buyerText).toContain('Bleu Nuit · 0550 11 22 33')
+    // The buyer row carries phone and date; the shade is named in the subtitle
+    // (the sheet is scoped to one shade).
+    expect(buyerText).toContain('0550 11 22 33')
     // The stock is never money.
     expect(buyerText).not.toMatch(/\d[\s\u00a0]*DA/)
   })
@@ -750,15 +752,15 @@ describe('two pending orders, two shades', () => {
     ])
     await user.click(shadeRow(PRODUCT_NIVA.id, 'Nuit'))
 
-    expect(elementWithText('p', '180×200 · Bleu Nuit · Stock 1')).toBeInTheDocument()
-    expect(listRowsText()).toContain('Bleu Nuit · 0550 11 22 33')
+    expect(elementWithText('p', '180×200 · Bleu Nuit')).toBeInTheDocument()
+    expect(listRowsText()).toContain('0550 11 22 33')
     // The other shade's buyer is not in this sheet's list.
     expect(listRowsText()).not.toContain('0660 44 55 66')
 
     // The other shade is its own sheet, its own queue, its own buyer.
     await user.click(shadeRow(PRODUCT_NIVA.id, 'Ciel'))
-    expect(elementWithText('p', '180×200 · Bleu Ciel · Stock 1')).toBeInTheDocument()
-    expect(listRowsText()).toContain('Bleu Ciel · 0660 44 55 66')
+    expect(elementWithText('p', '180×200 · Bleu Ciel')).toBeInTheDocument()
+    expect(listRowsText()).toContain('0660 44 55 66')
     expect(listRowsText()).not.toContain('Ali')
     // Still no money anywhere on this sheet.
     expect(document.body.textContent).not.toMatch(/\d[\s\u00a0]*DA/)
@@ -784,6 +786,7 @@ describe('counting one shade', () => {
         variantId: V_160_SABLE.id,
         stockId: 'stock1',
         countedQty: 5,
+        countScope: 'shelf',
       })
     })
     expect(toastAdd).toHaveBeenCalledWith({ title: fr('stock.saved'), type: 'success' })

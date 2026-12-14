@@ -381,7 +381,7 @@ function ShadePanel({
   sizes,
   modelMode,
   inUse,
-  inUseVariantIds,
+  inUseVariantIds: _inUseVariantIds,
   registerFocus,
   onNameChange,
   onHexChange,
@@ -502,18 +502,14 @@ function ShadePanel({
               </div>
               <div className="mt-1 flex gap-2">
                 {AVAILABILITIES.map((availability) => {
-                  // S1 : le registre de stock ne connaît pas la nature d'une
-                  // ligne. Changer « En stock » ↔ « Sur Commande » sur une
-                  // variante qui a bougé du stock réinterpréterait ses
-                  // mouvements (un lit compté deviendrait une commande fantôme,
-                  // ou l'inverse) : le contrôle est verrouillé.
-                  const locked = inUseVariantIds.has(variant.id)
+                  // ADR 0014 : ce toggle règle le défaut présélectionné à la
+                  // vente — libre même avec un historique, il ne réinterprète
+                  // aucun mouvement passé.
                   return (
                     <button
                       key={availability}
                       type="button"
                       onClick={() => onVariantChange(variant.id, { availability })}
-                      disabled={locked}
                       aria-pressed={variant.availability === availability}
                       className={cn(
                         'h-11 flex-1 rounded-lg text-[0.625rem] font-semibold disabled:opacity-40',
@@ -527,11 +523,6 @@ function ShadePanel({
                   )
                 })}
               </div>
-              {inUseVariantIds.has(variant.id) && (
-                <p className="mt-1 text-[0.6875rem] font-medium leading-snug text-capital">
-                  {t('settings.shadeInUse')}
-                </p>
-              )}
             </div>
           )
         })}
@@ -1388,17 +1379,13 @@ export function ProductEditor({
    * ne touche que les variantes sans historique ; `settings.saleModeExceptions`
    * signale celles qui n'ont pas suivi.
    */
-  const applyModelMode = useCallback(
-    (mode: Availability) => {
-      setModelMode(mode)
-      setDrafts((current) =>
-        current.map((variant) =>
-          inUseVariantIds.has(variant.id) ? variant : { ...variant, availability: mode },
-        ),
-      )
-    },
-    [inUseVariantIds],
-  )
+  const applyModelMode = useCallback((mode: Availability) => {
+    setModelMode(mode)
+    // ADR 0014: this sets the DEFAULT preselected at sale time. It applies to
+    // every variant, history included — past stock movements keep their own
+    // meaning (each impact row carries its kind/scope), nothing is rewritten.
+    setDrafts((current) => current.map((variant) => ({ ...variant, availability: mode })))
+  }, [])
 
   const changeColorName = useCallback(
     (color: EditorColor, field: 'fr' | 'ar', value: string) => {
@@ -1833,11 +1820,11 @@ export function ProductEditor({
       // Les cinq champs passent par le normaliseur du domaine : trim, `null`
       // quand c'est vide, pastille validée, F1 tout-ou-rien (jamais réécrits).
       const options = optionFields(variant)
-      // S1 : la nature d'une variante qui a un historique de stock n'est jamais
-      // réécrite, même si un rafraîchissement cloud a divergé pendant l'édition.
-      const stored = storedVariantsById.get(variant.id)
-      const availability =
-        stored && inUseVariantIds.has(variant.id) ? stored.availability : variant.availability
+      // ADR 0014 : `availability` n'est que le défaut présélectionné à la vente.
+      // Le brouillon fait foi — changer le défaut ne réinterprète aucun
+      // mouvement passé (chacun porte son kind/sa portée).
+      const availability = variant.availability
+      void storedVariantsById
       return {
         ...variant,
         ...options,
@@ -2243,7 +2230,6 @@ export function ProductEditor({
                                 ),
                               )
                             }
-                            disabled={inUse}
                             aria-pressed={variant.availability === availability}
                             className={cn(
                               'h-8 flex-1 rounded-lg text-[0.625rem] font-semibold disabled:opacity-40',

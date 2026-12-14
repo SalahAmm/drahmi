@@ -29,6 +29,9 @@ blob-report/
 # Suivi d'issues local (ne sort jamais du poste de travail)
 .scratch/
 
+# État local du codemap (chemins absolus, jamais versionné)
+.slim/
+
 # Éditeurs
 .vscode/*
 !.vscode/extensions.json

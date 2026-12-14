@@ -345,19 +345,25 @@ describe('V4 stock regression — pending beds per shade', () => {
 
     // Both pending orders feed the neutral pill, never the physical hero.
     expect(summaryText()).toContain(plain(fr('stock.onOrderTotal', { n: quantity(2) })))
-    expect(summaryText()).not.toContain(formatNumber(4))
+    // The hero reads 2 pieces — the beds never inflate it to 4. (A bare "4"
+    // also appears in the progress line, so assert on the hero number+unit.)
+    expect(summaryText()).toContain(formatNumber(2) + plain(fr('stock.pieces')))
+    expect(summaryText()).not.toContain(formatNumber(4) + plain(fr('stock.pieces')))
 
     await openShelf(user, '180×200')
     expect(shadeShades(PRODUCT.id)).toEqual(['Nuit', 'Ciel'])
-    // Neither bed was counted yet: « En commande », never an invented 0.
-    expect(shadeQuantities(PRODUCT.id)).toEqual(['commande', 'commande'])
-    expect(plain(stockRow(PRODUCT.id).textContent ?? '')).toContain(fr('stock.onOrderShort'))
+    // ADR 0013: a bed's order number is always shown (1 named order per shade),
+    // counted or not — never the old numberless "En commande" placeholder.
+    expect(shadeQuantities(PRODUCT.id)).toEqual(['1', '1'])
+    expect(plain(stockRow(PRODUCT.id).textContent ?? '')).toContain(
+      plain(fr('stock.onOrder', { n: quantity(1) })),
+    )
 
     // Counting one bed shade counts that shade only.
     await useAppStore
       .getState()
       .countStock({ variantId: NUIT.id, stockId: 'stock1', countedQty: 1 })
-    await waitFor(() => expect(shadeQuantities(PRODUCT.id)).toEqual(['1', 'commande']))
+    await waitFor(() => expect(shadeQuantities(PRODUCT.id)).toEqual(['1', '1']))
     expect(plain(stockRow(PRODUCT.id).textContent ?? '')).toContain(
       plain(fr('stock.onOrder', { n: quantity(1) })),
     )
@@ -370,15 +376,15 @@ describe('V4 stock regression — pending beds per shade', () => {
     await waitFor(() =>
       expect(summaryText()).toContain(plain(fr('stock.onOrderTotal', { n: quantity(1) }))),
     )
-    // The delivered shade keeps its honest state: its queue is empty, not zero.
-    expect(shadeQuantities(PRODUCT.id)).toEqual(['1', 'commande'])
+    // The delivered shade's queue is empty: an honest 0 (ADR 0013).
+    expect(shadeQuantities(PRODUCT.id)).toEqual(['1', '0'])
 
     // Cancelling the other order empties the work queue; the physical hero is
     // untouched by either bed movement.
     const nuitSale = (await loadSnapshot()).sales.find((sale) => sale.clientName === 'Ali')
     if (!nuitSale) throw new Error('Vente du lit Nuit introuvable')
     await useAppStore.getState().cancelSale(nuitSale.id, 0, 'Annulation client')
-    await waitFor(() => expect(shadeQuantities(PRODUCT.id)).toEqual(['0', 'commande']))
+    await waitFor(() => expect(shadeQuantities(PRODUCT.id)).toEqual(['0', '0']))
     expect(summaryText()).not.toContain(plain(fr('stock.onOrderTotal', { n: quantity(1) })))
     expect(summaryText()).toContain(formatNumber(2))
   })

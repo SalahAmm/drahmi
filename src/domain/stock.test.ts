@@ -730,8 +730,10 @@ describe('pendingOrders', () => {
     expect(orders[1]).toEqual({
       saleId: 'sale-1',
       saleLineId: 'line-1',
+      stockId: 'stock1',
       qty: 2,
       clientName: 'Ali',
+      lineNote: null,
       clientPhone: '0550 00 00 00',
       orderState: 'ordered',
       deliveryDate: null,

@@ -318,8 +318,9 @@ describe('SaleSheet reserve selector for the linked shop', () => {
       const option = screen.getByRole('button', { name: new RegExp(label) })
       expect(plain(option.textContent ?? '').trim()).toBe(label)
     }
-    // A bed cart asks for the buyer (both fields optional, never blocking).
-    expect(screen.getAllByRole('textbox')).toHaveLength(2)
+    // A bed cart asks for the buyer (both fields optional, never blocking) —
+    // plus the ADR 0014 per-line note, identical in both shops.
+    expect(screen.getAllByRole('textbox')).toHaveLength(3)
 
     await user.click(screen.getByRole('button', { name: /Stock 2/ }))
     expect(localStorage.getItem(STOCK_SOURCE_KEY)).toBe('stock2')

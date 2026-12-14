@@ -7,7 +7,8 @@ import {
   optionSnapshotOf,
   type OptionFields,
 } from '@/domain/options'
-import { isCounted } from '@/domain/stock'
+import { isCardImpact, isCounted } from '@/domain/stock'
+import { latestScopedInventory } from '@/domain/stock-view'
 import type {
   Closing,
   Movement,
@@ -19,6 +20,7 @@ import type {
   Sale,
   SaleLine,
   Settings,
+  StockCountScope,
   StockId,
   StockMovement,
   Variant,
@@ -138,6 +140,11 @@ export async function createSale(input: NewSaleInput, settings: Settings): Promi
     costDa: line.costDa,
     qty: line.qty,
     categoryId: line.categoryId,
+    // ADR 0014: nature choisie pour cette vente + note libre de la ligne,
+    // présents seulement quand le comptoir les a donnés (charge historique
+    // inchangée sinon).
+    ...(line.saleNature ? { saleNature: line.saleNature } : {}),
+    ...(line.lineNote ? { lineNote: line.lineNote } : {}),
     // Instantané de couleur, posé d'un seul geste : `{}` pour un article sans
     // couleur (la charge historique ne bouge pas), les cinq champs sinon. Un
     // champ copié à la main finirait par être oublié (R-BLK-3).
@@ -173,7 +180,9 @@ export async function createSale(input: NewSaleInput, settings: Settings): Promi
     if (!stockId || !line.variantId) continue
     const variant = await tx.objectStore('variants').get(line.variantId)
     if (!variant) continue
-    const madeToOrder = variant.availability === 'commande'
+    // ADR 0014: la nature de CETTE vente, choisie au comptoir ; la variante ne
+    // fournit que le défaut quand la ligne n'a rien choisi.
+    const madeToOrder = (input.lines[index]?.saleNature ?? variant.availability) === 'commande'
     stockMovements.push({
       id: line.id,
       stockId,
@@ -515,6 +524,8 @@ export type LinePatch = Partial<
     | 'optionLabel'
     | 'optionLabelAr'
     | 'optionHex'
+    | 'saleNature'
+    | 'lineNote'
   >
 >
 
@@ -559,13 +570,17 @@ export async function updateLine(
   const movement = await tx.objectStore('stockMovements').get(lineId)
   const variantChanged = patch.variantId !== undefined && patch.variantId !== line.variantId
 
+  const natureChanged = patch.saleNature !== undefined && patch.saleNature !== line.saleNature
   if (movement) {
     let nextKind = movement.kind
     let nextDelta = movement.kind === 'commande' ? updated.qty : -updated.qty
     let nextActive = movement.active
     let nextReason = movement.deactivatedBy ?? null
-    if (counting && variantChanged && variant) {
-      const madeToOrder = variant.availability === 'commande'
+    // ADR 0014: un changement de variante OU un nouveau choix de nature au
+    // Journal re-décide le sens de l'impact (pièce sortie ↔ commande entrée).
+    if (counting && (variantChanged || natureChanged) && variant) {
+      const madeToOrder =
+        (patch.saleNature ?? updated.saleNature ?? variant.availability) === 'commande'
       nextKind = madeToOrder ? 'commande' : 'vente'
       nextDelta = madeToOrder ? updated.qty : -updated.qty
       nextActive = true
@@ -583,7 +598,7 @@ export async function updateLine(
     tx.objectStore('outbox').put(outboxItem('stock_movement', next.id, 'upsert', next))
   } else if (counting && variant && variantId && options.stockId) {
     const createdAt = monotonicIso()
-    const madeToOrder = variant.availability === 'commande'
+    const madeToOrder = (updated.saleNature ?? variant.availability) === 'commande'
     const next: StockMovement = {
       id: lineId,
       stockId: options.stockId,
@@ -627,6 +642,30 @@ interface StockOperationBase {
 }
 
 /**
+ * Counting a bed below the orders already named by sales would store a
+ * negative anonymous baseline and make the displayed total disagree with the
+ * buyer list (ADR 0013, INV-S1). The count is refused — nothing is written —
+ * and the sheet reconciles by delivering (or confirming) the named orders
+ * first. `namedQty` lets the UI say exactly how many orders wait.
+ */
+export class StockCountNeedsReconciliationError extends Error {
+  readonly namedQty: number
+  readonly countedQty: number
+  constructor(namedQty: number, countedQty: number) {
+    super('Le nombre compté est inférieur aux commandes déjà vendues.')
+    this.name = 'StockCountNeedsReconciliationError'
+    this.namedQty = namedQty
+    this.countedQty = countedQty
+  }
+}
+
+export function isStockCountNeedsReconciliation(
+  error: unknown,
+): error is StockCountNeedsReconciliationError {
+  return error instanceof StockCountNeedsReconciliationError
+}
+
+/**
  * Counts what is really on the shelf.
  *
  * A count is an **absolute** fact, not a correction of what the app believed:
@@ -638,7 +677,12 @@ interface StockOperationBase {
  * stored.
  */
 export async function countStock(
-  input: StockOperationBase & { countedQty: number },
+  input: StockOperationBase & {
+    countedQty: number
+    /** ADR 0014: what was counted — shelf pieces or pending orders. Legacy
+     * callers omit it: the scope follows the variant's historical nature. */
+    countScope?: StockCountScope
+  },
   settings: Settings,
 ): Promise<StockMovement> {
   if (isVendeur()) throw new Error('Le stock se gère depuis la boutique propriétaire.')
@@ -653,8 +697,10 @@ export async function countStock(
   // second time: the baseline only stores the part **no sale explains** (the
   // orders sold before the app). The displayed quantity is then
   // `baseline + every active commande row`, whenever the row was created.
+  const scope: StockCountScope =
+    input.countScope ?? (variant?.availability === 'commande' ? 'orders' : 'shelf')
   let deltaQty = counted
-  if (variant?.availability === 'commande') {
+  if (scope === 'orders') {
     const [ownRows, linkedRows] = await Promise.all([
       tx.objectStore('stockMovements').index('by-variant').getAll(input.variantId),
       tx.objectStore('linkedStock').index('by-variant').getAll(input.variantId),
@@ -662,9 +708,13 @@ export async function countStock(
     let named = 0
     for (const row of [...ownRows, ...linkedRows]) {
       if (row.stockId !== input.stockId) continue
-      if (row.kind !== 'commande' || !row.active) continue
-      named += row.deltaQty
+      if (!isCardImpact(row)) continue
+      named += Math.trunc(row.deltaQty)
     }
+    // ADR 0013: never store a negative baseline — it made the displayed bed
+    // total smaller than the buyer list it claims to count. The operator
+    // reconciles (deliver / confirm the named orders) and counts again.
+    if (counted < named) throw new StockCountNeedsReconciliationError(named, counted)
     deltaQty = counted - named
   }
 
@@ -681,6 +731,7 @@ export async function countStock(
     note: input.note ?? null,
     createdAt: monotonicIso(),
     businessDate: businessDateOf(now, settings.dayStartHour),
+    countScope: scope,
   }
   tx.objectStore('stockMovements').put(movement)
   tx.objectStore('outbox').put(outboxItem('stock_movement', movement.id, 'upsert', movement))
@@ -689,9 +740,12 @@ export async function countStock(
 }
 
 /**
- * Adds goods to a reserve. On a cell that was never counted this is the first
- * inventory (the quantity becomes the baseline), so a reception never shows up
- * in a reserve the operator has not counted yet.
+ * Adds goods to a reserve. Always a `reception` delta (ADR 0013): writing an
+ * absolute `inventaire` here — the old behaviour on a never-counted cell —
+ * silently erased every earlier movement (a sale made before the first count
+ * vanished from the quantity). A reception never rewrites the past; the cell
+ * stays "not counted" until the operator counts it, and the first count then
+ * absorbs this row like any other.
  */
 export async function receiveStock(
   input: StockOperationBase & { qty: number },
@@ -703,21 +757,14 @@ export async function receiveStock(
 
   const db = await getDb()
   const now = new Date()
-  const tx = db.transaction(['stockMovements', 'linkedStock', 'outbox'], 'readwrite')
-  const [ownRows, linkedRows] = await Promise.all([
-    tx.objectStore('stockMovements').index('by-variant').getAll(input.variantId),
-    tx.objectStore('linkedStock').index('by-variant').getAll(input.variantId),
-  ])
-  const movements = [...ownRows, ...linkedRows]
-  const counted = isCounted(movements, input.variantId, input.stockId)
+  const tx = db.transaction(['stockMovements', 'outbox'], 'readwrite')
 
   const movement: StockMovement = {
     id: crypto.randomUUID(),
     stockId: input.stockId,
     variantId: input.variantId,
-    // On an uncounted cell this is the baseline count; otherwise it adds up.
     deltaQty: qty,
-    kind: counted ? 'reception' : 'inventaire',
+    kind: 'reception',
     active: true,
     saleId: null,
     saleLineId: null,
@@ -725,6 +772,146 @@ export async function receiveStock(
     note: input.note ?? null,
     createdAt: monotonicIso(),
     businessDate: businessDateOf(now, settings.dayStartHour),
+  }
+  tx.objectStore('stockMovements').put(movement)
+  tx.objectStore('outbox').put(outboxItem('stock_movement', movement.id, 'upsert', movement))
+  await tx.done
+  return movement
+}
+
+/**
+ * Takes pieces OUT of a shelf: damage, loss, supplier return. Written as a
+ * negative `reception` — no new ledger kind exists, so the row is valid in
+ * the current SQL schema and an older app version reads it harmlessly
+ * (ADR 0013). Shelf cells only, and only once counted: removing from an
+ * unknown quantity would invent knowledge the operator does not have. Beds
+ * leave the queue by delivery, never by removal.
+ */
+export async function removeStock(
+  input: StockOperationBase & { qty: number },
+  settings: Settings,
+): Promise<StockMovement> {
+  if (isVendeur()) throw new Error('Le stock se gère depuis la boutique propriétaire.')
+  const qty = Math.trunc(input.qty)
+  if (qty <= 0) throw new Error('Quantité invalide')
+
+  const db = await getDb()
+  const now = new Date()
+  const tx = db.transaction(['stockMovements', 'linkedStock', 'variants', 'outbox'], 'readwrite')
+  const variant = await tx.objectStore('variants').get(input.variantId)
+  const [ownRows, linkedRows] = await Promise.all([
+    tx.objectStore('stockMovements').index('by-variant').getAll(input.variantId),
+    tx.objectStore('linkedStock').index('by-variant').getAll(input.variantId),
+  ])
+  // ADR 0014: a removal takes SHELF pieces out — allowed on any variant (a
+  // bought bed is shelf stock too), but only once the shelf itself was
+  // counted. An orders count does not prove the shelf.
+  const shelfCounted =
+    latestScopedInventory(
+      [...ownRows, ...linkedRows],
+      input.variantId,
+      input.stockId,
+      'shelf',
+      variant?.availability ?? 'stock',
+    ) != null
+  if (!shelfCounted) {
+    throw new Error('Comptez d’abord ce stock.')
+  }
+
+  const movement: StockMovement = {
+    id: crypto.randomUUID(),
+    stockId: input.stockId,
+    variantId: input.variantId,
+    deltaQty: -qty,
+    kind: 'reception',
+    active: true,
+    saleId: null,
+    saleLineId: null,
+    toStockId: null,
+    note: input.note ?? null,
+    createdAt: monotonicIso(),
+    businessDate: businessDateOf(now, settings.dayStartHour),
+  }
+  tx.objectStore('stockMovements').put(movement)
+  tx.objectStore('outbox').put(outboxItem('stock_movement', movement.id, 'upsert', movement))
+  await tx.done
+  return movement
+}
+
+/**
+ * Undoes the operator's LAST manual stock action on one variant (count,
+ * reception, removal or transfer): the row is deactivated in place
+ * (`deactivatedBy: 'cancel'`, already allowed by the SQL constraint), never
+ * edited or deleted. Sale impacts are never touched here — a mistaken sale
+ * is voided from the Journal, where the cash and the trace live together.
+ * Idempotent: an already inactive (or superseded) row is a no-op.
+ */
+export async function undoStockMovement(movementId: string): Promise<StockMovement | null> {
+  if (isVendeur()) throw new Error('Le stock se gère depuis la boutique propriétaire.')
+  const db = await getDb()
+  const tx = db.transaction(['stockMovements', 'outbox'], 'readwrite')
+  const store = tx.objectStore('stockMovements')
+  const row = await store.get(movementId)
+  if (!row || !row.active || row.saleId !== null || row.saleLineId !== null) return null
+
+  const siblings = await store.index('by-variant').getAll(row.variantId)
+  let latest: StockMovement | null = null
+  for (const candidate of siblings) {
+    if (!candidate.active || candidate.saleId !== null || candidate.saleLineId !== null) continue
+    if (
+      !latest ||
+      candidate.createdAt > latest.createdAt ||
+      (candidate.createdAt === latest.createdAt && candidate.id > latest.id)
+    ) {
+      latest = candidate
+    }
+  }
+  if (!latest || latest.id !== movementId) return null
+
+  const next: StockMovement = { ...row, active: false, deactivatedBy: 'cancel' }
+  store.put(next)
+  tx.objectStore('outbox').put(outboxItem('stock_movement', next.id, 'upsert', next))
+  await tx.done
+  return next
+}
+
+/**
+ * Repairs a sold line that never got its stock impact (free sale of a bed,
+ * sale recorded before the stock existed): writes the impact the sale should
+ * have written, with the deterministic id `saleLineId`, so replaying it is a
+ * no-op and the outbox can never double-count. Refused for a canceled or
+ * delivered sale — its card must not come back (ADR 0013).
+ */
+export async function backfillStockImpact(
+  input: { saleLineId: string; stockId: StockId },
+  settings: Settings,
+): Promise<StockMovement | null> {
+  if (isVendeur()) throw new Error('Le stock se gère depuis la boutique propriétaire.')
+  const db = await getDb()
+  const tx = db.transaction(['lines', 'sales', 'variants', 'stockMovements', 'outbox'], 'readwrite')
+  const line = await tx.objectStore('lines').get(input.saleLineId)
+  if (!line) throw new Error('Ligne introuvable')
+  if (await tx.objectStore('stockMovements').get(input.saleLineId)) return null
+  const sale = await tx.objectStore('sales').get(line.saleId)
+  if (!sale || sale.canceledAt || sale.orderState === 'delivered') return null
+  const variant = line.variantId ? await tx.objectStore('variants').get(line.variantId) : undefined
+  if (!variant) return null
+
+  const madeToOrder = (line.saleNature ?? variant.availability) === 'commande'
+  const movement: StockMovement = {
+    id: input.saleLineId,
+    stockId: input.stockId,
+    variantId: variant.id,
+    deltaQty: madeToOrder ? line.qty : -line.qty,
+    kind: madeToOrder ? 'commande' : 'vente',
+    active: true,
+    deactivatedBy: null,
+    saleId: line.saleId,
+    saleLineId: line.id,
+    toStockId: null,
+    note: null,
+    createdAt: monotonicIso(),
+    businessDate: businessDateOf(new Date(), settings.dayStartHour),
   }
   tx.objectStore('stockMovements').put(movement)
   tx.objectStore('outbox').put(outboxItem('stock_movement', movement.id, 'upsert', movement))
@@ -817,26 +1004,16 @@ export async function saveProduct(product: Product, variants: Variant[]): Promis
     'readwrite',
   )
   const existingRows = await tx.objectStore('variants').index('by-product').getAll(product.id)
-  const storedById = new Map(existingRows.map((row) => [row.id, row]))
   const existing = existingRows.map((row) => row.id)
   const keep = new Set(variants.map((variant) => variant.id))
-  // Le registre stock ne connaît pas la nature d'une ligne : basculer
-  // « En stock » ↔ « Sur Commande » réinterpréterait ses mouvements (lit compté
-  // → commande fantôme, ou commande → pièce physique jamais reçue). Même garde
-  // que la suppression d'une nuance : on refuse avant la moindre écriture.
+  // ADR 0014 : `availability` n'est plus que le défaut présélectionné à la
+  // vente. Le changer ne réinterprète aucun mouvement passé — chaque impact
+  // du registre porte son propre sens (`vente`/`commande`, portée de comptage)
+  // — donc la bascule du défaut devient libre, même avec un historique. Les
+  // lignes historiques sans portée gardent leur interprétation d'origine
+  // (`stock-view.ts`, `countScopeOf`).
   const ownHistory = tx.objectStore('stockMovements').index('by-variant')
   const linkedHistory = tx.objectStore('linkedStock').index('by-variant')
-  for (const variant of variants) {
-    const previous = storedById.get(variant.id)
-    if (!previous || previous.availability === variant.availability) continue
-    const [own, linked] = await Promise.all([
-      ownHistory.count(variant.id),
-      linkedHistory.count(variant.id),
-    ])
-    if (own > 0 || linked > 0) {
-      throw new Error('Mode de vente verrouillé : cette variante a un historique de stock.')
-    }
-  }
 
   tx.objectStore('products').put(product)
   tx.objectStore('outbox').put(outboxItem('product', product.id, 'upsert', product))

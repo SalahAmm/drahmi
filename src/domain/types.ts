@@ -173,6 +173,20 @@ export interface SaleLine {
   optionLabelAr?: string | null
   /** Pastille cosmétique `#rrggbb`. Jamais utilisée comme couleur de texte. */
   optionHex?: string | null
+  /**
+   * Nature choisie POUR CETTE VENTE (ADR 0014) : `stock` = pièce prise dans le
+   * stock, `commande` = commande en attente. Absent/null sur les lignes
+   * historiques : la nature retombe sur celle de la variante au moment du
+   * calcul. Le vendeur choisit à chaque ligne ; la variante ne fournit que le
+   * défaut présélectionné.
+   */
+  saleNature?: 'stock' | 'commande' | null
+  /**
+   * Note libre de cette ligne (« le client veut du beige », pieds en bois…),
+   * saisie au comptoir et affichée sur la carte de commande du Stock et le
+   * ticket. Absente/null sur les lignes historiques. ADR 0014.
+   */
+  lineNote?: string | null
 }
 
 export type PaymentKind = 'total' | 'avance' | 'reste'
@@ -294,7 +308,18 @@ export interface StockMovement {
   note: string | null
   createdAt: string
   businessDate: string
+  /**
+   * Pour un `inventaire` uniquement (ADR 0014) : ce que le comptage a compté —
+   * les pièces de l'étagère (`shelf`) ou les commandes en attente (`orders`).
+   * Une variante peut désormais vendre des deux natures : sans ce marqueur,
+   * les deux baselines se marcheraient dessus. Absent sur les lignes
+   * historiques : la portée se déduit de la nature historique de la variante.
+   */
+  countScope?: StockCountScope | null
 }
+
+/** What an inventory row counted (ADR 0014). */
+export type StockCountScope = 'shelf' | 'orders'
 
 export interface SaleView {
   sale: Sale
@@ -332,6 +357,12 @@ export interface NewSaleLineInput {
    * consumes stock — the repository never guesses.
    */
   stockId?: StockId | null
+  /**
+   * Nature choisie pour cette vente (ADR 0014). Absente = défaut de la variante.
+   */
+  saleNature?: 'stock' | 'commande' | null
+  /** Note libre de la ligne (couleur voulue, remarque). Vide = aucune. */
+  lineNote?: string | null
   /**
    * Couleur : famille de teintes (« Beige ») et nuance nommée (« Beige sable »).
    * Une nuance EST la variante : elle porte son prix, son coût, sa nature et sa

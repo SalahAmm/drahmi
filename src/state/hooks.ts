@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 
 import { buildSaleViews, computeMetrics, computeTop, type PeriodMetrics } from '@/domain/metrics'
-import { addDays, previousRange, rangeFor } from '@/domain/dates'
+import { addDays, previousRange, rangeFor, todayKey } from '@/domain/dates'
 import {
   buildStockIndex,
   namedPendingQty,
@@ -10,6 +10,13 @@ import {
   type BedOrder,
   type StockIndex,
 } from '@/domain/stock'
+import {
+  allPendingOrders,
+  buildStockBoard,
+  orphanOrderLinesOf,
+  type StockBoard,
+  type StockLineView,
+} from '@/domain/stock-view'
 import type { Period, StockId } from '@/domain/types'
 import { useAppStore } from '@/state/store'
 import { useLinkedShopStore } from '@/state/linked-shop'
@@ -70,6 +77,76 @@ export function useStockIndex(): StockIndex {
   const linkedStock = useAppStore((state) => state.linkedStock)
 
   return useMemo(() => buildStockIndex(stockMovements, linkedStock), [stockMovements, linkedStock])
+}
+
+/**
+ * The simple stock board (ADR 0013): one visible line per variant — both
+ * reserves combined — plus shop-wide totals. Memoised on the ledger, the
+ * catalogue and nothing else: quantities never wait on sales or the network.
+ */
+export function useStockBoard(): StockBoard {
+  const index = useStockIndex()
+  const variants = useAppStore((state) => state.variants)
+
+  return useMemo(() => buildStockBoard(index, variants), [index, variants])
+}
+
+/**
+ * Pending bed orders of one variant across BOTH reserves and both shops,
+ * joined to their buyer, plus the anonymous baseline and the legacy
+ * unexplained remainder. The card list and the quantity share the board's
+ * line view, so they agree by construction (INV-S1).
+ */
+export function useVariantOrders(variantId: string | null): {
+  orders: BedOrder[]
+  line: StockLineView | null
+  orphanLineIds: string[]
+} {
+  const board = useStockBoard()
+  const index = useStockIndex()
+  const ownMovements = useAppStore((state) => state.stockMovements)
+  const linkedMovements = useAppStore((state) => state.linkedStock)
+  const lines = useAppStore((state) => state.lines)
+  const sales = useAppStore((state) => state.sales)
+  const variants = useAppStore((state) => state.variants)
+  const settings = useAppStore((state) => state.settings)
+  const linkedSnapshot = useLinkedShopStore((state) => state.snapshot)
+
+  return useMemo(() => {
+    if (!variantId) return { orders: [], line: null, orphanLineIds: [] }
+    const line = board.lines.get(variantId) ?? null
+    const orders = allPendingOrders({
+      variantId,
+      ownMovements,
+      linkedMovements,
+      lines,
+      sales,
+      linkedLines: linkedSnapshot?.lines ?? [],
+      linkedSales: linkedSnapshot?.sales ?? [],
+    })
+    const sinceBusinessDate = addDays(todayKey(settings.dayStartHour), -90)
+    const orphanLineIds = orphanOrderLinesOf({
+      index,
+      variants,
+      sales,
+      lines,
+      sinceBusinessDate,
+    })
+      .filter((orphan) => orphan.variantId === variantId)
+      .map((orphan) => orphan.id)
+    return { orders, line, orphanLineIds }
+  }, [
+    board,
+    index,
+    ownMovements,
+    linkedMovements,
+    lines,
+    sales,
+    variants,
+    settings,
+    linkedSnapshot,
+    variantId,
+  ])
 }
 
 /**

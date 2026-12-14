@@ -51,14 +51,12 @@ Une **couleur** regroupe des **nuances** : la couleur dit le groupe (« Beige »
 
 **Si le modèle a déjà du stock compté.** La première couleur **reprend tes tailles existantes** : les quantités déjà comptées restent sur les nuances, rien n'est perdu. L'application l'écrit sous le formulaire : « Vos tailles actuelles gardent leur stock : la première couleur reprend les quantités déjà comptées. » Les couleurs suivantes créent des nuances neuves, affichées **« Non compté »** : c'est normal, elles n'ont jamais été comptées.
 
-**Mode de vente : En stock ou Sur Commande.** Chaque nuance se vend d'une seule façon :
+**Mode de vente : En stock ou Sur Commande.** C'est le **choix par défaut** de la fiche du modèle — pas une prison : à chaque vente, tu peux changer par ligne (voir « Cette vente » dans la feuille de vente).
 
-- **En stock** : tu as la pièce (un matelas acheté d'avance). La vente la **sort** du stock.
+- **En stock** : tu as la pièce (un matelas, ou un lit acheté fini qui attend dans le stock). La vente la **sort** du stock.
 - **Sur Commande** : le client commande, l'atelier fabrique. La vente **ajoute une commande** au stock, et **Marquer livrée** la **sort**.
 
-Dans la fiche du modèle, **Mode de vente** s'applique à toutes les tailles et toutes les nuances en un seul tap. Tu peux ensuite changer une taille ou une nuance toute seule. Deux nuances d'une même taille peuvent avoir deux modes (le beige en stock, le bleu sur commande) ; une même nuance ne peut pas être les deux à la fois.
-
-**Attention :** une fois qu'une nuance a du stock ou des commandes (un comptage, une vente), son mode est **verrouillé** : les boutons sont grisés avec un message. C'est volontaire — le stock ne garde pas la nature des anciens mouvements, et changer de mode transformerait un comptage de matelas en commandes fantômes (ou l'inverse). Pour un nouveau modèle ou une nouvelle taille, le mode se choisit librement.
+Dans la fiche du modèle, **Mode de vente** s'applique à toutes les tailles et toutes les nuances en un seul tap, et tu peux ensuite changer une taille ou une nuance toute seule. Deux nuances d'une même taille peuvent avoir deux défauts (le beige en stock, le bleu sur commande). Et **même si l'article a déjà du stock ou des commandes, tu peux changer le défaut** : les anciens mouvements gardent leur sens, rien n'est réécrit — le nouveau défaut servira juste aux prochaines ventes. La catégorie (Matelas, Lits, Autres, ou la tienne) ne décide jamais à ta place : un lit « en stock » dans la catégorie Lits est un lit comme un autre.
 
 **Vendre un article coloré.**
 
@@ -66,7 +64,7 @@ Dans la fiche du modèle, **Mode de vente** s'applique à toutes les tailles et 
 2. Choisis la **taille**.
 3. Choisis la **couleur**, puis la **nuance** — ces choix n'apparaissent que si le modèle en propose plusieurs.
 4. Lis la ligne en haut de la feuille : elle écrit l'article exact, par exemple `Ligne 2 sur 3 · Taille 160×190 · Beige Sable`. Vérifie-la avant de toucher **VENDU**.
-5. Pour un lit : choisis le stock (**Quel stock ?**) et note le client si tu veux, puis **COMMANDER**.
+5. Pour un lit : choisis le stock (**Quel stock ?**), dis dans **Cette vente** si la pièce vient du stock (**En stock**) ou si elle se fabrique (**Sur commande**), ajoute une **Note** si le client veut une couleur précise, note le client si tu veux, puis **COMMANDER**.
 6. Deux articles du même modèle en deux couleurs : touche **+** en haut, choisis le modèle, puis l'autre nuance. Chaque ligne garde sa taille et sa couleur.
 
 **Compter une nuance.**
@@ -95,24 +93,23 @@ Ton stock vit dans **une seule application** et il a **deux stocks** : **Stock 1
 - les **matelas** (taille « En stock ») : des **pièces** réellement présentes ;
 - les **lits** (taille « Sur Commande ») : des **commandes déjà vendues, pas encore livrées**.
 
+**Le total, d'abord.** L'onglet Stock montre **un seul grand nombre** par article : les deux stocks réunis. Tu ne choisiras plus jamais entre « Stock 1 » et « Stock 2 » sur cet écran — une commande vendue depuis l'autre stock ne peut plus se cacher. Dans la fiche d'un article, les deux stocks sont deux petites lignes : touche celle que tu veux pour les actions.
+
 **Compter (la première fois).**
 
 1. Touche l'onglet **Stock** en bas.
-2. Choisis **Stock 1** (ou **Stock 2**).
-3. Touche un modèle, puis la taille.
-4. Touche **Compter**, tape la quantité réellement présente, puis **Enregistrer le comptage**.
+2. Touche le bouton **« N à compter »** : l'application te présente les matelas jamais comptés **un par un**.
+3. Pour chacun : tape la quantité réellement présente dans le stock indiqué, **Enregistrer le comptage** — ou **Passer** pour revenir plus tard. Le compteur ne fait que descendre, jusqu'à disparaître.
 
-Un article jamais compté affiche **« Non compté »** (un matelas) ou **« En commande »** (un lit) : ce n'est pas zéro, c'est inconnu. Le compteur **« à compter »** ne concerne que les matelas. Pour un lit, le nombre à saisir est le nombre de **commandes déjà vendues et pas encore livrées**. Si le modèle a des couleurs, touche ensuite la **nuance** : chaque nuance a son propre comptage (voir la section 4).
+Un matelas jamais compté affiche un grand **« Non compté »** au lieu d'un faux zéro ; dès qu'un stock est compté, l'article montre le total connu et, s'il manque l'autre stock, la mention « Stock 2 pas encore compté ». Les **lits n'ont plus besoin d'être comptés** : leur nombre est la somme des commandes en attente, toujours affiché. Si le modèle a des couleurs, chaque **nuance** a sa propre ligne (voir la section 4).
 
 **Quand tu vends.**
 
-La feuille de vente affiche **« Quel stock ? »** avec **Stock 1** et **Stock 2**. C'est **toi qui choisis**, à chaque vente ; l'application pré-remplit seulement le dernier stock utilisé sur ton téléphone (Stock 1 au premier lancement), elle ne t'impose jamais rien. Pour un **matelas**, la quantité baisse dans le stock choisi. Pour un **lit**, la commande est **ajoutée** à ce stock en attente de livraison ; tu peux noter le **nom du client** et son téléphone (facultatif : la vente n'est jamais bloquée).
+La feuille de vente affiche **« Quel stock ? »** avec **Stock 1** et **Stock 2**. C'est **toi qui choisis**, à chaque vente ; l'application pré-remplit seulement le dernier stock utilisé sur ton téléphone (Stock 1 au premier lancement), elle ne t'impose jamais rien. Pour un **matelas**, la quantité baisse dans le stock choisi. Pour un **lit**, la commande est **ajoutée** à ce stock en attente de livraison ; note le **nom du client** si tu peux — vide, il s'affiche « Sans nom » et la vente n'est **jamais bloquée**.
 
-**Ajouter et déplacer (matelas).**
+**Ajouter, retirer, déplacer, annuler (matelas).**
 
-- **Ajouter** : une livraison, un retour, un réassort.
-- **Déplacer** : tu passes des pièces de Stock 1 à Stock 2 (ou l'inverse). Il faut que les deux côtés soient comptés.
-- Une erreur ne se supprime pas : touche **Compter** et saisis la bonne quantité.
+Quatre boutons dans la fiche : **Compter** (le nombre exact, c'est aussi comme ça qu'on corrige une erreur), **Ajouter** (une livraison, un retour, un réassort), **Retirer** (une pièce abîmée ou perdue), **Déplacer** (de Stock 1 à Stock 2 ou l'inverse — si un côté n'est pas encore compté, l'application te propose de le compter sur-le-champ). Et sous l'historique, **Annuler la dernière** défait ta dernière action manuelle. Une erreur ne se supprime jamais : elle se corrige par un nouveau comptage ou une annulation, et l'historique le garde en mémoire.
 
 **Rupture (matelas).** Une quantité à zéro (ou en dessous après une vente) affiche **« Rupture »**. L'application **ne bloque jamais une vente** : tu peux toujours vendre, puis recompter. Un lit en commande n'est jamais une rupture.
 
@@ -120,12 +117,12 @@ La feuille de vente affiche **« Quel stock ? »** avec **Stock 1** et **Stock 2
 
 **Les lits : vendus d'abord, livrés ensuite.**
 
-1. À la vente d'un lit, touche **Stock 1** ou **Stock 2** dans « Quel stock ? » et, si tu veux, le **nom du client**.
-2. Le lit apparaît dans ce stock : **« N en commande »**. Touche la taille pour voir les **commandes en attente** avec le nom, le téléphone, la date et l'état — jamais un montant.
-3. Quand tu livres le lit au client, ouvre la vente dans le **Journal** et touche **Marquer livrée** : le lit **disparaît** du stock et de la liste.
+1. À la vente d'un lit, touche **Stock 1** ou **Stock 2** dans « Quel stock ? » et note le **nom du client** si tu peux (vide = « Sans nom », jamais bloqué).
+2. Le lit apparaît dans le stock : **« N en commande »** — toujours un nombre, même sans comptage. Touche la taille : la fiche liste **à qui appartient chaque lit** — nom, téléphone, date, stock, boutique, état — jamais un montant. Tu peux **appeler** le client depuis la carte.
+3. Quand tu livres le lit au client, touche **Marquer livrée** directement sur sa carte dans le Stock — ou dans le **Journal** comme avant : le lit **disparaît** du stock et de la liste, des deux côtés à la fois.
 4. Une vente de lit supprimée par erreur disparaît aussi ; si tu la rétablis, elle revient. Une commande déjà livrée ne revient pas.
 
-**Les lits déjà vendus avant l'application** ne sont pas recalculés : touche la taille et **Compte** combien de commandes sont encore en attente dans chaque stock. Elles s'affichent **« sans nom (comptage initial) »** ; chaque nouvelle vente, elle, porte le nom de son client.
+**Les lits déjà vendus avant l'application** se comptent une fois : touche la taille, **Compter**, et saisis combien de commandes sont encore en attente dans le stock choisi. Elles s'affichent **« sans nom (comptage initial) »** ; chaque nouvelle vente, elle, porte le nom de son client. Si tu comptes **moins** que les commandes déjà nommées, l'application te demande d'abord de livrer celles qui le sont réellement — elle ne peut plus afficher un total qui contredit la liste.
 
 **Le vendeur de la Boutique 2** choisit aussi le stock et peut noter le client, mais **il ne voit aucune quantité** : c'est toi qui tiens le stock.
 

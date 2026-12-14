@@ -31,7 +31,8 @@ import {
   optionSnapshotOf,
   type OptionFields,
 } from '@/domain/options'
-import { cellOf, STOCK_IDS, type StockIndex } from '@/domain/stock'
+import { STOCK_IDS, type StockIndex } from '@/domain/stock'
+import { shelfQtyOf } from '@/domain/stock-view'
 import type {
   CategoryId,
   Emblem,
@@ -68,6 +69,10 @@ interface DraftLine extends OptionFields {
   costDa: number | null
   qty: number
   customName: string
+  /** ADR 0014: nature choisie pour cette ligne (défaut = variante). */
+  nature: 'stock' | 'commande'
+  /** Note libre de la ligne (couleur voulue, remarque). */
+  lineNote: string
 }
 
 const MOTIFS = [
@@ -94,13 +99,15 @@ function roundToThousand(value: number): number {
 function countsForLines(
   index: StockIndex,
   lines: readonly DraftLine[],
+  variantById: ReadonlyMap<string, Variant>,
 ): Record<StockId, number | null> {
   const counts: Record<StockId, number | null> = { stock1: null, stock2: null }
-  if (lines.length === 0) return counts
-  // A shelf holds a variant once, however many lines sell it: two lines of the
-  // same size are two pieces out of the **same** count, never a doubled count.
+  // ADR 0014: only lines sold FROM the shelf count. A shelf holds a variant
+  // once, however many lines sell it.
+  const shelfLines = lines.filter((line) => line.nature === 'stock')
+  if (shelfLines.length === 0) return counts
   const variantIds = new Set<string>()
-  for (const line of lines) {
+  for (const line of shelfLines) {
     if (!line.variantId) return counts
     variantIds.add(line.variantId)
   }
@@ -108,12 +115,17 @@ function countsForLines(
     let total = 0
     let complete = true
     for (const variantId of variantIds) {
-      const cell = cellOf(index, variantId, stockId)
-      if (!cell.counted) {
+      const variant = variantById.get(variantId)
+      if (!variant) {
         complete = false
         break
       }
-      total += cell.qty
+      const shelf = shelfQtyOf(index.movements, variantId, stockId, variant.availability)
+      if (!shelf.counted) {
+        complete = false
+        break
+      }
+      total += shelf.qty
     }
     if (complete) counts[stockId] = total
   }
@@ -233,28 +245,21 @@ export function SaleSheet({
   )
   /** A cart made only of made-to-order beds is a set of pending orders. */
   const onlyOrderLines = useMemo(
-    () =>
-      catalogueLines.length > 0 &&
-      catalogueLines.every(
-        (line) => variantById.get(line.variantId ?? '')?.availability === 'commande',
-      ),
-    [catalogueLines, variantById],
+    () => catalogueLines.length > 0 && catalogueLines.every((line) => line.nature === 'commande'),
+    [catalogueLines],
   )
-  /** At least one bed: the buyer's name and phone belong to this sale. */
+  /** At least one line sold as a pending order: buyer name/phone belong here. */
   const hasOrderLine = useMemo(
-    () =>
-      catalogueLines.some(
-        (line) => variantById.get(line.variantId ?? '')?.availability === 'commande',
-      ),
-    [catalogueLines, variantById],
+    () => catalogueLines.some((line) => line.nature === 'commande'),
+    [catalogueLines],
   )
 
   const stockSourceOptions = useMemo<FilterOption<StockSource>[]>(() => {
     if (catalogueLines.length === 0) return []
-    // A count only makes sense for a pure mattress cart: adding a bed would add
-    // a work queue to a shelf count and read as « Stock 1 : 7 » for 7 orders.
-    // The linked shop's employee never sees a quantity either.
-    const counts = vendeur || hasOrderLine ? null : countsForLines(stockIndex, catalogueLines)
+    // A count only makes sense for lines sold from the shelf (ADR 0014):
+    // shelf lines add shelf pieces, order lines add a work queue — never
+    // mixed into one number. The linked shop's employee never sees a quantity.
+    const counts = vendeur ? null : countsForLines(stockIndex, catalogueLines, variantById)
     const options: FilterOption<StockSource>[] = []
     for (const stockId of STOCK_IDS) {
       const option: FilterOption<StockSource> = {
@@ -266,7 +271,7 @@ export function SaleSheet({
       options.push(option)
     }
     return options
-  }, [vendeur, stockIndex, catalogueLines, hasOrderLine, t])
+  }, [vendeur, stockIndex, catalogueLines, variantById, t])
 
   useEffect(() => {
     if (!open) {
@@ -291,6 +296,8 @@ export function SaleSheet({
         costDa: null,
         qty: 1,
         customName: '',
+        nature: 'stock',
+        lineNote: '',
       }
       setLines([draft])
       setActiveLineKey(draft.key)
@@ -399,6 +406,9 @@ export function SaleSheet({
                 ...options,
                 catalogUnitDa: variant.sellPriceDa,
                 costDa: variant.costPriceDa,
+                // ADR 0014: changer de taille/nuance réinitialise la nature au
+                // défaut de la nouvelle variante (la note, elle, reste).
+                nature: variant.availability,
               }
             : line,
         ),
@@ -617,6 +627,9 @@ export function SaleSheet({
         qty: line.qty,
         categoryId: line.categoryId,
         stockId: stockIdForLine,
+        // ADR 0014: nature choisie au comptoir + note libre de la ligne.
+        ...(line.variantId ? { saleNature: line.nature } : {}),
+        ...(line.variantId && line.lineNote.trim() ? { lineNote: line.lineNote.trim() } : {}),
         // The ticket keeps the shade it was sold in: the five snapshots are
         // copied, never rebuilt by hand (`{}` for a colourless line, so its
         // historical cloud payload does not change).
@@ -895,6 +908,53 @@ export function SaleSheet({
                 value={stockSource}
                 onChange={chooseStockSource}
               />
+            </div>
+          )}
+
+          {/* ADR 0014: nature chosen per sale, per line — from the shelf or
+              made to order. The variant only preselected it. The note rides
+              with the line (colour wanted…) onto the stock card and ticket. */}
+          {catalogueLines.length > 0 && activeLine?.variantId && (
+            <div className="flex flex-col gap-2.5">
+              <div className="flex flex-col gap-1.5">
+                <SectionLabel>{t('sheet.natureLabel')}</SectionLabel>
+                <FilterTabs
+                  layoutId="sale-nature"
+                  options={[
+                    { value: 'stock', label: t('sheet.natureStock') },
+                    { value: 'commande', label: t('sheet.natureOrder') },
+                  ]}
+                  value={activeLine.nature}
+                  onChange={(next) =>
+                    setLines((current) =>
+                      current.map((line) =>
+                        line.key === activeLine.key
+                          ? { ...line, nature: next as 'stock' | 'commande' }
+                          : line,
+                      ),
+                    )
+                  }
+                />
+              </div>
+              <label className="flex flex-col gap-1">
+                <span className="text-[0.625rem] font-semibold text-muted-foreground">
+                  {t('sheet.lineNote')}
+                </span>
+                <input
+                  value={activeLine.lineNote}
+                  placeholder={t('sheet.lineNotePlaceholder')}
+                  onChange={(event) =>
+                    setLines((current) =>
+                      current.map((line) =>
+                        line.key === activeLine.key
+                          ? { ...line, lineNote: event.target.value }
+                          : line,
+                      ),
+                    )
+                  }
+                  className="h-11 rounded-xl bg-secondary px-3 text-body outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                />
+              </label>
             </div>
           )}
 
@@ -1288,6 +1348,7 @@ export function SaleSheet({
                 clientPhone={clientPhone}
                 onClientName={setClientName}
                 onClientPhone={setClientPhone}
+                isBed={hasOrderLine}
               />
             )}
           </div>
@@ -1415,21 +1476,30 @@ function BuyerFields({
   clientPhone,
   onClientName,
   onClientPhone,
+  isBed = false,
 }: {
   clientName: string
   clientPhone: string
   onClientName: (value: string) => void
   onClientPhone: (value: string) => void
+  /**
+   * ADR 0013: for a bed the name is prompted with the default « Sans nom » —
+   * shown as the placeholder, stored as null, never blocking the sale. The
+   * "optional" suffix is dropped for a bed: it is expected, not extra.
+   */
+  isBed?: boolean
 }) {
   const { t } = useI18n()
   return (
     <div className="grid grid-cols-2 gap-2">
       <label className="flex flex-col gap-1">
         <span className="text-[0.625rem] font-semibold text-muted-foreground">
-          {t('sheet.clientName')} · {t('common.optional')}
+          {t('sheet.clientName')}
+          {isBed ? '' : ` · ${t('common.optional')}`}
         </span>
         <input
           value={clientName}
+          placeholder={t('stock.orderNoName')}
           onChange={(event) => onClientName(event.target.value)}
           className="h-11 rounded-xl bg-secondary px-3 text-body outline-none focus-visible:ring-2 focus-visible:ring-ring"
         />
@@ -1474,6 +1544,8 @@ function draftFromVariant(
     costDa: variant.costPriceDa,
     qty: 1,
     customName: '',
+    nature: variant.availability,
+    lineNote: '',
   }
 }
 

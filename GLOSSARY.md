@@ -32,7 +32,7 @@ La nature d'une variante vendue comme une pièce physique déjà achetée : la v
 Une vente d'un article fabriqué par l'atelier après la commande du client. Son **Prix d'achat** peut n'être connu qu'à la livraison de l'atelier. Une taille **Sur Commande** est une **Commande en attente** : elle **entre** dans le stock choisi à la vente, y reste tant que la commande n'est pas livrée, et en **sort** quand la vente est marquée **Livrée**. Ce n'est jamais une pièce physique en rayon : le comptage initial d'une taille Sur Commande compte les commandes déjà vendues, pas des lits sur une étagère. C'est l'autre **Mode de vente** possible.
 
 **Mode de vente** :
-La nature d'une variante : **En stock** ou **Sur Commande**. Elle se règle pour tout un modèle en une fois dans la fiche produit, puis reste modifiable taille par taille et nuance par nuance. Deux nuances d'une même taille peuvent avoir deux modes ; une même nuance d'une même taille ne peut pas être les deux à la fois. La nature d'une **Vente** est décidée par la **Taille** ou la **Nuance** vendue, pas par un réglage de la journée.
+Le défaut de la variante : **En stock** ou **Sur Commande**, réglé pour tout un modèle en une fois dans la fiche produit, puis modifiable taille par taille et nuance par nuance. Depuis l'ADR 0014, ce n'est plus qu'une **présélection** : la nature réelle d'une vente est la **Nature de la vente**, choisie ligne par ligne au comptoir. Deux nuances d'une même taille peuvent avoir deux défauts différents, et la même variante peut être vendue des deux façons — le Stock affiche alors ses deux compteurs. Changer le défaut ne réinterprète jamais les mouvements passés.
 
 **Commande en attente** :
 Un lit **Sur Commande** vendu et pas encore livré. Il est visible dans le **Stock** sous sa taille — et sous sa **Nuance** quand le modèle a des couleurs — avec l'acheteur (nom, téléphone, date, état, livraison, note — jamais de montant). Sa quantité entre à la vente (`commande`, positive) et sort à la livraison (impact désactivé `delivered`). Les commandes vendues avant l'application sont un nombre sans nom, affiché « sans nom (comptage initial) ».
@@ -115,6 +115,21 @@ Une quantité de pièces **En stock** à zéro ou en dessous après comptage. El
 
 **Transfert** :
 Le déplacement de pièces d'un stock vers l'autre, sans vente ni dépense. Il exige que les deux stocks de l'article soient comptés.
+
+**Retrait de stock** :
+La sortie manuelle de pièces d'une étagère comptée (casse, perte, retour fournisseur), en un tap dans la fiche de l'article. C'est une réception négative dans le registre — aucun nouveau type de mouvement. Un retrait ne concerne que les articles **En stock** comptés ; un lit en attente se retire par la **Livraison**, jamais par un retrait.
+
+**Carte de commande** :
+La fiche visible d'une **Commande en attente** dans le Stock (ADR 0013) : acheteur (nom — « Sans nom » quand il n'a pas été saisi —, téléphone, date), réserve, boutique, état, et les actions **Appeler** / **Marquer livrée**. Le nombre affiché d'un lit est toujours la somme de ses cartes plus la quantité anonyme : les deux ne peuvent pas se contredire.
+
+**Nature de la vente** :
+Le choix fait **à chaque ligne de vente** au comptoir (ADR 0014) : **En stock** — la pièce part du stock choisi ; **Sur Commande** — la commande entre en attente. La nature portée par la variante (le **Mode de vente** du catalogue) n'est plus que le défaut présélectionné : un lit acheté fini se vend « En stock », le même modèle fabriqué par l'atelier se vend « Sur Commande », dans les deux boutiques. Changer le défaut au catalogue ne réinterprète aucun mouvement passé.
+
+**Note de ligne** :
+La remarque libre saisie pour une ligne de vente au comptoir (couleur voulue par le client, pieds en bois…) : elle s'affiche sur la **Carte de commande** du Stock et sur le ticket. Une note par ligne, pas par vente. Elle ne bloque jamais la vente.
+
+**Premier comptage** :
+Le parcours guidé qui compte, une cellule à la fois, les articles **En stock** jamais comptés, depuis le bouton « N à compter » de l'accueil Stock. Il remplace le compteur permanent par cellule : il décroît jusqu'à disparaître. Les lits n'y figurent jamais — leur quantité est le carnet de commandes, connu sans comptage.
 
 ## Termes évités
 
