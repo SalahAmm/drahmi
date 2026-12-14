@@ -104,7 +104,7 @@ describe('i18n', () => {
     expect(translate('ar', 'stock.ordersTitle')).toBe('طلبات قيد الانتظار')
     expect(translate('fr', 'stock.orderNoName')).toBe('Sans nom')
     expect(translate('fr', 'stock.orderBaseline', { n: '2' })).toBe('2 sans nom (comptage initial)')
-    expect(translate('ar', 'stock.orderBaseline', { n: '2' })).toBe('2 بدون اسم (جرد أولي)')
+    expect(translate('ar', 'stock.orderBaseline', { n: '2' })).toBe('2 بدون اسم (عدّ أولي)')
     expect(translate('fr', 'stock.orderSheetHint')).toBe(
       'Commandes déjà vendues, pas encore livrées',
     )
@@ -125,7 +125,7 @@ describe('i18n', () => {
     expect(translate('ar', 'stock.pieceOne')).toBe('قطعة')
     // Sentences that embed a count really interpolate it.
     expect(translate('fr', 'stock.toCount', { n: '3' })).toBe('3 à compter')
-    expect(translate('ar', 'stock.toCount', { n: '3' })).toBe('3 بحاجة إلى جرد')
+    expect(translate('ar', 'stock.toCount', { n: '3' })).toBe('3 بحاجة إلى عدّ')
     expect(translate('fr', 'sell.inStock', { n: 3 })).toBe('3 en stock')
     expect(translate('ar', 'sell.inStock', { n: 3 })).toBe('3 في المخزون')
     expect(translate('fr', 'sell.inStockOne')).toBe('En stock')
