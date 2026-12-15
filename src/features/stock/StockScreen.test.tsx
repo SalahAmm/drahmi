@@ -264,7 +264,7 @@ function ordersChip(): HTMLElement {
   const bar = document.querySelector<HTMLElement>('[data-stock-sticky-bar]')
   if (!bar) throw new Error('Sticky bar not rendered')
   const chip = within(bar).queryByRole('button', {
-    name: new RegExp(fr('stock.onOrderSection')),
+    name: new RegExp(fr('stock.pendingOrders')),
   })
   if (!chip) throw new Error('Orders chip not rendered')
   return chip
@@ -308,7 +308,7 @@ async function openPill(
       ?.querySelector<HTMLElement>(`[data-stock-pill="${scope}"]`) ?? null
   let pill = find()
   if (!pill) {
-    // Inactive products are hidden until searched: type the size name.
+    // No pill on screen yet: fall back to searching the size name.
     await user.type(screen.getByPlaceholderText(fr('stock.searchPlaceholder')), sizeLabel)
     pill = find()
   }
@@ -379,13 +379,14 @@ describe('StockScreen reserves', () => {
     )
   })
 
-  it('hides a fully inactive model until searched, made-to-order included', async () => {
+  it('shows a fully inactive model without searching, made-to-order included (ADR 0018)', async () => {
     const user = userEvent.setup()
     renderStock()
 
-    // Lit Niva has nothing counted and no order in Stock 1: hidden from the
-    // main list, found again by its name with an À compter pill.
-    expect(document.querySelector(`[data-stock-row="${PRODUCT_LITS.id}"]`)).toBeNull()
+    // Lit Niva has nothing counted and no order in Stock 1: listed anyway,
+    // with an À compter pill — no search needed to reveal it in order to count.
+    expect(document.querySelector(`[data-stock-row="${PRODUCT_LITS.id}"]`)).not.toBeNull()
+    expect(chipQuantity(PRODUCT_LITS.id, '160×200')).toBe('uncounted')
     await user.type(screen.getByPlaceholderText(fr('stock.searchPlaceholder')), 'Niva')
     expect(chipQuantity(PRODUCT_LITS.id, '160×200')).toBe('uncounted')
     // Orders mode with no orders says so plainly.
@@ -542,11 +543,15 @@ describe('StockScreen filters and empty state', () => {
     expect(document.querySelector(`[data-stock-row="${PRODUCT_AUTRE.id}"]`)).not.toBeNull()
   })
 
-  it('explains that nothing is counted yet, and offers the first count', async () => {
+  it('lists every product à compter when nothing is counted yet, first count offered (ADR 0018)', async () => {
     resetStores([])
     const { rerender } = renderStock()
 
-    expect(screen.getByText(fr('stock.nothingCountedHere'))).toBeInTheDocument()
+    // No movements at all: the whole catalogue is listed, uncounted — no
+    // empty state, no search needed to reveal a product.
+    expect(screen.queryByText(fr('stock.nothingCountedHere'))).not.toBeInTheDocument()
+    expect(document.querySelector(`[data-stock-row="${PRODUCT_MATELAS.id}"]`)).not.toBeNull()
+    expect(chipQuantity(PRODUCT_MATELAS.id, '90×190')).toBe('uncounted')
     expect(document.querySelector('[data-stock-first-count]')).not.toBeNull()
     expect(plain(document.querySelector('[data-stock-first-count]')?.textContent ?? '')).toContain(
       '(7)',
@@ -1026,7 +1031,7 @@ describe('StockScreen Arabic rendering', () => {
     expect(screen.getByRole('button', { name: ar('stock.tab1') })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: ar('stock.tab2') })).toBeInTheDocument()
     const stickyBar = document.querySelector('[data-stock-sticky-bar]') as HTMLElement
-    expect(within(stickyBar).getByText(ar('stock.onOrderSection'))).toBeInTheDocument()
+    expect(within(stickyBar).getByText(ar('stock.pendingOrders'))).toBeInTheDocument()
     // Same quantities as in French: Matelas 160 shelf pill counts 3 in Stock 1.
     expect(chipQuantity(PRODUCT_MATELAS.id, '160×190')).toBe('3')
     // No French stock vocabulary leaks into the Arabic interface.

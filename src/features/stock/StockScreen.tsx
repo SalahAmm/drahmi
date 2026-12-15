@@ -193,8 +193,8 @@ export function StockScreen() {
       }
       if (searching) return rows.filter((row) => matchesSearch(product, row))
       if (mode === 'orders') return rows.filter((row) => row.entry.orderQty > 0)
-      const hasActive = rows.some((row) => row.entry.shelfCounted || row.entry.orderQty > 0)
-      if (!hasActive) return []
+      // ADR 0018: every catalogue product is listed (counted or À compter) so the
+      // shopkeeper never has to search just to reveal a product in order to count it.
       if (mode !== 'all' && product.family !== mode) return []
       return rows
     },
@@ -333,7 +333,7 @@ export function StockScreen() {
     })),
     {
       value: 'orders',
-      label: t('stock.onOrderSection'),
+      label: t('stock.pendingOrders'),
       count: sections.onOrderTotal,
     },
   ]

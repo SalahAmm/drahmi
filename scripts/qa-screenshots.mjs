@@ -236,11 +236,14 @@ async function runPass(browser, options) {
     await shot(page, `20-stock-${width}`)
     await measure(page, `stock-${width}`)
     if (!demo) {
-      // A device that never counted (ADR 0015): the En stock section says so
-      // plainly — never a grid of invented zeros.
-      const empty = page.getByText('Rien compté ici pour l’instant').first()
-      results.push({ label: 'stock-empty-visible', height: (await empty.count()) > 0 ? 1 : 0 })
-      await shot(page, '20d-stock-empty')
+      // A device that never counted (ADR 0018): the whole catalogue is listed
+      // as À compter (never invented zeros) and the first-count button offers
+      // the guided walk — no search needed to reveal a product.
+      const firstCount = page.locator('[data-stock-first-count]')
+      const aCompter = page.locator('[data-stock-pill="shelf"]', { hasText: 'compter' }).first()
+      const visible = (await firstCount.count()) > 0 && (await aCompter.count()) > 0 ? 1 : 0
+      results.push({ label: 'stock-first-count-visible', height: visible })
+      await shot(page, '20d-stock-first-count')
       await page.evaluate(() => window.scrollTo(0, 0))
     }
   }
@@ -584,8 +587,8 @@ async function main() {
     await runPass(browser, { width: 390, height: 844, theme: 'dark', canonical: true })
     await runPass(browser, { width: 375, height: 812, theme: 'light', canonical: false })
     await runPass(browser, { width: 430, height: 932, theme: 'light', canonical: false })
-    // A device that never ran an inventory: the Stock screen must show its
-    // empty state, not a catalogue of invented zeros.
+    // A device that never ran an inventory: the Stock screen must list the
+    // whole catalogue as À compter (never invented zeros), first count offered.
     await runPass(browser, {
       width: 390,
       height: 844,
@@ -601,7 +604,7 @@ async function main() {
         row.overflowX > 0 ||
         row.clippedHeadings > 0 ||
         (row.label === 'vendu-button' && row.height < 56) ||
-        (row.label === 'stock-empty-visible' && row.height < 1) ||
+        (row.label === 'stock-first-count-visible' && row.height < 1) ||
         (String(row.label).startsWith('pdf-') &&
           (row.bytes < 20_000 ||
             row.header !== '%PDF-' ||

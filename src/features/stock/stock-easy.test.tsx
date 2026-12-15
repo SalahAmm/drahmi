@@ -319,7 +319,7 @@ describe('Stock navigation — product first (ADR 0016)', () => {
     expect(document.querySelector(`[data-stock-row="${MATELAS.id}"]`)).not.toBeNull()
   })
 
-  it('Stock 2: numbers change, inactive mattress hidden until searched', async () => {
+  it('Stock 2: numbers change, inactive mattress still listed (ADR 0018)', async () => {
     const user = userEvent.setup()
     renderStock()
 
@@ -330,9 +330,12 @@ describe('Stock navigation — product first (ADR 0016)', () => {
     // Neva in Stock 2: shelf never counted, 2 orders.
     expect(pill(LIT.id, '180×200', 'shelf').getAttribute('data-stock-quantity')).toBe('uncounted')
     expect(pill(LIT.id, '180×200', 'orders').getAttribute('data-stock-quantity')).toBe('2')
-    // Mattress has nothing active in Stock 2: hidden in the main list…
-    expect(document.querySelector(`[data-stock-row="${MATELAS.id}"]`)).toBeNull()
-    // …but one search brings its À compter row back.
+    // Mattress has nothing active in Stock 2: still listed, À compter (ADR 0018)…
+    expect(document.querySelector(`[data-stock-row="${MATELAS.id}"]`)).not.toBeNull()
+    expect(pill(MATELAS.id, '160×190', 'shelf').getAttribute('data-stock-quantity')).toBe(
+      'uncounted',
+    )
+    // …and search still narrows to it the same way.
     await user.type(screen.getByPlaceholderText(fr('stock.searchPlaceholder')), 'Matelas')
     expect(pill(MATELAS.id, '160×190', 'shelf').getAttribute('data-stock-quantity')).toBe(
       'uncounted',
@@ -345,7 +348,7 @@ describe('Stock navigation — product first (ADR 0016)', () => {
     expect(screen.getByRole('button', { name: /مراتب/ })).toBeInTheDocument()
     const stickyBar = document.querySelector('[data-stock-sticky-bar]') as HTMLElement
     expect(
-      within(stickyBar).getByRole('button', { name: new RegExp(ar('stock.onOrderSection')) }),
+      within(stickyBar).getByRole('button', { name: new RegExp(ar('stock.pendingOrders')) }),
     ).toBeInTheDocument()
     expect(plain(pill(LIT.id, '180×200', 'orders').textContent ?? '')).toContain(
       ar('stock.onOrderSection'),
