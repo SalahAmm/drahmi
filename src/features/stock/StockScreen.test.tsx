@@ -27,7 +27,7 @@ import { StockScreen } from './StockScreen'
  * The Stock screen is where the owner reads the two reserves. Quantities are
  * not money, but a wrong number here makes him recount a shelf or, worse, think
  * a size is unavailable. The tests read the QA hooks the screen exposes
- * (`data-stock-tab`, `data-stock-row`, `data-stock-quantity`, `data-stock-empty`)
+ * (`data-stock-tab`, `data-stock-row`, `data-stock-section`, `data-stock-quantity`)
  * rather than DOM classes, and they drive the item sheet to its exact store
  * payloads.
  */
@@ -259,25 +259,61 @@ function stockRow(productId: string): HTMLElement {
   return row
 }
 
-/** The reserve summary is the screen's only `section`. */
-function summaryCard(): HTMLElement {
-  const card = document.querySelector<HTMLElement>('section')
-  if (!card) throw new Error('Summary card not rendered')
-  return card
+/** The sticky "Sur commande" mode chip (its badge counts the orders). */
+function ordersChip(): HTMLElement {
+  const bar = document.querySelector<HTMLElement>('[data-stock-sticky-bar]')
+  if (!bar) throw new Error('Sticky bar not rendered')
+  const chip = within(bar).queryByRole('button', {
+    name: new RegExp(fr('stock.onOrderSection')),
+  })
+  if (!chip) throw new Error('Orders chip not rendered')
+  return chip
 }
 
-/** The quantities rendered by a model card, in catalogue order. */
+/** Shelf-pill quantities of a model card, catalogue order. */
 function rowQuantities(productId: string): (string | null)[] {
-  return Array.from(stockRow(productId).querySelectorAll('[data-stock-quantity]')).map((element) =>
-    element.getAttribute('data-stock-quantity'),
+  return Array.from(stockRow(productId).querySelectorAll('[data-stock-pill="shelf"]')).map(
+    (element) => element.getAttribute('data-stock-quantity'),
   )
 }
 
-/** The `data-stock-quantity` of the chip whose size label matches. */
-function chipQuantity(productId: string, sizeLabel: string): string | null {
-  const chips = Array.from(stockRow(productId).querySelectorAll('[data-stock-quantity]'))
-  const chip = chips.find((element) => plain(element.textContent ?? '').includes(sizeLabel))
-  return chip?.getAttribute('data-stock-quantity') ?? null
+function variantRowOf(productId: string, sizeLabel: string): HTMLElement {
+  const row = Array.from(
+    stockRow(productId).querySelectorAll<HTMLElement>('[data-stock-variant-row]'),
+  ).find((el) => plain(el.textContent ?? '').includes(sizeLabel))
+  if (!row) throw new Error(`Variant row ${sizeLabel} not in ${productId}`)
+  return row
+}
+
+/** The `data-stock-quantity` of one pill ('shelf' by default) on a size row. */
+function chipQuantity(
+  productId: string,
+  sizeLabel: string,
+  scope: 'shelf' | 'orders' = 'shelf',
+): string | null {
+  const pill = variantRowOf(productId, sizeLabel).querySelector(`[data-stock-pill="${scope}"]`)
+  return pill?.getAttribute('data-stock-quantity') ?? null
+}
+
+/** The pill of one size row ('shelf' | 'orders'), searching first if hidden. */
+async function openPill(
+  user: User,
+  productId: string,
+  sizeLabel: string,
+  scope: 'shelf' | 'orders',
+): Promise<void> {
+  const find = () =>
+    Array.from(stockRow(productId).querySelectorAll<HTMLElement>('[data-stock-variant-row]'))
+      .find((el) => plain(el.textContent ?? '').includes(sizeLabel))
+      ?.querySelector<HTMLElement>(`[data-stock-pill="${scope}"]`) ?? null
+  let pill = find()
+  if (!pill) {
+    // Inactive products are hidden until searched: type the size name.
+    await user.type(screen.getByPlaceholderText(fr('stock.searchPlaceholder')), sizeLabel)
+    pill = find()
+  }
+  if (!pill) throw new Error(`${scope} pill not found on ${sizeLabel}`)
+  await user.click(pill)
 }
 
 type User = ReturnType<typeof userEvent.setup>
@@ -292,6 +328,7 @@ async function pressKey(user: User, key: string): Promise<void> {
 beforeEach(() => {
   toastAdd.mockClear()
   sequence = 0
+  localStorage.clear()
   resetStores()
 })
 
@@ -303,97 +340,78 @@ afterEach(() => {
 })
 
 describe('StockScreen reserves', () => {
-  it('shows both reserves combined in one total per size (ADR 0013)', () => {
+  it('shows ONE reserve at a time, product first (ADR 0016)', async () => {
+    const user = userEvent.setup()
     renderStock()
 
-    expect(document.querySelector('[data-stock-tab]')?.getAttribute('data-stock-tab')).toBe('total')
-    // a: Stock1 counted 3 (Stock2 unknown) → 3; b: Stock2 counted 2 → 2;
-    // the made-to-order 200×200 always shows its order number (0 here);
-    // zero: counted 0 in Stock1 → 0; both: 4 + 3 = 7 across the reserves.
-    expect(rowQuantities(PRODUCT_MATELAS.id)).toEqual(['3', '2', '0', '0', '7'])
-    // No per-reserve tabs remain on the home screen.
-    expect(screen.queryByRole('button', { name: fr('stock.tab1') })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: fr('stock.tab2') })).not.toBeInTheDocument()
+    expect(document.querySelector('[data-stock-tab]')?.getAttribute('data-stock-tab')).toBe(
+      'stock1',
+    )
+    // Stock 1 shelf pills, catalogue order: a=3, b/order uncounted, zero=0, both=4.
+    expect(rowQuantities(PRODUCT_MATELAS.id)).toEqual(['3', 'uncounted', 'uncounted', '0', '4'])
+    expect(rowQuantities(PRODUCT_AUTRE.id)).toEqual(['2'])
+    // No orders in this ledger: the orders chip carries no badge.
+    expect(plain(ordersChip().textContent ?? '')).not.toContain('0')
+
+    await user.click(screen.getByRole('button', { name: fr('stock.tab2') }))
+    expect(document.querySelector('[data-stock-tab]')?.getAttribute('data-stock-tab')).toBe(
+      'stock2',
+    )
+    // Stock 2: b=2 and both=3 counted; the rest uncounted — no blending.
+    expect(rowQuantities(PRODUCT_MATELAS.id)).toEqual([
+      'uncounted',
+      '2',
+      'uncounted',
+      'uncounted',
+      '3',
+    ])
   })
 
-  it('sums the counted pieces of BOTH reserves in the hero number', () => {
+  it('labels a counted zero « Rupture » on its shelf pill', () => {
     renderStock()
 
-    // Counted pieces: Stock1 3+0+4+2 (autre) and Stock2 2+3 = 14.
-    expect(within(summaryCard()).getByText('14')).toBeInTheDocument()
-    expect(within(summaryCard()).getByText(fr('stock.pieces'))).toBeInTheDocument()
-    // Shelf cells: 5 stock variants × 2 reserves = 10, of which 6 counted.
-    expect(
-      within(summaryCard()).getByText(
-        textIs(fr('stock.progress', { done: quantity(6), total: quantity(10) })),
-      ),
-    ).toBeInTheDocument()
-    expect(
-      within(summaryCard()).getByText(textIs(fr('stock.toCount', { n: quantity(4) }))),
-    ).toBeInTheDocument()
+    const row = variantRowOf(PRODUCT_MATELAS.id, '90×190')
+    expect(within(row).getByText(new RegExp(fr('stock.rupture')))).toBeInTheDocument()
+    // b is counted only in Stock 2: its row stays À compter here, no rupture.
+    expect(chipQuantity(PRODUCT_MATELAS.id, '180×200')).toBe('uncounted')
+    expect(plain(variantRowOf(PRODUCT_MATELAS.id, '180×200').textContent ?? '')).not.toContain(
+      fr('stock.rupture'),
+    )
   })
 
-  it('labels a counted zero « Rupture » and marks the unknown reserve with « ? »', () => {
+  it('hides a fully inactive model until searched, made-to-order included', async () => {
+    const user = userEvent.setup()
     renderStock()
 
-    const row = stockRow(PRODUCT_MATELAS.id)
-    expect(within(row).getAllByText(fr('stock.rupture')).length).toBeGreaterThanOrEqual(1)
-    // A partially counted size shows its per-reserve micro-line instead of a
-    // bare "not counted" word on the chip.
-    expect(plain(row.textContent ?? '')).toContain('?')
+    // Lit Niva has nothing counted and no order in Stock 1: hidden from the
+    // main list, found again by its name with an À compter pill.
+    expect(document.querySelector(`[data-stock-row="${PRODUCT_LITS.id}"]`)).toBeNull()
+    await user.type(screen.getByPlaceholderText(fr('stock.searchPlaceholder')), 'Niva')
+    expect(chipQuantity(PRODUCT_LITS.id, '160×200')).toBe('uncounted')
+    // Orders mode with no orders says so plainly.
+    await user.clear(screen.getByPlaceholderText(fr('stock.searchPlaceholder')))
+    await user.click(ordersChip())
+    expect(screen.getByText(fr('stock.noOrdersHere'))).toBeInTheDocument()
   })
 
-  it('lists every catalogue size, and a made-to-order one shows its order number', () => {
-    renderStock()
-
-    const row = stockRow(PRODUCT_MATELAS.id)
-    // The availability label is a sales mode, not a stock gate: all five sizes
-    // are listed, and a bed always shows a number (0 orders here, ADR 0013).
-    expect(row.querySelectorAll('[data-stock-quantity]')).toHaveLength(5)
-    expect(plain(row.textContent ?? '')).toContain('200×200')
-    expect(
-      within(row).getByText(textIs(fr('stock.onOrder', { n: quantity(0) }))),
-    ).toBeInTheDocument()
-    // A bed is never labelled like a sale mode on the stock screen.
-    expect(within(row).queryByText(fr('sell.surCommande'))).not.toBeInTheDocument()
-    // A model whose only size is made-to-order now gets a card too.
-    expect(document.querySelector(`[data-stock-row="${PRODUCT_LITS.id}"]`)).not.toBeNull()
-  })
-
-  it('shows a counted bed as pending orders, never in the physical pieces hero', () => {
+  it('shows a counted bed orders pill, never a shelf rupture', () => {
     // The operator counted a bed that normally has to be ordered: it is a queue
     // of orders, not a mattress on a shelf.
     resetStores([...ledger(), movement({ variantId: V_LITS.id, stockId: 'stock1', deltaQty: 2 })])
     renderStock()
 
-    const bedRow = stockRow(PRODUCT_LITS.id)
-    expect(bedRow.querySelector('[data-stock-quantity]')?.getAttribute('data-stock-quantity')).toBe(
-      '2',
-    )
+    expect(chipQuantity(PRODUCT_LITS.id, '160×200', 'orders')).toBe('2')
+    expect(chipQuantity(PRODUCT_LITS.id, '160×200', 'shelf')).toBe('uncounted')
+    // The orders chip badge carries the pending total.
+    expect(plain(ordersChip().textContent ?? '')).toContain('2')
     expect(
-      within(bedRow).getByText(textIs(fr('stock.onOrder', { n: quantity(2) }))),
-    ).toBeInTheDocument()
-    // Hero: physical pieces of BOTH reserves, 14. The bed's 2 must never add up.
-    expect(within(summaryCard()).getByText('14')).toBeInTheDocument()
-    expect(within(summaryCard()).queryByText('16')).not.toBeInTheDocument()
-    // The pending total is its own neutral pill.
-    expect(
-      within(summaryCard()).getByText(textIs(fr('stock.onOrderTotal', { n: quantity(2) }))),
-    ).toBeInTheDocument()
-    // « À compter » stays on the shelf assortment: 10 cells, 6 counted, 4 missing.
-    expect(
-      within(summaryCard()).getByText(textIs(fr('stock.toCount', { n: quantity(4) }))),
-    ).toBeInTheDocument()
-    expect(
-      within(summaryCard()).getByText(
-        textIs(fr('stock.progress', { done: quantity(6), total: quantity(10) })),
-      ),
-    ).toBeInTheDocument()
+      within(stockRow(PRODUCT_LITS.id)).queryByText(fr('stock.rupture')),
+    ).not.toBeInTheDocument()
   })
 
-  it('never labels a bed « Rupture » and keeps the hero on physical pieces', () => {
-    // One stock size counted, plus two counted beds: one with an order, one at
-    // zero. The empty state closes, but the beds are a queue, not a shelf.
+  it('never labels a bed « Rupture »: a zero-order bed shows À compter', () => {
+    // One stock size counted, plus two beds counted as order queues: one with
+    // orders, one at zero. The zero bed has no order pill — it is not a rupture.
     resetStores([
       movement({ variantId: V_A.id, stockId: 'stock1', deltaQty: 3 }),
       movement({ variantId: V_LITS.id, stockId: 'stock1', deltaQty: 2 }),
@@ -401,27 +419,12 @@ describe('StockScreen reserves', () => {
     ])
     renderStock()
 
-    expect(document.querySelector('[data-stock-empty]')).toBeNull()
-    expect(rowQuantities(PRODUCT_LITS.id)).toEqual(['2'])
-    // A counted bed at zero reads « 0 en commande », never a rupture, never a
-    // negative number.
-    const zeroChip = stockRow(PRODUCT_MATELAS.id).querySelector('[data-stock-quantity="0"]')
-    if (!zeroChip) throw new Error('Zero-counted bed chip missing')
-    expect(plain(zeroChip.textContent ?? '')).toContain(
-      plain(fr('stock.onOrder', { n: quantity(0) })),
-    )
+    expect(chipQuantity(PRODUCT_LITS.id, '160×200', 'orders')).toBe('2')
+    expect(chipQuantity(PRODUCT_MATELAS.id, '200×200')).toBe('uncounted')
+    expect(chipQuantity(PRODUCT_MATELAS.id, '200×200', 'orders')).toBeNull()
     expect(
-      within(stockRow(PRODUCT_LITS.id)).queryByText(fr('stock.rupture')),
+      within(variantRowOf(PRODUCT_MATELAS.id, '200×200')).queryByText(fr('stock.rupture')),
     ).not.toBeInTheDocument()
-    // Hero counts the shelves only: 3 physical pieces, not 3 + 2 + 0.
-    expect(within(summaryCard()).getByText('3')).toBeInTheDocument()
-    expect(within(summaryCard()).queryByText('5')).not.toBeInTheDocument()
-  })
-
-  it('shows the combined counted pieces in the hero (no reserve tabs)', () => {
-    renderStock()
-
-    expect(within(summaryCard()).getByText('14')).toBeInTheDocument()
   })
 
   it('lowers a bed cell when a pre-count order is delivered', () => {
@@ -448,7 +451,7 @@ describe('StockScreen reserves', () => {
     resetStores([baseline, order], [BED_SALE], [bedLine()])
     const { rerender } = renderStock()
 
-    expect(chipQuantity(PRODUCT_MATELAS.id, '200×200')).toBe('2')
+    expect(chipQuantity(PRODUCT_MATELAS.id, '200×200', 'orders')).toBe('2')
 
     // The employee delivered the order: only `active` flips on the same row.
     resetStores(
@@ -462,90 +465,92 @@ describe('StockScreen reserves', () => {
       </I18nProvider>,
     )
 
-    expect(chipQuantity(PRODUCT_MATELAS.id, '200×200')).toBe('1')
+    expect(chipQuantity(PRODUCT_MATELAS.id, '200×200', 'orders')).toBe('1')
   })
 
-  it('never renders a negative pending quantity', () => {
+  it('never renders a negative pending quantity', async () => {
     // A v1 legacy `vente` row on a size that became a bed: it cannot subtract
-    // from a work queue, so the cell stays at its counted zero.
+    // from a work queue. With no order left, the row shows À compter only.
+    const user = userEvent.setup()
     resetStores([
       movement({ variantId: V_ORDER.id, stockId: 'stock1', kind: 'inventaire', deltaQty: 0 }),
       movement({ variantId: V_ORDER.id, stockId: 'stock1', deltaQty: -1, kind: 'vente' }),
     ])
     renderStock()
+    await user.type(screen.getByPlaceholderText(fr('stock.searchPlaceholder')), '200')
 
-    expect(chipQuantity(PRODUCT_MATELAS.id, '200×200')).toBe('0')
-    const row = plain(stockRow(PRODUCT_MATELAS.id).textContent ?? '')
-    expect(row).not.toContain('−1')
-    expect(row).not.toContain('-1')
+    expect(chipQuantity(PRODUCT_MATELAS.id, '200×200')).toBe('uncounted')
+    expect(chipQuantity(PRODUCT_MATELAS.id, '200×200', 'orders')).toBeNull()
+    expect(plain(document.body.textContent ?? '')).not.toContain('−1 en commande')
+    expect(plain(ordersChip().textContent ?? '')).not.toContain('−')
   })
 
-  it('clamps a reduced baseline to zero instead of showing a negative order', () => {
+  it('clamps a reduced baseline to zero instead of showing a negative order', async () => {
     // Counting 0 while named orders were active stores a negative unnamed
-    // baseline: after the deliveries the raw queue is -2, the screen says 0.
+    // baseline: after the deliveries the raw queue is -2, the screen shows
+    // no orders pill (clamped at zero), never « −2 en commande ».
+    const user = userEvent.setup()
     resetStores([
       movement({ variantId: V_ORDER.id, stockId: 'stock1', kind: 'inventaire', deltaQty: -2 }),
     ])
     renderStock()
+    await user.type(screen.getByPlaceholderText(fr('stock.searchPlaceholder')), '200')
 
-    expect(chipQuantity(PRODUCT_MATELAS.id, '200×200')).toBe('0')
-    expect(plain(stockRow(PRODUCT_MATELAS.id).textContent ?? '')).toContain(
-      plain(fr('stock.onOrder', { n: quantity(0) })),
-    )
-    // The reserve pill sums clamped cells: no « −2 en commande » above the grid.
-    expect(within(summaryCard()).queryByText((content) => plain(content).includes('−'))).toBeNull()
+    expect(chipQuantity(PRODUCT_MATELAS.id, '200×200')).toBe('uncounted')
+    expect(chipQuantity(PRODUCT_MATELAS.id, '200×200', 'orders')).toBeNull()
+    expect(plain(ordersChip().textContent ?? '')).not.toContain('−2')
   })
 
-  it('keeps the physical hero unknown when only beds are counted', () => {
+  it('counts every never-counted shelf cell in the first-count button', () => {
     resetStores([movement({ variantId: V_ORDER.id, stockId: 'stock1', deltaQty: 2 })])
     renderStock()
 
-    // No stock size is counted: the pieces number is unknown, not zero.
-    expect(within(summaryCard()).getByText(fr('stock.notCounted'))).toBeInTheDocument()
-    expect(within(summaryCard()).queryByText(fr('stock.rupture'))).not.toBeInTheDocument()
-    // The pending beds get their own neutral pill.
-    expect(
-      within(summaryCard()).getByText(textIs(fr('stock.onOrderTotal', { n: quantity(2) }))),
-    ).toBeInTheDocument()
-    // « À compter » stays on the shelf assortment: 5 stock variants × 2 reserves.
-    expect(
-      within(summaryCard()).getByText(textIs(fr('stock.toCount', { n: quantity(10) }))),
-    ).toBeInTheDocument()
+    // Only beds are counted (as orders): no shelf is counted in Stock 1, so
+    // all seven variants are still waiting for a first shelf count.
+    expect(chipQuantity(PRODUCT_MATELAS.id, '200×200', 'orders')).toBe('2')
+    expect(chipQuantity(PRODUCT_MATELAS.id, '200×200')).toBe('uncounted')
+    expect(plain(ordersChip().textContent ?? '')).toContain('2')
+    const firstCount = document.querySelector('[data-stock-first-count]')
+    expect(plain(firstCount?.textContent ?? '')).toContain(fr('stock.startCount'))
+    expect(plain(firstCount?.textContent ?? '')).toContain('(7)')
   })
 })
 
 describe('StockScreen filters and empty state', () => {
-  it('offers the categories, filters the cards and resets to « Tout »', async () => {
+  it('type chips filter by category; search overrides with name or size', async () => {
     const user = userEvent.setup()
     renderStock()
 
-    expect(document.querySelector(`[data-stock-row="${PRODUCT_MATELAS.id}"]`)).not.toBeNull()
-    expect(document.querySelector(`[data-stock-row="${PRODUCT_AUTRE.id}"]`)).not.toBeNull()
-
+    // Type chips are mode buttons in the sticky bar.
     await user.click(screen.getByRole('button', { name: 'Autres' }))
-    // The card leaves through AnimatePresence: wait for its exit animation.
     await waitFor(() => {
       expect(document.querySelector(`[data-stock-row="${PRODUCT_MATELAS.id}"]`)).toBeNull()
     })
     expect(document.querySelector(`[data-stock-row="${PRODUCT_AUTRE.id}"]`)).not.toBeNull()
-
-    // A category with only made-to-order models still shows its cards.
-    await user.click(screen.getByRole('button', { name: 'Lits & commandes' }))
-    await waitFor(() => {
-      expect(document.querySelector(`[data-stock-row="${PRODUCT_MATELAS.id}"]`)).toBeNull()
-    })
-    expect(document.querySelector(`[data-stock-row="${PRODUCT_LITS.id}"]`)).not.toBeNull()
 
     await user.click(screen.getByRole('button', { name: 'Tout' }))
     expect(document.querySelector(`[data-stock-row="${PRODUCT_MATELAS.id}"]`)).not.toBeNull()
+
+    // Searching by size finds rows across types, whatever the mode.
+    await user.type(screen.getByPlaceholderText(fr('stock.searchPlaceholder')), '200')
+    await waitFor(() => {
+      expect(document.querySelector(`[data-stock-row="${PRODUCT_AUTRE.id}"]`)).toBeNull()
+    })
+    expect(chipQuantity(PRODUCT_MATELAS.id, '200×200')).toBe('uncounted')
+
+    await user.click(screen.getByRole('button', { name: fr('stock.clearSearch') }))
+    expect(document.querySelector(`[data-stock-row="${PRODUCT_AUTRE.id}"]`)).not.toBeNull()
   })
 
-  it('explains that nothing is counted yet, and drops the notice after a count', async () => {
+  it('explains that nothing is counted yet, and offers the first count', async () => {
     resetStores([])
     const { rerender } = renderStock()
 
-    expect(document.querySelector('[data-stock-empty]')).not.toBeNull()
-    expect(screen.getByText(fr('stock.emptyTitle'))).toBeInTheDocument()
+    expect(screen.getByText(fr('stock.nothingCountedHere'))).toBeInTheDocument()
+    expect(document.querySelector('[data-stock-first-count]')).not.toBeNull()
+    expect(plain(document.querySelector('[data-stock-first-count]')?.textContent ?? '')).toContain(
+      '(7)',
+    )
 
     resetStores(ledger())
     rerender(
@@ -554,7 +559,7 @@ describe('StockScreen filters and empty state', () => {
       </I18nProvider>,
     )
 
-    expect(document.querySelector('[data-stock-empty]')).toBeNull()
+    expect(rowQuantities(PRODUCT_MATELAS.id)).toEqual(['3', 'uncounted', 'uncounted', '0', '4'])
   })
 
   it('hides the freshness caption without a linked shop, shows it with one', () => {
@@ -643,7 +648,7 @@ describe('StockItemSheet pending bed orders', () => {
   }
 
   async function openBedSheet(user: User): Promise<void> {
-    await user.click(within(stockRow(PRODUCT_MATELAS.id)).getByRole('button', { name: /200×200/ }))
+    await openPill(user, PRODUCT_MATELAS.id, '200×200', 'orders')
   }
 
   it('offers only « Compter », lists the buyers and never shows money', async () => {
@@ -664,10 +669,20 @@ describe('StockItemSheet pending bed orders', () => {
       screen.getByText(textIs(fr('stock.orderBaseline', { n: quantity(3) }))),
     ).toBeInTheDocument()
 
-    // A bed is counted, never received into a reserve nor moved between them.
-    expect(screen.getByRole('button', { name: fr('stock.count') })).toBeInTheDocument()
+    // Orders scope (tapped from Sur Commande): only counting the orders is
+    // offered — never receiving into a reserve nor moving between them.
+    expect(
+      screen.getByRole('button', {
+        name: new RegExp(fr('stock.countOrdersIn', { stock: fr('stock.tab1') })),
+      }),
+    ).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: fr('common.add') })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: fr('stock.move') })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', {
+        name: new RegExp(fr('stock.countShelfIn', { stock: fr('stock.tab1') })),
+      }),
+    ).not.toBeInTheDocument()
     // Read-only: the stock is not money and has no free-text field.
     expect(screen.queryByText(/\d[\s\u00a0]*DA/)).not.toBeInTheDocument()
     expect(screen.queryByRole('textbox')).toBeNull()
@@ -770,6 +785,8 @@ describe('StockItemSheet pending bed orders', () => {
     const user = userEvent.setup()
     renderStock()
     await openBedSheet(user)
+    // History lives in the collapsed Détails section (ADR 0015).
+    await user.click(screen.getByRole('button', { name: new RegExp(fr('stock.details')) }))
 
     const deliveredTag = screen.getByText(fr('stock.deliveredTag'))
     const entry = deliveredTag.closest('li')
@@ -780,13 +797,9 @@ describe('StockItemSheet pending bed orders', () => {
 })
 
 describe('StockItemSheet operations', () => {
-  /** Opens the sheet for one size chip of a model card. */
+  /** Opens the sheet for one size row's shelf pill. */
   async function openSheet(user: User, sizeLabel: string): Promise<void> {
-    await user.click(
-      within(stockRow(PRODUCT_MATELAS.id)).getByRole('button', {
-        name: new RegExp(sizeLabel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
-      }),
-    )
+    await openPill(user, PRODUCT_MATELAS.id, sizeLabel, 'shelf')
   }
 
   it('counts what is on the shelf and shows the expected quantity and gap', async () => {
@@ -796,7 +809,11 @@ describe('StockItemSheet operations', () => {
     renderStock()
 
     await openSheet(user, '160×190')
-    await user.click(screen.getByRole('button', { name: fr('stock.count') }))
+    await user.click(
+      screen.getByRole('button', {
+        name: new RegExp(fr('stock.countShelfIn', { stock: fr('stock.tab1') })),
+      }),
+    )
 
     // The application's own number is visible before the operator types.
     expect(screen.getByText(textIs(fr('stock.expected', { n: quantity(3) })))).toBeInTheDocument()
@@ -823,7 +840,11 @@ describe('StockItemSheet operations', () => {
 
     // b exists in Stock 2 only: in Stock 1 the application has no number at all.
     await openSheet(user, '180×200')
-    await user.click(screen.getByRole('button', { name: fr('stock.count') }))
+    await user.click(
+      screen.getByRole('button', {
+        name: new RegExp(fr('stock.countShelfIn', { stock: fr('stock.tab1') })),
+      }),
+    )
 
     const panel = screen.getByRole('group', { name: fr('stock.count') })
     expect(within(panel).getByText(fr('stock.notCounted'))).toBeInTheDocument()
@@ -854,6 +875,7 @@ describe('StockItemSheet operations', () => {
     renderStock()
 
     await openSheet(user, '160×190')
+    await user.click(screen.getByRole('button', { name: new RegExp(fr('stock.details')) }))
 
     // A count is an absolute fact: 5, never "+5".
     const inventoryEntry = screen.getByText(fr('stock.inventory')).closest('li')
@@ -892,8 +914,9 @@ describe('StockItemSheet operations', () => {
     renderStock()
 
     await openSheet(user, '140×190')
+    await user.click(screen.getByRole('button', { name: new RegExp(fr('stock.details')) }))
 
-    // ADR 0013: the sheet is no longer scoped to one reserve — both counts
+    // ADR 0013/0015: history shows both reserves — both counts
     // appear, each badged with its reserve, so nothing reads as "لا شيء".
     const entries = screen.getAllByText(fr('stock.inventory'))
     expect(entries).toHaveLength(2)
@@ -978,7 +1001,11 @@ describe('StockItemSheet operations', () => {
     renderStock()
 
     await openSheet(user, '160×190')
-    await user.click(screen.getByRole('button', { name: fr('stock.count') }))
+    await user.click(
+      screen.getByRole('button', {
+        name: new RegExp(fr('stock.countShelfIn', { stock: fr('stock.tab1') })),
+      }),
+    )
     await pressKey(user, '5')
     await user.click(screen.getByRole('button', { name: fr('stock.saveCount') }))
 
@@ -995,12 +1022,13 @@ describe('StockScreen Arabic rendering', () => {
     renderStock('ar')
 
     expect(screen.getByText(ar('stock.title'))).toBeInTheDocument()
-    // ADR 0013: no reserve tabs on the home screen — one combined hero.
-    expect(screen.queryByRole('button', { name: /المخزن 1/ })).not.toBeInTheDocument()
-    expect(within(summaryCard()).getByText('14')).toBeInTheDocument()
-    expect(within(summaryCard()).getByText(ar('stock.pieces'))).toBeInTheDocument()
-    // Partially counted sizes mark the unknown reserve with « ? ».
-    expect(plain(stockRow(PRODUCT_MATELAS.id).textContent ?? '')).toContain('?')
+    // ADR 0016: the sticky reserve switcher and mode chips, in Arabic words.
+    expect(screen.getByRole('button', { name: ar('stock.tab1') })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: ar('stock.tab2') })).toBeInTheDocument()
+    const stickyBar = document.querySelector('[data-stock-sticky-bar]') as HTMLElement
+    expect(within(stickyBar).getByText(ar('stock.onOrderSection'))).toBeInTheDocument()
+    // Same quantities as in French: Matelas 160 shelf pill counts 3 in Stock 1.
+    expect(chipQuantity(PRODUCT_MATELAS.id, '160×190')).toBe('3')
     // No French stock vocabulary leaks into the Arabic interface.
     expect(screen.queryByText(fr('stock.title'))).not.toBeInTheDocument()
   })

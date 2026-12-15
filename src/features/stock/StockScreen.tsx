@@ -1,9 +1,7 @@
-import { AnimatePresence, motion } from 'motion/react'
-import { ChevronDownIcon } from 'lucide-react'
-import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { XIcon } from 'lucide-react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { EmptyState, ProductEmblem } from '@/components/brand'
-import { FilterTabs } from '@/components/controls'
+import { ProductEmblem } from '@/components/brand'
 import { categoryLabel, resolveCategories } from '@/domain/categories'
 import { linkedRange } from '@/domain/linked-stats'
 import { businessDateOf, formatDateShort, formatTime, todayKey } from '@/domain/dates'
@@ -13,65 +11,59 @@ import {
   groupByFamily,
   groupBySize,
   hasOptions,
+  normalizeKey,
   optionHexOf,
   shadeLabel,
   shadeName,
   sizeKey,
 } from '@/domain/options'
-import { STOCK_IDS, isCardImpact, type StockIndex } from '@/domain/stock'
-import type { StockLineView } from '@/domain/stock-view'
-import type { CategoryId, Product, StockId, Variant } from '@/domain/types'
+import { STOCK_IDS, isCardImpact } from '@/domain/stock'
+import { sectionsOfReserve, type StockSectionEntry } from '@/domain/stock-view'
+import type { Product, StockId, Variant } from '@/domain/types'
 import { useI18n } from '@/i18n'
-import { readStockSource } from '@/lib/stock-source'
+import { readStockSource, rememberStockSource } from '@/lib/stock-source'
 import { cn } from '@/lib/utils'
-import { useStockBoard, useStockIndex } from '@/state/hooks'
+import { useStockBoard } from '@/state/hooks'
 import { useLinkedShopStore } from '@/state/linked-shop'
 import { useAppStore } from '@/state/store'
 
 import { FirstCountSheet } from './FirstCountSheet'
-import { StockItemSheet } from './StockSheets'
+import { StockItemSheet, type StockSheetScope } from './StockSheets'
 import {
-  colorSummaryOf,
-  countText,
   quantityText,
-  shadeDisplayOf,
-  shadeQuantityOf,
-  shadeSpokenOf,
-  shadeTextOf,
-  sizeTotalOf,
-  sizeTotalTextOf,
+  shelfDisplayOf,
+  shelfQuantityOf,
+  shelfSpokenOf,
+  shelfTextOf,
   stockLabelKey,
-  type ShadeDisplay,
-  type SizeTotal,
 } from './stock-ui'
 
-/** `all` or the id of one of the operator's categories. */
-type CategoryFilter = 'all' | CategoryId
-
-/** Products without a resolved variant list render no sizes, not a crash. */
+/** Products without a resolved variant list render no rows, not a crash. */
 const NO_VARIANTS: readonly Variant[] = []
 
+/** `all`, `orders`, or the id of one of the operator's categories (types). */
+type StockMode = string
+
+interface StockRowData {
+  variant: Variant
+  entry: StockSectionEntry
+}
+
+/** Search normalisation: NFC + lowercase, and `x` reads as the size `×`. */
+function normSearch(text: string): string {
+  return normalizeKey(text).replace(/x/g, '×')
+}
+
 /**
- * The shared stock of the two physical reserves, owner only.
- *
- * One reserve is shown at a time: its counted pieces, what is out of stock and
- * what has never been counted. **Every catalogue size is listed**, beds
- * included. Mattresses are pieces: a counted cell is a real quantity, « Rupture »
- * when it reaches zero, « Non compté » while it was never counted. Beds are
- * counted in **pending orders**: a cell reads « N en commande » as soon as an
- * order is known, « En commande » only while it was never counted and holds no
- * known order — never a rupture, never an invented zero, and never in the
- * physical-pieces hero. The « à compter » obligation stays limited
- * to `En stock` sizes. Nothing here is money and nothing here can block a sale:
- * the screen only reads the ledger.
- *
- * V4 colours: a model whose variants carry no colour keeps **today's three
- * column grid, untouched** (the operator's daily path must not move a pixel).
- * A coloured model becomes a shelf card: a collapsed header with its colour and
- * shade counts, a horizontal rail of size totals, and — for the selected size —
- * a vertical list of shades grouped by colour, one card open at a time. The
- * reserve summary above is unchanged: pieces, ruptures and the « à compter »
- * counter stay physical; the bed pill stays a work queue.
+ * The easy Stock home (ADR 0016): product first, one list. A sticky bar
+ * (reserve switcher, search, mode chips) stays on screen while scrolling:
+ * modes are `الكل` (everything), a product TYPE (Matelas, Lits…), or
+ * `طلبات ناس` (pending orders only — one tap, never buried under the shelf
+ * list). Each product appears ONCE, grouped under its type heading; each
+ * size/shade row carries labelled pills for the chosen reserve — tap
+ * « En stock » to count pieces, tap « Sur commande » to see who ordered.
+ * Search matches name (FR/AR), size, shade/colour and buyer, at row level.
+ * Nothing here is money and nothing can block a sale.
  */
 export function StockScreen() {
   const { t, lang } = useI18n()
@@ -84,31 +76,27 @@ export function StockScreen() {
   const stockSyncedAt = useAppStore((state) => state.stockSyncedAt)
   const syncStock = useAppStore((state) => state.syncStock)
   const linkedShop = useLinkedShopStore((state) => state.link)
-  const stockIndex = useStockIndex()
   const board = useStockBoard()
 
-  const [categoryId, setCategoryId] = useState<CategoryFilter>('all')
+  const [reserve, setReserve] = useState<StockId>(() => readStockSource())
+  const otherReserve: StockId = reserve === 'stock1' ? 'stock2' : 'stock1'
+  const [mode, setMode] = useState<StockMode>('all')
   const [query, setQuery] = useState('')
   const [online, setOnline] = useState(() => navigator.onLine)
   const [firstCountOpen, setFirstCountOpen] = useState(false)
-  // The sheet opens on the reserve the last SALE used (remembered on this
-  // device) — never a hard-coded Stock 1 that hides Stock 2 orders (ADR 0013).
-  const [selection, setSelection] = useState<{ variantId: string; stockId: StockId } | null>(null)
+  const [selection, setSelection] = useState<{
+    variantId: string
+    stockId: StockId
+    scope: StockSheetScope
+  } | null>(null)
   const [sheetOpen, setSheetOpen] = useState(false)
-  // V4 — one coloured model open at a time. `selectedSizeKey` is the normalised
-  // key of the size whose shades are on the shelf; it survives a close so the
-  // operator reopens on the size he was working on.
-  const [openProductId, setOpenProductId] = useState<string | null>(null)
-  const [selectedSizeKey, setSelectedSizeKey] = useState<string | null>(null)
 
   const categories = useMemo(() => resolveCategories(settings), [settings])
+  useEffect(() => {
+    if (mode === 'all' || mode === 'orders') return
+    if (!categories.some((category) => category.id === mode)) setMode('all')
+  }, [mode, categories])
 
-  /**
-   * Every size is listed: a `Sur Commande` size can still be physically in the
-   * storeroom (a made-to-order bed that arrived early, a display model), so the
-   * operator must be able to count it and sell it from a reserve. The label is
-   * the default sales mode, not a stock gate.
-   */
   const variantsByProduct = useMemo(() => {
     const map = new Map<string, Variant[]>()
     for (const variant of variants) {
@@ -120,32 +108,35 @@ export function StockScreen() {
     return map
   }, [variants])
 
-  /**
-   * ADR 0013: the home screen reads ONE board — one total per variant across
-   * both reserves. No reserve can hide an order of the other reserve, and a
-   * bed quantity is always shown (cards + anonymous baseline).
-   */
-  const totals = board.totals
-  const partialReserve = useMemo<StockId | null>(() => {
-    if (totals.shelfState !== 'partiel') return null
-    const uncounted = (reserve: StockId) =>
-      variants.some(
-        (variant) =>
-          variant.availability === 'stock' &&
-          !board.lines.get(variant.id)?.reserves[reserve].counted,
-      )
-    return uncounted('stock1') ? 'stock1' : uncounted('stock2') ? 'stock2' : null
-  }, [board, totals.shelfState, variants])
+  const sections = useMemo(
+    () => sectionsOfReserve(board.lines, variants, reserve),
+    [board, variants, reserve],
+  )
+  const entryByVariant = useMemo(() => {
+    const map = new Map<string, StockSectionEntry>()
+    for (const entry of [...sections.inStock, ...sections.onOrder, ...sections.notCounted]) {
+      if (!map.has(entry.variantId)) map.set(entry.variantId, entry)
+    }
+    return map
+  }, [sections])
 
-  /** Variants with a pending bed sold to a buyer matching the search. */
+  /** Shelf cells never counted in this reserve (the guided first-count queue). */
+  const queueCount = useMemo(
+    () =>
+      variants.filter((variant) => {
+        const line = board.lines.get(variant.id)
+        return line !== undefined && !line.reserves[reserve].counted
+      }).length,
+    [variants, board, reserve],
+  )
+
+  /** Variants with a pending order in THIS reserve sold to a matching buyer. */
   const linkedStockMovements = useAppStore((state) => state.linkedStock)
   const linkedSnapshot = useLinkedShopStore((state) => state.snapshot)
   const buyerMatchVariantIds = useMemo(() => {
     const needle = query.trim().toLowerCase()
     if (!needle) return null
     const matched = new Set<string>()
-    // Both ledgers: a buyer search must find Boutique 2 orders too — their
-    // cards live on this same screen (ADR 0014 cross-shop proof).
     const sources = [
       { movements: stockMovements, lines: saleLines, sales },
       {
@@ -158,7 +149,7 @@ export function StockScreen() {
       const saleById = new Map(source.sales.map((sale) => [sale.id, sale]))
       const saleIdByLine = new Map(source.lines.map((line) => [line.id, line.saleId]))
       for (const movement of source.movements) {
-        if (!isCardImpact(movement)) continue
+        if (!isCardImpact(movement) || movement.stockId !== reserve) continue
         const lineId = movement.saleLineId ?? movement.id
         const sale = saleById.get(saleIdByLine.get(lineId) ?? '')
         const name = (sale?.clientName ?? '').toLowerCase()
@@ -166,32 +157,86 @@ export function StockScreen() {
       }
     }
     return matched
-  }, [query, sales, saleLines, stockMovements, linkedStockMovements, linkedSnapshot])
+  }, [query, reserve, sales, saleLines, stockMovements, linkedStockMovements, linkedSnapshot])
 
-  const stockProducts = useMemo(() => {
-    const needle = query.trim().toLowerCase()
-    const scoped =
-      categoryId === 'all' ? products : products.filter((product) => product.family === categoryId)
-    return [...scoped]
-      .filter((product) => variantsByProduct.has(product.id))
-      .filter((product) => {
-        if (!needle) return true
-        const names = `${product.nameFr} ${product.nameAr}`.toLowerCase()
-        if (names.includes(needle)) return true
-        const owned = variantsByProduct.get(product.id) ?? []
-        return owned.some((variant) => buyerMatchVariantIds?.has(variant.id))
-      })
-      .sort((a, b) => {
-        // Pinned models first, exactly like the sale catalogue.
-        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
-        return a.sortOrder - b.sortOrder
-      })
-  }, [products, categoryId, variantsByProduct, query, buyerMatchVariantIds])
+  const searchTokens = useMemo(() => normSearch(query).split(/\s+/).filter(Boolean), [query])
+  const searching = searchTokens.length > 0
 
-  // Linked buyer names (cards + search) live in the Boutique 2 snapshot,
-  // which normally loads only when that tab is visited. The Stock screen is
-  // where the operator looks for WHO a bed belongs to — so it pulls the
-  // snapshot itself on mount (wide window; the tab re-fetches its own period).
+  const matchesSearch = useCallback(
+    (product: Product, row: StockRowData): boolean => {
+      if (!searching) return true
+      if (buyerMatchVariantIds?.has(row.variant.id)) return true
+      const text = normSearch(
+        [
+          product.nameFr,
+          product.nameAr,
+          row.variant.sizeLabel,
+          row.variant.optionFamily ?? '',
+          row.variant.optionFamilyAr ?? '',
+          row.variant.optionLabel ?? '',
+          row.variant.optionLabelAr ?? '',
+        ].join(' '),
+      )
+      return searchTokens.every((token) => text.includes(token))
+    },
+    [searching, searchTokens, buyerMatchVariantIds],
+  )
+
+  /** Rows of one product visible under the current mode/search. */
+  const visibleRows = useCallback(
+    (product: Product): StockRowData[] => {
+      const owned = variantsByProduct.get(product.id) ?? NO_VARIANTS
+      const rows: StockRowData[] = []
+      for (const variant of owned) {
+        const entry = entryByVariant.get(variant.id)
+        if (entry) rows.push({ variant, entry })
+      }
+      if (searching) return rows.filter((row) => matchesSearch(product, row))
+      if (mode === 'orders') return rows.filter((row) => row.entry.orderQty > 0)
+      const hasActive = rows.some((row) => row.entry.shelfCounted || row.entry.orderQty > 0)
+      if (!hasActive) return []
+      if (mode !== 'all' && product.family !== mode) return []
+      return rows
+    },
+    [variantsByProduct, entryByVariant, searching, matchesSearch, mode],
+  )
+
+  const catalogueProducts = useMemo(
+    () =>
+      [...products]
+        .filter((product) => variantsByProduct.has(product.id))
+        .sort((a, b) => {
+          if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
+          return a.sortOrder - b.sortOrder
+        }),
+    [products, variantsByProduct],
+  )
+
+  const groups = useMemo(() => {
+    const known = new Set(categories.map((category) => category.id))
+    const byCategory = categories
+      .map((category) => ({
+        category,
+        products: catalogueProducts
+          .filter((product) => product.family === category.id)
+          .map((product) => ({ product, rows: visibleRows(product) }))
+          .filter(({ rows }) => rows.length > 0),
+      }))
+      .filter((group) => group.products.length > 0)
+    const leftover = catalogueProducts
+      .filter((product) => !known.has(product.family))
+      .map((product) => ({ product, rows: visibleRows(product) }))
+      .filter(({ rows }) => rows.length > 0)
+    return leftover.length > 0
+      ? [...byCategory, { category: null, products: leftover }]
+      : byCategory
+  }, [categories, catalogueProducts, visibleRows])
+
+  const hasAnyCard = groups.some((group) => group.products.length > 0)
+
+  // Linked buyer names live in the Boutique 2 snapshot, which normally loads
+  // only when that tab is visited. This screen is where the operator looks
+  // for WHO a bed belongs to — so it pulls the snapshot itself on mount.
   const refreshLinked = useLinkedShopStore((state) => state.refresh)
   useEffect(() => {
     if (linkedShop && !linkedSnapshot) {
@@ -201,8 +246,25 @@ export function StockScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linkedShop?.id])
 
-  // The linked shop's mirror refreshes in the background: render the last one
-  // immediately, then ask again (the module throttles the call with a 2 min TTL).
+  // Buyer names come from the snapshot, but new linked-shop movements can land
+  // after it was fetched (a sale created after this screen mounted): without a
+  // refresh, buyer search stays blind to that sale until remount. Refresh the
+  // snapshot whenever the mirror GREWS since the last refresh.
+  const lastMirrorCount = useRef(linkedStockMovements.length)
+  useEffect(() => {
+    if (linkedShop && linkedStockMovements.length > lastMirrorCount.current) {
+      lastMirrorCount.current = linkedStockMovements.length
+      void refreshLinked(linkedRange('year', settings.dayStartHour))
+      // The outbox pushes movements BEFORE their sale rows, so this first
+      // snapshot can still miss the very sale that grew the mirror. One
+      // delayed retry closes that race instead of staying blind until remount.
+      const retry = setTimeout(() => {
+        void refreshLinked(linkedRange('year', settings.dayStartHour))
+      }, 15_000)
+      return () => clearTimeout(retry)
+    }
+  }, [linkedShop, linkedStockMovements.length, refreshLinked, settings.dayStartHour])
+
   useEffect(() => {
     void syncStock()
     const syncFromForeground = () => {
@@ -210,7 +272,14 @@ export function StockScreen() {
     }
     window.addEventListener('online', syncFromForeground)
     document.addEventListener('visibilitychange', syncFromForeground)
+    // The screen can stay open for a long session: poll the mirror on a timer
+    // (the store TTL gates the real fetch to every 2 minutes) so a Boutique 2
+    // sale lands without waiting for a remount or an app reopen.
+    const poll = setInterval(() => {
+      if (document.visibilityState === 'visible') void syncStock()
+    }, 60_000)
     return () => {
+      clearInterval(poll)
       window.removeEventListener('online', syncFromForeground)
       document.removeEventListener('visibilitychange', syncFromForeground)
     }
@@ -226,67 +295,20 @@ export function StockScreen() {
     }
   }, [])
 
-  // A category can disappear (renamed list restored, custom category removed):
-  // never leave the catalogue filtered on an id that no longer exists, and never
-  // leave a shelf open on a model the filter hides.
-  useEffect(() => {
-    if (categoryId === 'all') return
-    if (!categories.some((category) => category.id === categoryId)) {
-      setCategoryId('all')
-      setOpenProductId(null)
-    }
-  }, [categoryId, categories])
-
-  const openItem = useCallback((variantId: string) => {
-    // Open on the reserve the last sale used — Stock 2 orders must not hide
-    // behind a Stock 1 default (the screenshot bug, ADR 0013).
-    setSelection({ variantId, stockId: readStockSource() })
-    setSheetOpen(true)
+  const selectReserve = useCallback((next: StockId) => {
+    setReserve(next)
+    rememberStockSource(next)
   }, [])
 
-  /**
-   * The chevron is the only fold control: it closes the open card, or opens a
-   * card on the last size the operator selected (the card falls back to its
-   * first size when that key does not exist on the model).
-   */
-  const toggleProduct = useCallback((productId: string) => {
-    setOpenProductId((current) => (current === productId ? null : productId))
-  }, [])
-
-  /** Tapping a size pill opens (or keeps open) the shelf on that exact size. */
-  const selectSize = useCallback((productId: string, key: string) => {
-    setOpenProductId(productId)
-    setSelectedSizeKey(key)
-  }, [])
-
-  /**
-   * A category filter that hides the open model must close its shelf: an open
-   * card the operator cannot see would fold the next one unexpectedly.
-   */
-  const changeCategory = useCallback(
-    (next: CategoryFilter) => {
-      setCategoryId(next)
-      setOpenProductId((current) => {
-        if (!current) return null
-        const product = products.find((item) => item.id === current)
-        if (!product) return null
-        return next === 'all' || product.family === next ? current : null
-      })
+  const openItem = useCallback(
+    (variantId: string, scope: StockSheetScope) => {
+      setSelection({ variantId, stockId: reserve, scope })
+      setSheetOpen(true)
     },
-    [products],
+    [reserve],
   )
 
-  // Any counted cell counts — including a made-to-order size the operator put on
-  // a shelf — so the empty state disappears as soon as something was counted.
-  const anyCounted = useMemo(
-    () =>
-      variants.some((variant) =>
-        STOCK_IDS.some((id) => board.lines.get(variant.id)?.reserves[id].counted),
-      ),
-    [variants, board],
-  )
-  // An old mirror must not read as "updated at 09:12": after a weekend offline,
-  // the hour alone would look fresh. Show the day as soon as it is not today.
+  // Without a linked shop there is no mirror to refresh: no freshness caption.
   const syncedDay = stockSyncedAt
     ? businessDateOf(new Date(stockSyncedAt), settings.dayStartHour)
     : null
@@ -295,9 +317,6 @@ export function StockScreen() {
       ? formatTime(stockSyncedAt, lang)
       : formatDateShort(syncedDay ?? '', lang)
     : null
-  // Without a linked shop there is no mirror to refresh: the owner's own ledger
-  // is local, so a « never updated » legend would describe a failure that is
-  // not one. The legend only exists when a second shop actually feeds the stock.
   const freshness = syncedTime
     ? online
       ? t('stock.linkedTime', { time: syncedTime })
@@ -305,8 +324,22 @@ export function StockScreen() {
     : linkedShop
       ? t('stock.lastSyncNone')
       : null
+
+  const modeOptions: { value: StockMode; label: string; count?: number }[] = [
+    { value: 'all', label: t('sell.allCategories') },
+    ...categories.map((category) => ({
+      value: category.id as StockMode,
+      label: categoryLabel(category, lang),
+    })),
+    {
+      value: 'orders',
+      label: t('stock.onOrderSection'),
+      count: sections.onOrderTotal,
+    },
+  ]
+
   return (
-    <div data-stock-tab="total" className="flex flex-col gap-4 px-4 pb-6 pt-4">
+    <div data-stock-tab={reserve} className="flex flex-col gap-4 px-4 pb-6 pt-4">
       <div className="px-1">
         <h1 className="text-h1">{t('stock.title')}</h1>
         {freshness && (
@@ -330,725 +363,369 @@ export function StockScreen() {
         </div>
       )}
 
-      <StockSummaryCard
-        pieces={totals.pieces}
-        shelfState={totals.shelfState}
-        ruptures={totals.ruptures}
-        onOrder={totals.onOrder}
-        toCountCells={totals.toCountCells}
-        countedCells={totals.countedShelfCells}
-        totalCells={totals.shelfCells}
-        partialReserveLabel={partialReserve ? t(stockLabelKey(partialReserve)) : null}
-        onFirstCount={() => setFirstCountOpen(true)}
-      />
+      {/* Sticky command bar (ADR 0016): which stock, find, which view —
+          always on screen while the product list scrolls. */}
+      <div
+        data-stock-sticky-bar=""
+        className="sticky top-[calc(max(env(safe-area-inset-top),0.5rem)+3.625rem)] z-20 -mx-4 flex flex-col gap-2 bg-background/95 px-4 pb-2 pt-2 backdrop-blur-xl"
+      >
+        <div
+          role="group"
+          aria-label={t('stock.source')}
+          className="flex gap-1 rounded-2xl bg-secondary/70 p-1"
+        >
+          {STOCK_IDS.map((id) => {
+            const active = id === reserve
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={active}
+                data-stock-home-reserve={id}
+                onClick={() => selectReserve(id)}
+                className={cn(
+                  'flex min-h-12 flex-1 items-center justify-center rounded-xl px-3 text-body font-semibold transition-transform active:scale-[0.99]',
+                  active ? 'bg-foreground text-background shadow-card' : 'text-muted-foreground',
+                )}
+              >
+                {t(stockLabelKey(id))}
+              </button>
+            )
+          })}
+        </div>
 
-      <input
-        type="search"
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-        placeholder={t('stock.searchPlaceholder')}
-        aria-label={t('stock.searchPlaceholder')}
-        className="min-h-12 w-full rounded-2xl bg-card px-4 text-body shadow-card outline-none placeholder:text-faint-foreground"
-      />
-
-      {!anyCounted && (
-        <div data-stock-empty="" className="rounded-[1.5rem] bg-card shadow-card">
-          <EmptyState title={t('stock.emptyTitle')} body={t('stock.emptyBody')} className="pb-3" />
-          <div className="px-6 pb-6">
+        <div className="relative">
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder={t('stock.searchPlaceholder')}
+            aria-label={t('stock.searchPlaceholder')}
+            className={cn(
+              'min-h-12 w-full rounded-2xl bg-card px-4 text-body shadow-card outline-none placeholder:text-faint-foreground',
+              query && 'pe-14',
+            )}
+          />
+          {query && (
             <button
               type="button"
-              onClick={() => setFirstCountOpen(true)}
-              className="flex min-h-12 w-full items-center justify-center rounded-xl bg-primary text-caption font-semibold text-primary-foreground"
+              aria-label={t('stock.clearSearch')}
+              onClick={() => setQuery('')}
+              className="absolute end-1.5 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full text-muted-foreground transition-transform active:scale-95"
             >
-              {t('stock.firstCountTitle')}
+              <XIcon className="size-5" aria-hidden="true" />
             </button>
-            <p className="mt-3 text-center text-caption leading-snug text-muted-foreground">
-              {t('stock.bedsHint')}
-            </p>
-          </div>
+          )}
         </div>
-      )}
 
-      <FilterTabs
-        layoutId="stock-category"
-        // « Tout » / « الكل » is a one-word tab: keep it a 44 px tap target
-        // here only, without changing the shared FilterTabs for other screens.
-        className="[&>button]:min-w-11"
-        options={[
-          { value: 'all', label: t('sell.allCategories') },
-          ...categories.map((category) => ({
-            value: category.id,
-            label: categoryLabel(category, lang),
-          })),
-        ]}
-        value={categoryId}
-        onChange={changeCategory}
-      />
+        <div
+          role="group"
+          aria-label={t('stock.inStockSection')}
+          className="flex flex-wrap gap-2 py-0.5"
+        >
+          {modeOptions.map((option) => {
+            const active = mode === option.value
+            return (
+              <button
+                key={option.value}
+                type="button"
+                aria-pressed={active}
+                data-stock-mode={option.value}
+                onClick={() => setMode(option.value)}
+                className={cn(
+                  'flex max-w-full min-h-12 shrink-0 items-center justify-center gap-1.5 rounded-full px-4 text-caption font-semibold transition-transform active:scale-[0.98]',
+                  active
+                    ? 'bg-foreground text-background shadow-card'
+                    : 'bg-card text-muted-foreground shadow-card',
+                )}
+              >
+                <span className="truncate">{option.label}</span>
+                {option.count !== undefined && option.count > 0 && (
+                  <span
+                    className={cn(
+                      'shrink-0 rounded-full px-1.5 py-0.5 text-[0.625rem] tabular-nums',
+                      active ? 'bg-background/20 text-background' : 'bg-secondary text-foreground',
+                    )}
+                  >
+                    {formatNumber(option.count)}
+                  </span>
+                )}
+              </button>
+            )
+          })}
+        </div>
 
-      <div className="flex flex-col gap-2.5">
-        <AnimatePresence initial={false}>
-          {stockProducts.map((product, order) => (
-            <ModelCard
+        {/* Guided first count: only until the first shelf piece is counted in
+            this reserve — afterwards each row's À compter pill does the job. */}
+        {queueCount > 0 && sections.pieces === null && (
+          <button
+            type="button"
+            data-stock-first-count=""
+            onClick={() => setFirstCountOpen(true)}
+            className="flex min-h-12 w-full items-center justify-center rounded-xl bg-secondary px-3 text-caption font-semibold text-foreground transition-transform active:scale-[0.99]"
+          >
+            {`${t('stock.startCount')} (${formatNumber(queueCount)})`}
+          </button>
+        )}
+      </div>
+
+      {groups.map((group) => (
+        <div key={group.category?.id ?? 'leftover'} className="flex flex-col gap-2.5">
+          {group.category && (
+            <h2 className="px-1 pt-1 text-h3">{categoryLabel(group.category, lang)}</h2>
+          )}
+          {group.products.map(({ product, rows }) => (
+            <ProductCard
               key={product.id}
               product={product}
               variants={variantsByProduct.get(product.id) ?? NO_VARIANTS}
-              lines={board.lines}
-              stockIndex={stockIndex}
-              order={order}
+              rows={rows}
+              reserve={reserve}
+              otherReserve={otherReserve}
               onOpen={openItem}
-              expanded={openProductId === product.id}
-              selectedSizeKey={selectedSizeKey}
-              onToggle={toggleProduct}
-              onSelectSize={selectSize}
             />
           ))}
-        </AnimatePresence>
-        {stockProducts.length === 0 && (
-          <p className="py-10 text-center text-caption text-muted-foreground">
-            {query.trim() ? t('stock.searchEmpty') : t('common.none')}
-          </p>
-        )}
-      </div>
+        </div>
+      ))}
+
+      {!hasAnyCard && (
+        <p className="py-10 text-center text-caption text-muted-foreground">
+          {searching
+            ? t('stock.searchEmpty')
+            : mode === 'orders'
+              ? t('stock.noOrdersHere')
+              : t('stock.nothingCountedHere')}
+        </p>
+      )}
 
       <StockItemSheet
         open={sheetOpen}
         onClose={() => setSheetOpen(false)}
         variantId={selection?.variantId ?? null}
-        stockId={selection?.stockId ?? readStockSource()}
+        stockId={selection?.stockId ?? reserve}
+        initialScope={selection?.scope ?? 'shelf'}
       />
-      <FirstCountSheet open={firstCountOpen} onClose={() => setFirstCountOpen(false)} />
+      <FirstCountSheet
+        open={firstCountOpen}
+        onClose={() => setFirstCountOpen(false)}
+        reserve={reserve}
+      />
     </div>
   )
 }
 
-/**
- * The reserve at a glance: its hero number of **physical pieces** (counted
- * `En stock` cells only), the two states that need the operator's eyes
- * (« Rupture », « à compter ») and how much of the normal assortment has
- * actually been counted.
- *
- * Beds are counted in pending orders, not in pieces: their pending total is a
- * neutral pill (« N en commande ») and never enters the pieces hero, the
- * ruptures or the inventory progress. Ink for the number, amber only when a
- * shortfall deserves attention — never crimson: a quantity is not money lost.
- */
-function StockSummaryCard({
-  pieces,
-  shelfState,
-  ruptures,
-  onOrder,
-  toCountCells,
-  countedCells,
-  totalCells,
-  partialReserveLabel,
-  onFirstCount,
-}: {
-  pieces: number | null
-  shelfState: 'connu' | 'partiel' | 'inconnu'
-  ruptures: number
-  onOrder: number
-  toCountCells: number
-  countedCells: number
-  totalCells: number
-  partialReserveLabel: string | null
-  onFirstCount: () => void
-}) {
-  const { t } = useI18n()
-  const ratio = totalCells > 0 ? countedCells / totalCells : 0
-  const unknown = pieces === null
-
-  return (
-    <section className="rounded-[1.5rem] bg-card p-4 shadow-card" data-stock-total="">
-      <div className="mt-1 flex items-baseline gap-2">
-        {unknown ? (
-          <span className="text-h2 font-semibold leading-none text-muted-foreground">
-            {t('stock.notCounted')}
-          </span>
-        ) : (
-          <motion.span
-            key={pieces}
-            initial={{ opacity: 0.4, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.16 }}
-            className="text-[2.375rem] font-bold leading-none tracking-[-0.04em] tabular-nums"
-          >
-            {formatNumber(pieces)}
-          </motion.span>
-        )}
-      </div>
-      {!unknown && (
-        <p className="mt-1 text-caption font-medium tabular-nums text-muted-foreground">
-          {pieces === 1 ? t('stock.pieceOne') : t('stock.pieces')}
-        </p>
-      )}
-      {shelfState === 'partiel' && partialReserveLabel && (
-        <p className="mt-1 text-caption font-medium leading-snug text-muted-foreground">
-          {t('stock.partialHint', { stock: partialReserveLabel })}
-        </p>
-      )}
-
-      <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-hairline pt-3">
-        {onOrder > 0 && (
-          <span className="inline-flex items-center rounded-full bg-secondary px-3 py-1.5 text-[0.6875rem] font-semibold text-foreground">
-            {t('stock.onOrderTotal', { n: quantityText(onOrder) })}
-          </span>
-        )}
-        {!unknown && (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary px-3 py-1.5 text-[0.6875rem] font-semibold text-muted-foreground">
-            {t('stock.rupture')}
-            <span className={cn('tabular-nums', ruptures > 0 ? 'text-capital' : 'text-foreground')}>
-              {formatNumber(ruptures)}
-            </span>
-          </span>
-        )}
-      </div>
-
-      {toCountCells > 0 && (
-        <button
-          type="button"
-          data-stock-first-count=""
-          onClick={onFirstCount}
-          className="mt-3 flex min-h-12 w-full items-center justify-center rounded-xl bg-secondary px-3 text-caption font-semibold text-foreground transition-transform active:scale-[0.99]"
-        >
-          {toCountCells === 1
-            ? t('stock.toCountOne')
-            : t('stock.toCount', { n: quantityText(toCountCells) })}
-        </button>
-      )}
-
-      {totalCells > 0 && countedCells > 0 && (
-        <div className="mt-3">
-          <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-            <div
-              className="h-full rounded-full bg-foreground/80"
-              style={{ width: `${Math.round(ratio * 100)}%` }}
-            />
-          </div>
-          <p className="mt-1.5 text-[0.625rem] font-medium tabular-nums text-faint-foreground">
-            {t('stock.progress', {
-              done: quantityText(countedCells),
-              total: quantityText(totalCells),
-            })}
-          </p>
-        </div>
-      )}
-    </section>
-  )
-}
-
-interface ModelCardProps {
+interface ProductCardProps {
   product: Product
   variants: readonly Variant[]
-  lines: ReadonlyMap<string, StockLineView>
-  stockIndex: StockIndex
-  order: number
-  onOpen: (variantId: string) => void
-}
-
-interface ShelfCardProps extends ModelCardProps {
-  expanded: boolean
-  selectedSizeKey: string | null
-  onToggle: (productId: string) => void
-  onSelectSize: (productId: string, key: string) => void
+  rows: readonly StockRowData[]
+  reserve: StockId
+  otherReserve: StockId
+  onOpen: (variantId: string, scope: StockSheetScope) => void
 }
 
 /**
- * Two layouts chosen by the data (UX-SPEC §4.1): a model without any colour
- * keeps the historical three-column grid untouched; as soon as one variant
- * carries a colour, the model becomes a shelf card. The split is a memoised
- * branch so a shelf's open/close never re-renders the legacy cards.
+ * One model, seen once: a header, then one row per visible size/shade.
+ * Coloured models group their shades under each size with family headers;
+ * every row ends with labelled pills for the chosen reserve.
  */
-const ModelCard = memo(function ModelCard({
+const ProductCard = memo(function ProductCard({
   product,
   variants,
-  lines,
-  stockIndex,
-  order,
+  rows,
+  reserve,
+  otherReserve,
   onOpen,
-  expanded,
-  selectedSizeKey,
-  onToggle,
-  onSelectSize,
-}: ShelfCardProps) {
+}: ProductCardProps) {
+  const { t, lang } = useI18n()
+  const name = lang === 'ar' ? product.nameAr : product.nameFr
   const colored = useMemo(() => variants.some((variant) => hasOptions(variant)), [variants])
-  if (!colored) {
-    return (
-      <LegacyModelCard
-        product={product}
-        variants={variants}
-        lines={lines}
-        stockIndex={stockIndex}
-        order={order}
-        onOpen={onOpen}
-      />
+  const rowById = useMemo(() => new Map(rows.map((row) => [row.variant.id, row])), [rows])
+
+  return (
+    <div
+      data-stock-row={product.id}
+      data-stock-layout={colored ? 'colors' : 'legacy'}
+      className="rounded-2xl bg-card p-3.5 shadow-card"
+    >
+      <div className="flex items-center gap-3">
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-secondary">
+          <ProductEmblem emblem={product.emblem} className="size-8" />
+        </span>
+        <p className="min-w-0 flex-1 truncate text-body font-semibold">{name}</p>
+      </div>
+
+      <div className="mt-2 flex flex-col">
+        {!colored &&
+          rows.map((row) => (
+            <VariantRow
+              key={row.variant.id}
+              row={row}
+              label={null}
+              reserve={reserve}
+              otherReserve={otherReserve}
+              onOpen={onOpen}
+            />
+          ))}
+
+        {colored &&
+          groupBySize(variants)
+            .map((group) => ({
+              group,
+              shades: group.variants
+                .map((variant) => rowById.get(variant.id))
+                .filter((row): row is StockRowData => row !== undefined),
+            }))
+            .filter(({ shades }) => shades.length > 0)
+            .map(({ group, shades }) => {
+              const families = groupByFamily(shades.map((row) => row.variant))
+              return (
+                <div key={sizeKey(group.sizeLabel)} className="mt-1.5 first:mt-0">
+                  <p
+                    dir="ltr"
+                    className="px-1 pb-0.5 text-[0.6875rem] font-semibold tabular-nums text-muted-foreground"
+                  >
+                    {sizeText(group.sizeLabel)}
+                  </p>
+                  {families.map((family) => {
+                    const first = family.variants[0]
+                    if (!first) return null
+                    const showFamily = families.length > 1 || family.familyKey !== ''
+                    const familyName =
+                      family.familyKey === '' ? t('common.noColor') : familyLabel(first, lang)
+                    return (
+                      <div key={family.familyKey || 'no-color'}>
+                        {showFamily && (
+                          <p className="px-1 pb-0.5 pt-1 text-[0.625rem] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+                            {familyName}
+                          </p>
+                        )}
+                        {family.variants.map((variant) => {
+                          const row = rowById.get(variant.id)
+                          if (!row) return null
+                          return (
+                            <VariantRow
+                              key={row.variant.id}
+                              row={row}
+                              label={shadeLabel(variant, lang) || null}
+                              reserve={reserve}
+                              otherReserve={otherReserve}
+                              onOpen={onOpen}
+                            />
+                          )
+                        })}
+                      </div>
+                    )
+                  })}
+                </div>
+              )
+            })}
+      </div>
+    </div>
+  )
+})
+
+interface VariantRowProps {
+  row: StockRowData
+  reserve: StockId
+  otherReserve: StockId
+  onOpen: (variantId: string, scope: StockSheetScope) => void
+  /** Full shade label for coloured models; null = plain size row. */
+  label: string | null
+}
+
+function VariantRow({ row, reserve, otherReserve, onOpen, label }: VariantRowProps) {
+  const { t, lang } = useI18n()
+  const { variant, entry } = row
+  const shelf = shelfDisplayOf({ qty: entry.shelfQty, counted: entry.shelfCounted })
+  const reserveLabel = t(stockLabelKey(reserve))
+  const otherLabel = t(stockLabelKey(otherReserve))
+  const fullLabel = label ?? sizeText(variant.sizeLabel)
+
+  const otherParts: string[] = []
+  if (entry.otherShelfCounted)
+    otherParts.push(
+      `${otherLabel} — ${t('stock.inStockSection')} : ${quantityText(entry.otherShelfQty ?? 0)}`,
     )
-  }
-  return (
-    <ColorModelCard
-      product={product}
-      variants={variants}
-      lines={lines}
-      stockIndex={stockIndex}
-      order={order}
-      onOpen={onOpen}
-      expanded={expanded}
-      selectedSizeKey={selectedSizeKey}
-      onToggle={onToggle}
-      onSelectSize={onSelectSize}
-    />
-  )
-})
+  if (entry.otherOrderQty > 0)
+    otherParts.push(
+      `${otherLabel} — ${t('stock.onOrderSection')} : ${quantityText(entry.otherOrderQty)}`,
+    )
 
-/** The historical card: one three-column grid of size chips, no fold. */
-const LegacyModelCard = memo(function LegacyModelCard({
-  product,
-  variants,
-  lines,
-  stockIndex: _stockIndex,
-  order,
-  onOpen,
-}: ModelCardProps) {
-  void _stockIndex
-  const { t, lang } = useI18n()
-  const name = lang === 'ar' ? product.nameAr : product.nameFr
+  const hex = label ? optionHexOf(variant) : null
 
   return (
-    <motion.div
-      data-stock-row={product.id}
-      data-stock-layout="legacy"
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.28, delay: Math.min(order * 0.03, 0.15), ease: [0.22, 1, 0.36, 1] }}
-      className="rounded-2xl bg-card p-3.5 shadow-card"
+    <div
+      data-stock-variant-row={variant.id}
+      data-stock-shade={label ? (variant.optionLabel ?? '') : undefined}
+      className="flex min-h-14 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-2 py-1.5"
     >
-      <div className="flex items-center gap-3">
-        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-secondary">
-          <ProductEmblem emblem={product.emblem} className="size-8" />
-        </span>
-        <p className="min-w-0 flex-1 truncate text-body font-semibold">{name}</p>
-      </div>
-
-      <div className="mt-3 grid grid-cols-3 gap-1.5">
-        {variants.map((variant) => {
-          const line = lines.get(variant.id)
-          const madeToOrder = variant.availability === 'commande'
-          const shelfTotal = line?.shelfTotal ?? 0
-          const orderTotal = line?.orderTotal ?? 0
-          // ADR 0014: a variant can live both lives. The chip's main value is
-          // the orders queue when it exists (and leads), otherwise the shelf;
-          // the other counter rides in the micro-line.
-          const showOrdersMain = madeToOrder || orderTotal > 0
-          const state = showOrdersMain
-            ? 'order'
-            : !line || line.shelfState === 'inconnu'
-              ? 'uncounted'
-              : shelfTotal > 0
-                ? 'available'
-                : shelfTotal < 0
-                  ? 'deficit'
-                  : 'rupture'
-          const reserveMicro = (() => {
-            if (!line) return null
-            const shelfMicro = (() => {
-              const a = line.reserves.stock1.counted ? String(line.reserves.stock1.qty ?? 0) : '?'
-              const b = line.reserves.stock2.counted ? String(line.reserves.stock2.qty ?? 0) : '?'
-              return line.shelfState === 'partiel' || a !== b ? `S1 ${a} · S2 ${b}` : null
-            })()
-            if (showOrdersMain) {
-              const a = line.reserves.stock1.orderQty
-              const b = line.reserves.stock2.orderQty
-              const ordersMicro = a !== b ? `S1 ${formatNumber(a)} · S2 ${formatNumber(b)}` : null
-              return ordersMicro
-            }
-            if (orderTotal > 0) {
-              return shelfMicro
-                ? `${shelfMicro} · +${formatNumber(orderTotal)}`
-                : `+${formatNumber(orderTotal)}`
-            }
-            return shelfMicro
-          })()
-          return (
-            <button
-              key={variant.id}
-              type="button"
-              data-stock-quantity={
-                showOrdersMain
-                  ? String(orderTotal)
-                  : state === 'uncounted'
-                    ? 'uncounted'
-                    : String(shelfTotal)
-              }
-              onClick={() => onOpen(variant.id)}
+      <span className="flex min-w-0 flex-1 basis-[8rem] flex-col">
+        <span className="flex min-w-0 items-center gap-2">
+          {label && (
+            <span
+              aria-hidden="true"
               className={cn(
-                'flex min-h-11 flex-col items-center justify-center gap-0 rounded-xl px-1.5 py-1 text-center transition-transform active:scale-[0.98]',
-                (state === 'available' || state === 'rupture') && 'bg-secondary',
-                state === 'deficit' && 'bg-capital-soft',
-                state === 'uncounted' &&
-                  'border border-dashed border-muted-foreground/30 bg-transparent',
-                state === 'order' && 'bg-secondary/50',
+                'size-3.5 shrink-0 rounded-full',
+                hex
+                  ? 'ring-1 ring-inset ring-border'
+                  : 'border border-dashed border-muted-foreground/40',
               )}
-            >
-              <span
-                dir="ltr"
-                className="max-w-full truncate text-[0.6875rem] font-semibold tabular-nums text-muted-foreground"
-              >
-                {sizeText(variant.sizeLabel)}
-              </span>
-              <span
-                className={cn(
-                  'max-w-full leading-tight tabular-nums',
-                  state === 'order' ? 'text-[0.6875rem]' : 'text-[0.75rem]',
-                  state === 'available' && 'font-bold text-foreground',
-                  (state === 'rupture' || state === 'uncounted') &&
-                    'font-semibold text-muted-foreground',
-                  state === 'deficit' && 'font-bold text-capital',
-                  state === 'order' && 'font-semibold text-foreground',
-                )}
-              >
-                {state === 'uncounted'
-                  ? t('stock.notCounted')
-                  : state === 'order'
-                    ? t('stock.onOrder', { n: quantityText(orderTotal) })
-                    : state === 'available'
-                      ? formatNumber(shelfTotal)
-                      : t('stock.rupture')}
-              </span>
-              {reserveMicro && (
-                <span
-                  dir="ltr"
-                  className="max-w-full truncate text-[0.5625rem] font-medium tabular-nums text-faint-foreground"
-                >
-                  {reserveMicro}
-                </span>
-              )}
-            </button>
-          )
-        })}
-      </div>
-    </motion.div>
-  )
-})
-
-/**
- * A coloured model becomes a shelf (UX-SPEC §4.2–§4.4): the header summary
- * counts colours, shades and pending beds; a size rail shows each **size
- * total**; the open shelf lists the selected size's shades grouped by colour,
- * one line per shade with its own quantity. `data-stock-quantity` lives on the
- * shade line — a size total is an aggregate, never a variant quantity.
- */
-function ColorModelCard({
-  product,
-  variants,
-  lines,
-  stockIndex,
-  order,
-  onOpen,
-  expanded,
-  selectedSizeKey,
-  onToggle,
-  onSelectSize,
-}: ShelfCardProps) {
-  const { t, lang } = useI18n()
-  const name = lang === 'ar' ? product.nameAr : product.nameFr
-  const shelfId = `stock-shelf-${product.id}`
-
-  const sizeRows = useMemo(
-    () =>
-      groupBySize(variants).map((group) => ({
-        group,
-        total: sizeTotalOf(group.variants, stockIndex),
-      })),
-    [variants, stockIndex],
-  )
-  const summary = useMemo(() => colorSummaryOf(variants, stockIndex), [variants, stockIndex])
-  const selectedIndex = useMemo(() => {
-    if (!selectedSizeKey) return 0
-    const index = sizeRows.findIndex(({ group }) => sizeKey(group.sizeLabel) === selectedSizeKey)
-    return index >= 0 ? index : 0
-  }, [sizeRows, selectedSizeKey])
-  const selected = sizeRows[selectedIndex]
-
-  // One shelf is mounted at a time, so this projection only runs for the open
-  // card: the closed cards merely computed their size totals above.
-  const shelf = useMemo(() => {
-    if (!selected) return { groups: [], colors: 0, ruptures: 0, anyCounted: false }
-    const groups = groupByFamily(selected.group.variants)
-    let colors = 0
-    let ruptures = 0
-    let anyCounted = false
-    for (const group of groups) {
-      const colorless = group.familyKey === ''
-      if (!colorless) colors += 1
-      for (const variant of group.variants) {
-        const line = lines.get(variant.id)
-        if (!line) continue
-        if (variant.availability === 'commande') {
-          if (line.orderTotal > 0) anyCounted = true
-          continue
-        }
-        if (line.shelfState === 'inconnu') continue
-        anyCounted = true
-        // A bed is a work queue, never a rupture: only shelves can be out.
-        ruptures += line.ruptures
-      }
-    }
-    return { groups, colors, ruptures, anyCounted }
-  }, [selected, lines])
-
-  return (
-    <motion.div
-      data-stock-row={product.id}
-      data-stock-layout="colors"
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.28, delay: Math.min(order * 0.03, 0.15), ease: [0.22, 1, 0.36, 1] }}
-      className="rounded-2xl bg-card p-3.5 shadow-card"
-    >
-      <div className="flex items-center gap-3">
-        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-secondary">
-          <ProductEmblem emblem={product.emblem} className="size-8" />
+              style={hex ? { backgroundColor: hex } : undefined}
+            />
+          )}
+          <bdi
+            className="min-w-0 break-words text-body font-semibold leading-tight"
+            dir={label ? undefined : 'ltr'}
+          >
+            {label ? shadeName(variant, lang) : fullLabel}
+          </bdi>
         </span>
-        <p className="min-w-0 flex-1 truncate text-body font-semibold">{name}</p>
+        {otherParts.length > 0 && (
+          <span className="mt-0.5 truncate text-[0.6875rem] font-medium tabular-nums text-faint-foreground">
+            {otherParts.join(' · ')}
+          </span>
+        )}
+        {entry.lateCount > 0 && (
+          <span className="mt-0.5 text-[0.6875rem] font-semibold tabular-nums text-capital">
+            {t('stock.lateAfterCount', { n: quantityText(entry.lateCount) })}
+          </span>
+        )}
+      </span>
+
+      <span className="flex shrink-0 flex-wrap justify-end gap-2">
         <button
           type="button"
-          aria-label={name}
-          aria-expanded={expanded}
-          // Only point at the shelf while it is mounted: a collapsed card has no
-          // target in the DOM and an invalid `aria-controls` misleads screen readers.
-          aria-controls={expanded ? shelfId : undefined}
-          onClick={() => onToggle(product.id)}
-          className="grid size-11 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors active:bg-secondary"
+          data-stock-pill="shelf"
+          data-stock-quantity={shelfQuantityOf(shelf)}
+          aria-label={`${fullLabel} — ${t('stock.inStockSection')}: ${shelfSpokenOf(shelf, t)} (${reserveLabel})`}
+          onClick={() => onOpen(variant.id, 'shelf')}
+          className={cn(
+            'flex min-h-12 items-center justify-center rounded-xl px-3 text-caption font-bold tabular-nums transition-transform active:scale-[0.98]',
+            shelf.kind === 'uncounted' &&
+              'border border-dashed border-muted-foreground/40 text-muted-foreground',
+            shelf.kind === 'available' && 'bg-secondary text-foreground',
+            shelf.kind === 'deficit' && 'bg-secondary text-capital',
+            shelf.kind === 'rupture' && 'bg-secondary/60 text-muted-foreground',
+          )}
         >
-          <ChevronDownIcon
-            className={cn('size-5 transition-transform duration-200', expanded && 'rotate-180')}
-            aria-hidden="true"
-          />
+          {shelf.kind === 'uncounted'
+            ? t('stock.countMe')
+            : `${t('stock.inStockSection')} : ${shelfTextOf(shelf, t)}`}
         </button>
-      </div>
-
-      <p className="mt-1 text-[0.625rem] font-medium text-faint-foreground">
-        {countText(t, 'common.colorCountOne', 'common.colorCount', summary.colors)}
-        {' · '}
-        {countText(t, 'common.shadeCountOne', 'common.shadeCount', summary.shades)}
-        {summary.onOrder > 0 && (
-          <>
-            {' · '}
-            {t('stock.onOrder', { n: quantityText(summary.onOrder) })}
-          </>
-        )}
-      </p>
-
-      {sizeRows.length > 1 && (
-        <div
-          role="group"
-          aria-label={t('sheet.size')}
-          className="rail-fade no-scrollbar mt-2.5 flex gap-2 overflow-x-auto pb-1"
-        >
-          {sizeRows.map(({ group, total }, index) => {
-            const active = index === selectedIndex
-            return (
-              <button
-                key={sizeKey(group.sizeLabel)}
-                type="button"
-                data-stock-size={group.sizeLabel}
-                data-stock-size-total={total.value}
-                aria-pressed={active}
-                onClick={() => onSelectSize(product.id, sizeKey(group.sizeLabel))}
-                className={cn(
-                  'flex min-h-14 min-w-[4.75rem] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl px-2.5 transition-colors active:scale-[0.98]',
-                  active
-                    ? 'bg-foreground text-background shadow-card'
-                    : 'bg-secondary text-foreground',
-                )}
-              >
-                <span
-                  dir="ltr"
-                  className={cn(
-                    'max-w-full truncate text-[0.65625rem] font-semibold tabular-nums',
-                    active ? 'text-background/80' : 'text-muted-foreground',
-                  )}
-                >
-                  {sizeText(group.sizeLabel)}
-                </span>
-                <span
-                  className={cn(
-                    'max-w-full break-words text-center text-[0.75rem] leading-[1.15] tabular-nums',
-                    active
-                      ? 'font-semibold text-background'
-                      : cn('font-semibold', sizeTotalValueClass(total)),
-                  )}
-                >
-                  {sizeTotalTextOf(total, t)}
-                </span>
-              </button>
-            )
-          })}
-        </div>
-      )}
-
-      <AnimatePresence initial={false}>
-        {expanded && selected && (
-          <motion.div
-            key="shelf"
-            id={shelfId}
-            data-stock-shelf=""
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: 'auto' }}
-            exit={{ opacity: 0, height: 0 }}
-            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-            className="overflow-hidden"
+        {entry.orderQty > 0 && (
+          <button
+            type="button"
+            data-stock-pill="orders"
+            data-stock-quantity={String(entry.orderQty)}
+            data-stock-order-quantity={String(entry.orderQty)}
+            aria-label={`${fullLabel} — ${t('stock.onOrderSection')}: ${t('stock.onOrder', { n: quantityText(entry.orderQty) })} (${reserveLabel})`}
+            onClick={() => onOpen(variant.id, 'orders')}
+            className="flex min-h-12 items-center justify-center rounded-xl bg-secondary px-3 text-caption font-bold tabular-nums text-foreground transition-transform active:scale-[0.98]"
           >
-            <div className="border-t border-hairline pt-3">
-              {(shelf.colors > 0 || shelf.ruptures > 0) && (
-                <p className="flex flex-wrap items-center gap-x-1.5 text-[0.625rem] font-semibold text-muted-foreground">
-                  {shelf.colors > 0 &&
-                    countText(t, 'common.colorCountOne', 'common.colorCount', shelf.colors)}
-                  {shelf.colors > 0 && shelf.ruptures > 0 && <span aria-hidden="true">·</span>}
-                  {shelf.ruptures > 0 && (
-                    <span className="inline-flex items-center gap-1">
-                      {t('stock.rupture')}
-                      <span className="tabular-nums text-foreground">
-                        {formatNumber(shelf.ruptures)}
-                      </span>
-                    </span>
-                  )}
-                </p>
-              )}
-
-              <div className="mt-1.5 flex flex-col gap-3">
-                {shelf.groups.map((group) => {
-                  const first = group.variants[0]
-                  if (!first) return null
-                  const groupName =
-                    group.familyKey === '' ? t('common.noColor') : familyLabel(first, lang)
-                  return (
-                    <div
-                      key={group.familyKey || 'no-color'}
-                      role="group"
-                      aria-label={t('common.shadesOf', { name: groupName })}
-                    >
-                      <p className="px-2 text-[0.625rem] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
-                        {groupName}
-                      </p>
-                      <div className="mt-0.5 flex flex-col">
-                        {group.variants.map((variant) => (
-                          <ShadeRow
-                            key={variant.id}
-                            variant={variant}
-                            lines={lines}
-                            onOpen={onOpen}
-                          />
-                        ))}
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-
-              {!shelf.anyCounted && (
-                <p className="mt-1.5 px-2 text-[0.6875rem] leading-snug text-muted-foreground">
-                  {t('stock.ledgerHint')}
-                </p>
-              )}
-            </div>
-          </motion.div>
+            {`${t('stock.onOrderSection')} : ${quantityText(entry.orderQty)}`}
+          </button>
         )}
-      </AnimatePresence>
-    </motion.div>
-  )
-}
-
-/**
- * One shade of the open shelf: its colour dot, its short name and its own value
- * (pieces, « Rupture », « Non compté », « N en commande »). The accessible label
- * carries the **full** name (colour included) and a spoken quantity with its
- * unit — the dot and the ink are never the only signal. Tapping opens the item
- * sheet on that exact variant and reserve.
- */
-function ShadeRow({
-  variant,
-  lines,
-  onOpen,
-}: {
-  variant: Variant
-  lines: ReadonlyMap<string, StockLineView>
-  onOpen: (variantId: string) => void
-}) {
-  const { t, lang } = useI18n()
-  const line = lines.get(variant.id)
-  const cell = {
-    qty: line?.shelfTotal ?? 0,
-    counted: (line?.shelfState ?? 'inconnu') !== 'inconnu',
-  }
-  const pending =
-    variant.availability === 'commande' ? { qty: line?.orderTotal ?? 0, counted: true } : null
-  const display = shadeDisplayOf(variant.availability, cell, pending)
-  const hex = optionHexOf(variant)
-  // The full label comes from the domain: one helper for every surface. The
-  // size is only a defensive fallback for a colourless variant that a partially
-  // saved catalogue could leave on a coloured model's shelf.
-  const label = shadeLabel(variant, lang) || sizeText(variant.sizeLabel)
-
-  return (
-    <button
-      type="button"
-      data-stock-shade={variant.optionLabel ?? ''}
-      data-stock-quantity={shadeQuantityOf(display)}
-      aria-label={`${label} — ${shadeSpokenOf(display, t)}`}
-      onClick={() => onOpen(variant.id)}
-      className="flex min-h-12 w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-start transition-colors active:bg-secondary"
-    >
-      <span
-        aria-hidden="true"
-        className={cn(
-          'size-3.5 shrink-0 rounded-full',
-          hex ? 'ring-1 ring-inset ring-border' : 'border border-dashed border-muted-foreground/40',
-        )}
-        style={hex ? { backgroundColor: hex } : undefined}
-      />
-      <bdi className="min-w-0 flex-1 text-caption font-semibold leading-tight">
-        {shadeName(variant, lang)}
-      </bdi>
-      <span className={cn('min-w-[5.25rem] text-end tabular-nums', shadeValueClass(display))}>
-        {shadeTextOf(display, t)}
-        {/* ADR 0014: a shelf shade can also carry pending orders. */}
-        {variant.availability !== 'commande' &&
-          (line?.orderTotal ?? 0) > 0 &&
-          display.kind !== 'orderQty' &&
-          ` · ${t('stock.onOrder', { n: quantityText(line?.orderTotal ?? 0) })}`}
       </span>
-    </button>
+    </div>
   )
-}
-
-function shadeValueClass(display: ShadeDisplay): string {
-  switch (display.kind) {
-    case 'available':
-      return 'text-[0.8125rem] font-bold text-foreground'
-    case 'deficit':
-      return 'text-[0.8125rem] font-bold text-capital'
-    case 'rupture':
-      return 'text-[0.75rem] font-semibold text-muted-foreground'
-    case 'uncounted':
-      return 'text-[0.75rem] font-medium text-muted-foreground'
-    case 'orderQty':
-      return 'text-[0.75rem] font-semibold text-foreground'
-    case 'order':
-      return 'text-[0.75rem] font-medium text-muted-foreground'
-  }
-}
-
-function sizeTotalValueClass(total: SizeTotal): string {
-  switch (total.display.kind) {
-    case 'pieces':
-      return total.display.qty < 0 ? 'text-capital' : 'text-foreground'
-    case 'rupture':
-    case 'uncounted':
-    case 'order':
-      return 'text-muted-foreground'
-    case 'orderQty':
-      return 'text-foreground'
-  }
 }

@@ -163,10 +163,11 @@ and the vendored `.agents/skills/` library.
   touch callouts, per-category ranking, every sold line archived under its
   sale-time category, month/year revenue report exportable as an offline PDF
   in FR or AR from the bespoke writer (no runtime dependency).
-- **Stock** — owner-only projection over both ledgers (own + linked mirror):
-  counted quantity vs _Non compté_ / _En commande_; inventory writes an absolute
-  count, reception adds, transfer needs both reserves counted; pending beds list
-  their buyers (name/phone/date/state — never an amount).
+- **Stock** — owner-only projection over both ledgers (own + linked mirror),
+  one reserve at a time, product first (ADR 0016): sticky reserve/search/mode
+  bar, one card per product grouped by type, labelled shelf/order pills per
+  row; inventory writes an absolute count, reception adds, transfer needs
+  both reserves counted; pending beds list their buyers (never an amount).
 - **Sync & unlock** — first online unlock imports a pristine cloud snapshot once
   and stores the local PBKDF2 verifier; later unlocks answer on-device instantly
   and refresh the Supabase session in the background. Offline writes queue in the
@@ -218,6 +219,39 @@ independently (`count_scope`, migration 009 — apply it before deploying). Each
 line carries a free note. Changing a variant's default availability is free
 again — past movements keep their own meaning. See
 [`docs/adr/0014-nature-par-vente.md`](docs/adr/0014-nature-par-vente.md).
+
+**ADR 0015 (same day): stock facile.** The home shows ONE reserve at a time
+(memorised Stock 1/Stock 2 switcher) then two visible boxes — counted shelf
+pieces and pending orders, a variant may sit in both — plus a collapsed
+« Pas encore compté »; the other reserve is named in a micro-line, never
+hidden. The item sheet shows both counters of the active reserve as tappable
+cards (the tapped section/scope decides the actions; shelf counting is open
+to every variant, finished beds included), buyer cards follow the active
+reserve, and history/undo/repair collapse into « Détails ». Category tabs and
+the combined hero leave the Stock home (search replaces them). Ledger,
+scopes and INV-S1 unchanged; no migration. See
+[`docs/adr/0015-stock-par-reserve-et-sections.md`](docs/adr/0015-stock-par-reserve-et-sections.md).
+
+**ADR 0016 (same day): product-first navigation.** The two visible sections
+of 0015 buried pending orders under the whole shelf list and split each
+product in two distant places. The home is now ONE product-first list
+(grouped by category, each product once) whose rows carry labelled
+`En stock` / `Sur commande` / `À compter` pills for the chosen reserve, under
+a **sticky** bar (reserve switcher, search with clear, mode chips:
+Tout / type / Sur commande). Search matches name/size/shade/buyer at row
+level and reveals otherwise-hidden inactive products. The sheet's reserve
+switcher lives in its fixed drawer header. Ledger and INV-S1 unchanged; see
+[`docs/adr/0016-stock-navigation-produit-dabord.md`](docs/adr/0016-stock-navigation-produit-dabord.md).
+
+**ADR 0017 (same day): received-after-count detection.** The server stamps
+`created_at` from the _originating_ device's clock, so a movement synced
+after a count but stamped before it was silently excluded by the baseline.
+Mirror rows now carry a local-only first-receipt stamp (`receivedAt`, never
+pushed); the projection flags such movements per reserve/scope
+(`lateShelfQty`/`lateOrderQty`/`lateCount`) and the Stock home + sheet show
+« Reçu après le comptage — à vérifier » (repair = recount). Legacy rows
+without stamps never false-flag. Cross-shop scenario matrix + pilot
+checklist: [`docs/shop2-stock-matrix.md`](docs/shop2-stock-matrix.md).
 
 ## Commands
 

@@ -24,5 +24,8 @@ Une décision est enregistrée seulement si elle est **difficile à inverser**, 
 - [0012 — Couleurs et nuances : une nuance est une variante](./0012-couleurs-et-nuances.md)
 - [0013 — Stock visible simple : un total par variante, les cartes de commandes font foi](./0013-stock-visible-simple.md)
 - [0014 — Nature par vente : le vendeur choisit « En stock » ou « Sur Commande » à chaque ligne](./0014-nature-par-vente.md)
+- [0015 — Stock facile : une réserve à la fois, deux boîtes visibles](./0015-stock-par-reserve-et-sections.md)
+- [0016 — Navigation produit d'abord : un produit, un endroit, barre collante](./0016-stock-navigation-produit-dabord.md)
+- [0017 — Reçu après comptage : l'arrivée prime sur l'horloge de l'autre téléphone](./0017-stock-recu-apres-comptage.md)
 
 L'ADR 0004 reste un document historique : ses exemples de vocabulaire comptoir (`رأس المال`) ont été renommés depuis (voir 0008).

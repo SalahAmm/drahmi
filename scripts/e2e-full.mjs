@@ -95,28 +95,21 @@ async function tapKey(page, key) {
   await page.waitForTimeout(120)
 }
 
-function reserveText(page, reserve) {
-  return page
-    .locator(`[data-stock-reserve="${reserve}"]`)
+// ADR 0016: reserve pills are label-only; the quantity lives on the shelf
+// counter card of the ACTIVE reserve. Switch the header pill when needed.
+async function shelfQtyFor(page, reserve) {
+  const pill = page.locator(`[data-stock-reserve="${reserve}"]`)
+  if ((await pill.getAttribute('aria-pressed').catch(() => null)) !== 'true') {
+    await pill.click()
+    await page.waitForTimeout(300)
+  }
+  const txt = await page
+    .locator('[data-stock-scope-card="shelf"] span[dir="ltr"]')
+    .first()
     .innerText()
     .catch(() => '')
-}
-function reserveQty(text) {
-  // The reserve button renders label and quantity on separate lines
-  // ("STOCK 1" / "7"): the quantity is the LAST line that is a plain number.
-  const lines = text
-    .replace(/[\u2066-\u2069\u200e\u200f\u00a0]/g, ' ')
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .reverse()
-  for (const line of lines) {
-    if (/^-?\d[\d\s]*$/.test(line)) {
-      const n = Number(line.replace(/[^\d-]/g, ''))
-      return Number.isFinite(n) ? n : null
-    }
-  }
-  return null
+  const n = Number(txt.replace(/[^\d-]/g, ''))
+  return txt.trim() !== '—' && Number.isFinite(n) ? n : null
 }
 
 async function bodyText(page) {
@@ -190,26 +183,26 @@ try {
     await page.waitForTimeout(800)
   }
   await openVitality90()
-  check(
-    (await reserveQty(await reserveText(page, 'stock1'))) === 7,
-    'sheet: Stock 1 = 7 after first count',
-  )
+  check((await shelfQtyFor(page, 'stock1')) === 7, 'sheet: Stock 1 = 7 after first count')
 
   await page.getByRole('button', { name: 'Ajouter' }).first().click()
   await tapKey(page, '3')
   await page.getByRole('button', { name: 'Ajouter au stock' }).click()
   await page.waitForTimeout(900)
-  check((await reserveQty(await reserveText(page, 'stock1'))) === 10, 'receive +3 → Stock 1 = 10')
+  check((await shelfQtyFor(page, 'stock1')) === 10, 'receive +3 → Stock 1 = 10')
 
   await page.getByRole('button', { name: 'Retirer' }).first().click()
   await tapKey(page, '2')
   await page.getByRole('button', { name: 'Retirer' }).last().click()
   await page.waitForTimeout(900)
-  check((await reserveQty(await reserveText(page, 'stock1'))) === 8, 'remove 2 → Stock 1 = 8')
+  check((await shelfQtyFor(page, 'stock1')) === 8, 'remove 2 → Stock 1 = 8')
 
+  // Undo lives in the collapsed Détails section (ADR 0015/0016).
+  await page.getByRole('button', { name: /Détails/ }).click()
+  await page.waitForTimeout(400)
   await page.getByRole('button', { name: /Annuler la dernière/ }).click()
   await page.waitForTimeout(900)
-  check((await reserveQty(await reserveText(page, 'stock1'))) === 10, 'undo last → Stock 1 = 10')
+  check((await shelfQtyFor(page, 'stock1')) === 10, 'undo last → Stock 1 = 10')
 
   // ── Transfer: inline count of Stock 2, then move 2 ───────────────────────
   await page.getByRole('button', { name: 'Déplacer' }).first().click()
@@ -224,18 +217,26 @@ try {
   await tapKey(page, '5')
   await page.getByRole('button', { name: 'Enregistrer le comptage' }).click()
   await page.waitForTimeout(900)
-  check((await reserveQty(await reserveText(page, 'stock2'))) === 5, 'inline count → Stock 2 = 5')
   // After the inline count the app returns to the move panel on the ORIGINAL
-  // reserve (Stock 1) — the transfer direction must not silently flip.
-  check(
-    (await reserveQty(await reserveText(page, 'stock1'))) === 10,
-    'after inline count: back on Stock 1 (10)',
-  )
+  // reserve (Stock 1) — the transfer direction must not silently flip. The
+  // move CTA enabling proves Stock 2 is now counted; its exact quantity is
+  // re-read on the shelf card after the transfer below.
+  check((await shelfQtyFor(page, 'stock1')) === 10, 'after inline count: back on Stock 1 (10)')
   await tapKey(page, '2')
+  // With a quantity typed, the move CTA enabling proves Stock 2 is counted.
+  check(
+    await page
+      .getByRole('button', { name: 'Déplacer' })
+      .last()
+      .isEnabled()
+      .catch(() => false),
+    'inline count → Stock 2 counted (move enabled)',
+  )
   await page.getByRole('button', { name: 'Déplacer' }).last().click()
   await page.waitForTimeout(900)
-  check((await reserveQty(await reserveText(page, 'stock1'))) === 8, 'transfer 2 → Stock 1 = 8')
-  check((await reserveQty(await reserveText(page, 'stock2'))) === 7, 'transfer 2 → Stock 2 = 7')
+  check((await shelfQtyFor(page, 'stock1')) === 8, 'transfer 2 → Stock 1 = 8')
+  check((await shelfQtyFor(page, 'stock2')) === 7, 'transfer 2 → Stock 2 = 7')
+  await shelfQtyFor(page, 'stock1')
   await shot(page, 'e2e-02-stock-sheet')
   await page.getByRole('button', { name: 'Fermer' }).first().click()
   await page.waitForTimeout(500)
@@ -257,7 +258,7 @@ try {
   await page.waitForTimeout(1_500)
   check(true, 'mattress sale completed')
   await openVitality90AfterSale(page)
-  check((await reserveQty(await reserveText(page, 'stock1'))) === 7, 'mattress sale → Stock 1 = 7')
+  check((await shelfQtyFor(page, 'stock1')) === 7, 'mattress sale → Stock 1 = 7')
   await page.getByRole('button', { name: 'Fermer' }).first().click()
   await page.waitForTimeout(500)
 
@@ -291,10 +292,13 @@ try {
   await page.getByPlaceholder('Rechercher un produit ou un client…').fill('Test E2E Sara')
   await page.waitForTimeout(700)
   // Home search filters to the product; the buyer card itself lives in the
-  // item sheet (ADR 0014). Open the Niva row's first size chip.
+  // item sheet (ADR 0014). Open the 160×190 row's ORDERS pill (ADR 0016).
   const nivaRow = page.locator('[data-stock-row]', { hasText: 'Niva' }).first()
   check(await nivaRow.isVisible().catch(() => false), 'stock search finds the buyer’s product')
-  await nivaRow.getByRole('button').first().click()
+  await nivaRow
+    .locator('[data-stock-variant-row]', { hasText: '160×190' })
+    .locator('[data-stock-pill="orders"]')
+    .click({ timeout: 90_000 })
   await page.waitForTimeout(800)
   check(
     await page

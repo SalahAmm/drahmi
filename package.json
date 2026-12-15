@@ -19,6 +19,7 @@
     "format:check": "prettier --check .",
     "smoke:staging": "node scripts/staging-smoke.mjs",
     "qa:vendeur": "node scripts/qa-vendeur.mjs",
+    "qa:restore": "node scripts/qa-restore-drill.mjs",
     "provision:linked": "node scripts/provision-linked-shop.mjs",
     "verify:linked": "node scripts/verify-linked-shop.mjs",
     "typecheck:api": "tsc -p tsconfig.api.json --noEmit"

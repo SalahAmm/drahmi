@@ -20,6 +20,7 @@ import {
   applyLinkedStock,
   fetchLinkedStock,
   loadLinkedStock,
+  mergeReceivedAt,
   resetLinkedStockTtl,
   syncLinkedStock,
 } from './stock-link'
@@ -253,6 +254,40 @@ describe('fetchLinkedStock', () => {
   })
 })
 
+describe('mergeReceivedAt (ADR 0017)', () => {
+  const base = {
+    stockId: 'stock1' as const,
+    variantId: VARIANT,
+    deltaQty: -1,
+    kind: 'vente' as const,
+    active: true,
+    saleId: null,
+    saleLineId: null,
+    toStockId: null,
+    note: null,
+    businessDate: '2026-01-02',
+  }
+
+  it('stamps first-seen rows once and preserves the stamp on later syncs', () => {
+    const first = mergeReceivedAt(
+      [{ ...base, id: 'm-1', createdAt: '2026-01-02T09:00:00.000Z' }],
+      new Map(),
+      '2026-01-02T11:00:00.000Z',
+    )
+    expect(first[0]?.receivedAt).toBe('2026-01-02T11:00:00.000Z')
+
+    // Same id flipped inactive later: the FIRST receipt time is kept, so a
+    // movement received after a count stays provably late.
+    const second = mergeReceivedAt(
+      [{ ...base, id: 'm-1', active: false, createdAt: '2026-01-02T09:00:00.000Z' }],
+      new Map(first.map((m) => [m.id, m.receivedAt ?? m.createdAt])),
+      '2026-01-02T12:00:00.000Z',
+    )
+    expect(second[0]?.receivedAt).toBe('2026-01-02T11:00:00.000Z')
+    expect(second[0]?.active).toBe(false)
+  })
+})
+
 describe('applyLinkedStock', () => {
   it('replaces the mirror in its own store and leaves the outbox untouched', async () => {
     const db = await getDb()
@@ -290,7 +325,11 @@ describe('applyLinkedStock', () => {
 
     await applyLinkedStock(movements)
 
-    expect(await loadLinkedStock()).toEqual(movements)
+    // Rows are stored verbatim plus their first-receipt stamp (ADR 0017).
+    const loaded = await loadLinkedStock()
+    expect(loaded).toHaveLength(1)
+    expect(loaded[0]).toMatchObject(movements[0] as object)
+    expect(typeof loaded[0]?.receivedAt).toBe('string')
     // The mirror is a read-only cache: applying it can never queue a cloud row
     // and can never write into the device's own ledger.
     expect(await db.getAll('outbox')).toHaveLength(0)

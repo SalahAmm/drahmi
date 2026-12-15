@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -218,17 +218,29 @@ function stockRow(productId: string): HTMLElement {
   return row
 }
 
-/** Opens the item sheet of the model's only size. */
-async function openSheet(productId: string): Promise<void> {
+/** Opens the item sheet of the model's only size, on its orders pill when it has one. */
+async function openSheet(productId: string): Promise<User> {
   const user = userEvent.setup()
-  const [chip] = within(stockRow(productId)).getAllByRole('button')
-  if (!chip) throw new Error(`Size chip of ${productId} missing`)
-  await user.click(chip)
+  const card = stockRow(productId)
+  const pill =
+    card.querySelector<HTMLElement>('[data-stock-pill="orders"]') ??
+    card.querySelector<HTMLElement>('[data-stock-pill="shelf"]')
+  if (!pill) throw new Error(`Size pill of ${productId} missing`)
+  await user.click(pill)
+  return user
+}
+
+type User = ReturnType<typeof userEvent.setup>
+
+/** History lives in the collapsed Détails section (ADR 0015). */
+async function openDetails(user: User): Promise<void> {
+  await user.click(screen.getByRole('button', { name: new RegExp(fr('stock.details')) }))
 }
 
 beforeEach(() => {
   toastAdd.mockClear()
   sequence = 0
+  localStorage.clear()
   resetStores()
 })
 
@@ -249,7 +261,8 @@ describe('bed cell: the count row is the unnamed share, never an absolute count'
       [BED_LINE],
     )
     renderStock()
-    await openSheet(PRODUCT_LITS.id)
+    const user = await openSheet(PRODUCT_LITS.id)
+    await openDetails(user)
 
     // The history row explains what it stores, in the buyer list's own words,
     // and never prints the negative internal number.
@@ -274,7 +287,8 @@ describe('bed cell: the count row is the unnamed share, never an absolute count'
       [BED_LINE],
     )
     renderStock()
-    await openSheet(PRODUCT_LITS.id)
+    const user = await openSheet(PRODUCT_LITS.id)
+    await openDetails(user)
 
     // Buyer list: the unique exact reconciliation line, still the unnamed share.
     expect(
@@ -292,7 +306,8 @@ describe('bed cell: the count row is the unnamed share, never an absolute count'
   it('keeps the absolute counted number in a mattress history row', async () => {
     resetStores([movement({ variantId: V_STOCK.id, deltaQty: 7 })])
     renderStock()
-    await openSheet(PRODUCT_MATELAS.id)
+    const user = await openSheet(PRODUCT_MATELAS.id)
+    await openDetails(user)
 
     const inventoryLabel = await screen.findByText(fr('stock.inventory'))
     const row = inventoryLabel.closest('li')

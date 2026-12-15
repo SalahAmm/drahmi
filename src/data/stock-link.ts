@@ -153,17 +153,39 @@ export async function fetchLinkedStock(linkedId: string): Promise<StockMovement[
 }
 
 /**
+ * First-receipt stamps for mirror rows (ADR 0017): a row keeps the instant it
+ * was FIRST persisted on this device across later syncs (its `active` flag may
+ * flip when the other shop delivers/refunds, but receipt order must not move).
+ * Rows never seen before are stamped `nowIso`; legacy mirror rows without a
+ * stamp keep their `createdAt` as a stable fallback. Pure — the caller reads
+ * the existing mirror and supplies the stamps by id.
+ */
+export function mergeReceivedAt(
+  rows: readonly StockMovement[],
+  stampsById: ReadonlyMap<string, string>,
+  nowIso: string,
+): StockMovement[] {
+  return rows.map((movement) => {
+    const stamp = stampsById.get(movement.id) ?? movement.receivedAt ?? nowIso
+    return movement.receivedAt === stamp ? movement : { ...movement, receivedAt: stamp }
+  })
+}
+
+/**
  * Replaces the mirror in one transaction. `linkedStock` is deliberately absent
  * from every outbox and requeue path, so clearing and rewriting it can never
  * enqueue anything; an aborted transaction rolls back and keeps the previous
  * mirror instead of leaving it half-empty.
  */
 export async function applyLinkedStock(rows: readonly StockMovement[]): Promise<void> {
+  const existing = await loadLinkedStock().catch(() => [] as StockMovement[])
+  const stamps = new Map(existing.map((m) => [m.id, m.receivedAt ?? m.createdAt]))
+  const stamped = mergeReceivedAt(rows, stamps, new Date().toISOString())
   const db = await getDb()
   const transaction = db.transaction(['linkedStock'], 'readwrite')
   const store = transaction.objectStore('linkedStock')
   await store.clear()
-  for (const movement of rows) await store.put(movement)
+  for (const movement of stamped) await store.put(movement)
   await transaction.done
 }
 

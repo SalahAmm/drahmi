@@ -6,7 +6,6 @@ import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DEFAULT_SETTINGS } from '@/data/seed'
-import { formatNumber, isolateMoney } from '@/domain/money'
 import type { OptionFields } from '@/domain/options'
 import type {
   Product,
@@ -23,16 +22,16 @@ import { useAppStore } from '@/state/store'
 import { StockScreen } from './StockScreen'
 
 /**
- * V4 colours on the Stock screen (UX-SPEC §4).
+ * V4 colours on the Stock screen (UX-SPEC §4, ADR 0015 layout).
  *
- * A mattess without colour keeps the historical three-column grid — that is
- * the operator's daily path and must not move. A coloured model becomes a
- * shelf: a collapsed header with its counts, a size rail of aggregates, and a
- * vertical shade list grouped by colour with one quantity per **variant**.
+ * Every model — coloured or not — reads as vertical rows inside the
+ * per-reserve En stock / Sur Commande sections: one quantity per **variant**,
+ * shades listed directly under their size, nothing collapsed before the
+ * number is visible.
  *
- * The suite reads the QA hooks (`data-stock-layout`, `data-stock-size`,
- * `data-stock-size-total`, `data-stock-shelf`, `data-stock-shade`,
- * `data-stock-quantity`) and the item sheet's shade segments, never classes.
+ * The suite reads the QA hooks (`data-stock-layout`, `data-stock-section`,
+ * `data-stock-shade`, `data-stock-quantity`) and the item sheet's shade
+ * segments, never classes.
  */
 
 const toastAdd = vi.hoisted(() => vi.fn())
@@ -57,21 +56,9 @@ vi.mock('@/components/ui/drawer', () => {
 
 const fr = (key: I18nKey, vars?: Record<string, string | number>): string =>
   translate('fr', key, vars)
-const ar = (key: I18nKey, vars?: Record<string, string | number>): string =>
-  translate('ar', key, vars)
-
 /** Quantities carry bidi isolates; compare what a human sees. */
 function plain(text: string): string {
   return text.replace(/[\u200e\u2068\u2069]/g, '')
-}
-
-function quantity(value: number): string {
-  return isolateMoney(formatNumber(value))
-}
-
-function textIs(expected: string): (content: string) => boolean {
-  const target = plain(expected)
-  return (content) => plain(content) === target
 }
 
 // ---------------------------------------------------------------------------
@@ -359,40 +346,51 @@ function rowText(productId: string): string {
   return plain(stockRow(productId).textContent ?? '')
 }
 
-/** The reserve summary is the screen's only `section`. */
-function summaryCard(): HTMLElement {
-  const card = document.querySelector<HTMLElement>('section')
-  if (!card) throw new Error('Summary card not rendered')
-  return card
+/** The sticky "Sur commande" mode chip (its badge counts the orders). */
+function ordersChip(): HTMLElement {
+  const bar = document.querySelector<HTMLElement>('[data-stock-sticky-bar]')
+  if (!bar) throw new Error('Sticky bar not rendered')
+  const chip = within(bar).queryByRole('button', {
+    name: new RegExp(fr('stock.onOrderSection')),
+  })
+  if (!chip) throw new Error('Orders chip not rendered')
+  return chip
 }
 
 function shadeRows(productId: string): HTMLElement[] {
   return Array.from(stockRow(productId).querySelectorAll<HTMLElement>('[data-stock-shade]'))
 }
 
+function pillQty(row: HTMLElement, scope: 'shelf' | 'orders'): string | null {
+  return (
+    row.querySelector(`[data-stock-pill="${scope}"]`)?.getAttribute('data-stock-quantity') ?? null
+  )
+}
+
+/** Shelf-pill quantities of every shade row, catalogue order. */
 function shadeQuantities(productId: string): (string | null)[] {
-  return shadeRows(productId).map((element) => element.getAttribute('data-stock-quantity'))
+  return shadeRows(productId).map((element) => pillQty(element, 'shelf'))
 }
 
-function shadeRow(productId: string, optionLabel: string): HTMLElement {
-  const row = stockRow(productId).querySelector<HTMLElement>(`[data-stock-shade="${optionLabel}"]`)
-  if (!row) throw new Error(`Shade ${optionLabel} of ${productId} not rendered`)
-  return row
+/** Orders-pill quantities (null where the row has no orders pill). */
+function orderQuantities(productId: string): (string | null)[] {
+  return shadeRows(productId).map((element) => pillQty(element, 'orders'))
 }
 
-function sizePill(productId: string, sizeLabel: string): HTMLElement {
-  const pill = stockRow(productId).querySelector<HTMLElement>(`[data-stock-size="${sizeLabel}"]`)
-  if (!pill) throw new Error(`Size pill ${sizeLabel} of ${productId} not rendered`)
-  return pill
-}
-
-/** The first element whose `textContent` is exactly the expected sentence. */
-function elementWithText(selector: string, expected: string): HTMLElement {
-  const target = plain(expected)
-  for (const element of Array.from(document.querySelectorAll<HTMLElement>(selector))) {
-    if (plain(element.textContent ?? '') === target) return element
+/** One shade row inside one size group of a coloured card. */
+function shadeRow(productId: string, optionLabel: string, sizeLabel?: string): HTMLElement {
+  let scope: HTMLElement = stockRow(productId)
+  if (sizeLabel) {
+    const head = Array.from(scope.querySelectorAll<HTMLElement>('p[dir="ltr"]')).find(
+      (el) => plain(el.textContent ?? '') === sizeLabel,
+    )
+    if (!head?.parentElement) throw new Error(`Size group ${sizeLabel} not rendered`)
+    scope = head.parentElement
   }
-  throw new Error(`No ${selector} with text « ${expected} »`)
+  const row = scope.querySelector<HTMLElement>(`[data-stock-shade="${optionLabel}"]`)
+  if (!row)
+    throw new Error(`Shade ${optionLabel} of ${productId} (${sizeLabel ?? 'any'}) not rendered`)
+  return row
 }
 
 /** The item sheet's list rows: buyer entries (with a phone) and ledger history. */
@@ -411,19 +409,10 @@ async function pressKey(user: User, key: string): Promise<void> {
   await user.click(screen.getByRole('button', { name: key }))
 }
 
-async function openShelf(
-  user: User,
-  product: Product,
-  name: string = product.nameFr,
-): Promise<HTMLElement> {
-  const row = stockRow(product.id)
-  await user.click(within(row).getByRole('button', { name }))
-  return row
-}
-
 beforeEach(() => {
   toastAdd.mockClear()
   sequence = 0
+  localStorage.clear()
   resetStores()
 })
 
@@ -434,174 +423,133 @@ afterEach(() => {
 })
 
 describe('coloured model card', () => {
-  it('collapses by default with its colour summary and a rail of size totals', () => {
+  it('shows shade lines directly per section — no rail, no chevron (ADR 0015)', () => {
     renderStock()
 
     const row = stockRow(PRODUCT_NIVA.id)
     expect(row.getAttribute('data-stock-layout')).toBe('colors')
-    // The summary names colours, shades and pending beds — never a size count.
-    expect(rowText(PRODUCT_NIVA.id)).toContain('2 couleurs · 3 nuances · 2 en commande')
-
-    // One pill per **distinct size**, each carrying its size's aggregate.
-    const pills = Array.from(row.querySelectorAll('[data-stock-size]'))
-    expect(pills.map((element) => element.getAttribute('data-stock-size'))).toEqual([
-      '160×200',
-      '180×200',
-      '200×200',
+    // One card, every shade once (catalogue order): shelves Sable 3 / Lin 0 /
+    // Sable-180 2; the bed shade carries its orders on its own pill.
+    expect(shadeRows(PRODUCT_NIVA.id).map((el) => el.getAttribute('data-stock-shade'))).toEqual([
+      'Sable',
+      'Lin',
+      'Nuit',
+      'Sable',
+      'Nuit',
+      'Sable',
     ])
-    expect(pills.map((element) => element.getAttribute('data-stock-size-total'))).toEqual([
+    expect(shadeQuantities(PRODUCT_NIVA.id)).toEqual([
       '3',
-      '2',
       '0',
+      'uncounted',
+      '2',
+      'uncounted',
+      'uncounted',
     ])
-    // An aggregate is not a variant quantity: the hook never lives on the rail.
-    expect(row.querySelectorAll('[data-stock-size] [data-stock-quantity]')).toHaveLength(0)
-
-    // Collapsed: no shelf, and the chevron is the only fold control. A folded
-    // card must not reference a target that is not in the DOM.
-    expect(row.querySelector('[data-stock-shelf]')).toBeNull()
-    const toggle = within(row).getByRole('button', { name: PRODUCT_NIVA.nameFr })
-    expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(toggle).not.toHaveAttribute('aria-controls')
+    expect(orderQuantities(PRODUCT_NIVA.id)).toEqual([null, null, null, null, '2', null])
+    // No size rail, no fold control: the numbers are visible at first sight.
+    expect(document.querySelectorAll('[data-stock-size]')).toHaveLength(0)
+    expect(within(row).queryByRole('button', { name: PRODUCT_NIVA.nameFr })).toBeNull()
+    expect(within(row).getAllByText('Beige').length).toBeGreaterThanOrEqual(1)
+    expect(within(row).getAllByText('Bleu').length).toBeGreaterThanOrEqual(1)
   })
 
-  it('opens the shelf on the first size, with a shade line per variant', async () => {
-    const user = userEvent.setup()
+  it('names every shade in full, with its spoken value and its dot slot', () => {
     renderStock()
-    const toggle = within(stockRow(PRODUCT_NIVA.id)).getByRole('button', {
-      name: PRODUCT_NIVA.nameFr,
-    })
-
-    await user.click(toggle)
-
     const row = stockRow(PRODUCT_NIVA.id)
-    expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    const shelf = row.querySelector<HTMLElement>('[data-stock-shelf]')
-    expect(shelf?.id).toBe('stock-shelf-product-niva')
-    // The controlled element is mounted now: the reference is valid while open.
-    expect(toggle).toHaveAttribute('aria-controls', 'stock-shelf-product-niva')
-    expect(sizePill(PRODUCT_NIVA.id, '160×200')).toHaveAttribute('aria-pressed', 'true')
 
-    // One line per shade, in the domain's display order: Beige shades, then Bleu.
+    // Full names in the pill's accessible label, with a spoken, unit value.
     expect(
-      shadeRows(PRODUCT_NIVA.id).map((element) => element.getAttribute('data-stock-shade')),
-    ).toEqual(['Sable', 'Lin', 'Nuit'])
-    // Each line is its own variant's cell, never the size aggregate.
-    expect(shadeQuantities(PRODUCT_NIVA.id)).toEqual(['3', '0', 'uncounted'])
-
-    // Colours are always written, even when there are several families.
-    expect(within(row).getByText('Beige')).toBeInTheDocument()
-    expect(within(row).getByText('Bleu')).toBeInTheDocument()
-    expect(row.querySelector('[aria-label="Nuances de Beige"]')).not.toBeNull()
-    expect(row.querySelector('[aria-label="Nuances de Bleu"]')).not.toBeNull()
-
-    // Full names in the accessible label, with a spoken, unit-carrying value.
-    expect(within(row).getByRole('button', { name: 'Beige Sable — 3 pièces' })).toBeInTheDocument()
-    expect(within(row).getByRole('button', { name: 'Beige Lin — Rupture' })).toBeInTheDocument()
-    expect(within(row).getByRole('button', { name: 'Bleu Nuit — Non compté' })).toBeInTheDocument()
+      within(row).getByRole('button', { name: /Beige Sable — En stock: 3 pièces \(Stock 1\)/ }),
+    ).toBeInTheDocument()
+    expect(
+      within(row).getByRole('button', { name: /Beige Lin — En stock: Rupture \(Stock 1\)/ }),
+    ).toBeInTheDocument()
+    // The bed shade speaks its orders on its orders pill.
+    expect(
+      within(row).getByRole('button', {
+        name: /Bleu Nuit — Sur commande: .*en commande \(Stock 1\)/,
+      }),
+    ).toBeInTheDocument()
 
     // A dot is decorative and optional; the slot is always reserved.
-    const dots = shadeRows(PRODUCT_NIVA.id).map((element) => element.querySelector('span'))
-    expect(dots[0]?.getAttribute('aria-hidden')).toBe('true')
+    const dots = shadeRows(PRODUCT_NIVA.id).map((element) =>
+      Array.from(element.querySelectorAll('span')).find(
+        (s) => s.getAttribute('aria-hidden') === 'true',
+      ),
+    )
     expect(dots[0]?.getAttribute('style') ?? '').toContain('background-color')
     expect(dots[1]?.className ?? '').toContain('border-dashed')
   })
 
-  it('switches the shelf to the tapped size and keeps a bed out of ruptures', async () => {
-    const user = userEvent.setup()
+  it('keeps a bed shade out of ruptures, orders on their own pill', () => {
     renderStock()
-    const row = stockRow(PRODUCT_NIVA.id)
 
-    // A size pill opens the card on that exact size.
-    await user.click(sizePill(PRODUCT_NIVA.id, '180×200'))
-    expect(row.querySelector('[data-stock-shelf]')).not.toBeNull()
-    expect(sizePill(PRODUCT_NIVA.id, '180×200')).toHaveAttribute('aria-pressed', 'true')
-    expect(shadeQuantities(PRODUCT_NIVA.id)).toEqual(['2', '2'])
-    expect(plain(shadeRow(PRODUCT_NIVA.id, 'Nuit').textContent ?? '')).toContain(
-      plain(fr('stock.onOrder', { n: quantity(2) })),
-    )
+    // 180 Nuit is a counted order queue (2): orders pill 2, shelf À compter,
+    // never a rupture. Its size-mate Sable is a bought shelf piece (2).
+    const nuit180 = shadeRow(PRODUCT_NIVA.id, 'Nuit', '180×200')
+    expect(pillQty(nuit180, 'orders')).toBe('2')
+    expect(pillQty(nuit180, 'shelf')).toBe('uncounted')
+    expect(plain(nuit180.textContent ?? '')).toContain(fr('stock.onOrderSection'))
+    expect(plain(nuit180.textContent ?? '')).toContain('2')
+    expect(plain(nuit180.textContent ?? '')).not.toContain(fr('stock.rupture'))
+    expect(pillQty(shadeRow(PRODUCT_NIVA.id, 'Sable', '180×200'), 'shelf')).toBe('2')
 
-    // A size whose only shades are beds always shows its order number (ADR
-    // 0013): 0 pending orders here, never a rupture.
-    await user.click(sizePill(PRODUCT_NIVA.id, '200×200'))
-    expect(shadeQuantities(PRODUCT_NIVA.id)).toEqual(['0'])
-    const text = rowText(PRODUCT_NIVA.id)
-    expect(text).toContain(plain(fr('stock.onOrder', { n: quantity(0) })))
-    expect(text).not.toContain(fr('stock.rupture'))
-    // Nothing on this size was ever counted: the shelf says how to start.
-    expect(text).toContain(fr('stock.ledgerHint'))
+    // 200 Sable: no orders, shelf never counted → À compter only.
+    const sable200 = shadeRow(PRODUCT_NIVA.id, 'Sable', '200×200')
+    expect(pillQty(sable200, 'shelf')).toBe('uncounted')
+    expect(pillQty(sable200, 'orders')).toBeNull()
   })
 
-  it('keeps one model open at a time and folds a single-size model without a rail', async () => {
-    const user = userEvent.setup()
+  it('never adds a bed to the pieces counted at home', () => {
     renderStock()
 
-    // One size: no rail, the chevron opens the shade list directly.
-    expect(stockRow(PRODUCT_KENZA.id).querySelectorAll('[data-stock-size]')).toHaveLength(0)
-    expect(stockRow(PRODUCT_KENZA.id).querySelector('[data-stock-shelf]')).toBeNull()
-    const kenza = await openShelf(user, PRODUCT_KENZA)
-    expect(kenza.querySelector('[data-stock-shelf]')).not.toBeNull()
-    expect(shadeQuantities(PRODUCT_KENZA.id)).toEqual(['uncounted', 'uncounted'])
-
-    // Opening another coloured model closes the previous shelf.
-    await openShelf(user, PRODUCT_NIVA)
-    expect(stockRow(PRODUCT_NIVA.id).querySelector('[data-stock-shelf]')).not.toBeNull()
-    await waitFor(() => {
-      expect(stockRow(PRODUCT_KENZA.id).querySelector('[data-stock-shelf]')).toBeNull()
-    })
-  })
-
-  it('never adds a bed to the physical pieces hero', async () => {
-    const user = userEvent.setup()
-    renderStock()
-    const row = stockRow(PRODUCT_NIVA.id)
-
-    await user.click(sizePill(PRODUCT_NIVA.id, '180×200'))
-    await user.click(sizePill(PRODUCT_NIVA.id, '200×200'))
-
-    // Stock 1: 3 + 0 + 2 (shelves) + 1 (legacy Ortho) = 6; the 2 pending beds
-    // are their own neutral pill and never a 7th or 8th piece.
-    expect(row.querySelector('[data-stock-shelf]')).not.toBeNull()
-    expect(within(summaryCard()).getByText('6')).toBeInTheDocument()
-    expect(within(summaryCard()).queryByText('8')).not.toBeInTheDocument()
-    expect(
-      within(summaryCard()).getByText(textIs(fr('stock.onOrderTotal', { n: quantity(2) }))),
-    ).toBeInTheDocument()
+    // Stock 1 shelves: Niva 3 + 0 + 2, Ortho 1 = 6. The 2 pending beds live
+    // on their orders pill and in the orders chip badge — never as pieces.
+    expect(shadeQuantities(PRODUCT_NIVA.id)).toEqual([
+      '3',
+      '0',
+      'uncounted',
+      '2',
+      'uncounted',
+      'uncounted',
+    ])
+    expect(plain(ordersChip().textContent ?? '')).toContain('2')
   })
 })
 
 describe('legacy colourless model', () => {
-  it('keeps the historical three-column grid and its quantity hooks', () => {
+  it('keeps plain size rows and its quantity hooks (no 3-column grid)', () => {
     renderStock()
 
     const row = stockRow(PRODUCT_ORTHO.id)
     expect(row.getAttribute('data-stock-layout')).toBe('legacy')
-    expect(row.querySelector('.grid-cols-3')).not.toBeNull()
+    expect(row.querySelector('.grid-cols-3')).toBeNull()
     expect(row.querySelector('[data-stock-size]')).toBeNull()
-    expect(row.querySelector('[data-stock-shelf]')).toBeNull()
     // No fold control on a legacy card.
     expect(within(row).queryByRole('button', { name: PRODUCT_ORTHO.nameFr })).toBeNull()
 
-    const chips = Array.from(row.querySelectorAll('[data-stock-quantity]'))
-    expect(chips.map((element) => element.getAttribute('data-stock-quantity'))).toEqual([
-      '1',
-      'uncounted',
-    ])
-    // The existing `chipQuantity` helper (label contains the size) still works.
-    const chip = chips.find((element) => plain(element.textContent ?? '').includes('160×190'))
-    expect(chip?.getAttribute('data-stock-quantity')).toBe('1')
-    // A coloured card never renders the legacy grid.
-    expect(stockRow(PRODUCT_NIVA.id).querySelector('.grid-cols-3')).toBeNull()
+    // Shelf pills in catalogue order: 160 counted 1, 180 À compter.
+    const pills = Array.from(row.querySelectorAll('[data-stock-pill="shelf"]'))
+    expect(pills.map((el) => el.getAttribute('data-stock-quantity'))).toEqual(['1', 'uncounted'])
   })
 
   it('keeps the sheet subtitle without any invented shade segment', async () => {
     const user = userEvent.setup()
     renderStock()
 
-    await user.click(within(stockRow(PRODUCT_ORTHO.id)).getByRole('button', { name: /160×190/ }))
+    await user.click(
+      within(stockRow(PRODUCT_ORTHO.id)).getByRole('button', { name: /160×190 — En stock/ }),
+    )
 
-    expect(screen.getByText(fr('stock.history'))).toBeInTheDocument()
-    expect(elementWithText('p', '160×190')).toBeInTheDocument()
+    // History is behind Détails; the subtitle names size · reserve · scope,
+    // with no shade segment on a colourless model.
+    expect(screen.queryByText(fr('stock.history'))).not.toBeInTheDocument()
+    const subtitle = Array.from(document.querySelectorAll('p')).find((el) =>
+      plain(el.textContent ?? '').includes('160×190'),
+    )
+    expect(plain(subtitle?.textContent ?? '')).toContain(fr('stock.tab1'))
+    expect(plain(subtitle?.textContent ?? '')).toContain(fr('stock.inStockSection'))
   })
 })
 
@@ -626,13 +574,16 @@ describe('item sheet per shade', () => {
     const user = userEvent.setup()
     renderStock()
 
-    await openShelf(user, PRODUCT_NIVA)
-    await user.click(sizePill(PRODUCT_NIVA.id, '180×200'))
-    await user.click(shadeRow(PRODUCT_NIVA.id, 'Nuit'))
+    const nuitRow = shadeRow(PRODUCT_NIVA.id, 'Nuit', '180×200')
+    await user.click(nuitRow.querySelector('[data-stock-pill="orders"]') as HTMLElement)
 
-    // Subtitle: size · shade (ADR 0013: reserves are rows inside the sheet,
-    // not part of the subtitle).
-    expect(elementWithText('p', '180×200 · Bleu Nuit')).toBeInTheDocument()
+    // Subtitle: size · shade · reserve · scope, in plain words.
+    const subtitle = Array.from(document.querySelectorAll('p')).find((el) =>
+      plain(el.textContent ?? '').includes('Bleu Nuit'),
+    )
+    expect(plain(subtitle?.textContent ?? '')).toContain('180×200')
+    expect(plain(subtitle?.textContent ?? '')).toContain(fr('stock.tab1'))
+    expect(plain(subtitle?.textContent ?? '')).toContain(fr('stock.onOrderSection'))
 
     const buyerRow = Array.from(document.querySelectorAll('li')).find((element) =>
       plain(element.textContent ?? '').includes('0550'),
@@ -648,37 +599,30 @@ describe('item sheet per shade', () => {
 })
 
 describe('Arabic rendering', () => {
-  it('renders the coloured card in Arabic: summary, families and shade names', async () => {
-    const user = userEvent.setup()
+  it('renders the coloured card in Arabic: families and shade names', () => {
     renderStock('ar')
 
-    expect(rowText(PRODUCT_NIVA.id)).toContain(ar('common.colorCount', { n: 2 }))
-    expect(rowText(PRODUCT_NIVA.id)).toContain(ar('common.shadeCount', { n: 3 }))
+    // Family headers and shade names come from the catalogue's Arabic fields.
+    expect(rowText(PRODUCT_NIVA.id)).toContain('بيج')
     expect(rowText(PRODUCT_NIVA.id)).not.toContain('2 couleurs')
-
-    // The chevron's accessible name is the product name in the current language.
-    await openShelf(user, PRODUCT_NIVA, PRODUCT_NIVA.nameAr)
-    const first = shadeRow(PRODUCT_NIVA.id, 'Sable')
+    const first = shadeRow(PRODUCT_NIVA.id, 'Sable', '160×200')
     expect(plain(first.textContent ?? '')).toContain('رملي')
   })
 
-  it('keeps sizes LTR and names bidi-isolated for Arabic', async () => {
-    const user = userEvent.setup()
+  it('keeps sizes LTR and names bidi-isolated for Arabic', () => {
     renderStock('ar')
-    await openShelf(user, PRODUCT_NIVA, PRODUCT_NIVA.nameAr)
 
-    // `160×190` must never be reordered by the RTL layout (UX-SPEC §3.11/R3).
-    for (const pill of Array.from(
-      stockRow(PRODUCT_NIVA.id).querySelectorAll<HTMLElement>('[data-stock-size]'),
-    )) {
-      expect(pill.querySelector('span')?.getAttribute('dir')).toBe('ltr')
-    }
+    // `160×200` must never be reordered by the RTL layout (UX-SPEC §3.11/R3).
+    const sizeHeads = Array.from(
+      stockRow(PRODUCT_NIVA.id).querySelectorAll<HTMLElement>('p[dir="ltr"]'),
+    )
+    expect(sizeHeads.map((el) => plain(el.textContent ?? ''))).toContain('160×200')
     // A shade name is data: isolated with `<bdi>`, while the machine hook keeps
     // the French catalogue key.
-    const sable = shadeRow(PRODUCT_NIVA.id, 'Sable')
+    const sable = shadeRow(PRODUCT_NIVA.id, 'Sable', '160×200')
     expect(sable.querySelector('bdi')?.textContent).toBe('رملي')
     expect(sable.getAttribute('data-stock-shade')).toBe('Sable')
-    const nuit = shadeRow(PRODUCT_NIVA.id, 'Nuit')
+    const nuit = shadeRow(PRODUCT_NIVA.id, 'Nuit', '180×200')
     expect(nuit.querySelector('bdi')?.textContent).toBe('ليلي')
   })
 })
@@ -742,24 +686,35 @@ describe('two pending orders, two shades', () => {
     const user = userEvent.setup()
     renderStock()
 
-    await openShelf(user, PRODUCT_NIVA)
-    await user.click(sizePill(PRODUCT_NIVA.id, '180×200'))
-    // Both bleu shades are on the shelf, each with its own variant identity.
-    expect(shadeRows(PRODUCT_NIVA.id).map((row) => row.getAttribute('data-stock-shade'))).toEqual([
-      'Sable',
-      'Nuit',
-      'Ciel',
-    ])
-    await user.click(shadeRow(PRODUCT_NIVA.id, 'Nuit'))
+    // Both bleu shades carry their own orders pill (Nuit: baseline 2 + Ali).
+    expect(pillQty(shadeRow(PRODUCT_NIVA.id, 'Nuit', '180×200'), 'orders')).toBe('3')
+    expect(pillQty(shadeRow(PRODUCT_NIVA.id, 'Ciel', '180×200'), 'orders')).toBe('1')
+    await user.click(
+      shadeRow(PRODUCT_NIVA.id, 'Nuit', '180×200').querySelector(
+        '[data-stock-pill="orders"]',
+      ) as HTMLElement,
+    )
 
-    expect(elementWithText('p', '180×200 · Bleu Nuit')).toBeInTheDocument()
+    expect(
+      Array.from(document.querySelectorAll('p')).some((el) =>
+        plain(el.textContent ?? '').includes('Bleu Nuit'),
+      ),
+    ).toBe(true)
     expect(listRowsText()).toContain('0550 11 22 33')
     // The other shade's buyer is not in this sheet's list.
     expect(listRowsText()).not.toContain('0660 44 55 66')
 
     // The other shade is its own sheet, its own queue, its own buyer.
-    await user.click(shadeRow(PRODUCT_NIVA.id, 'Ciel'))
-    expect(elementWithText('p', '180×200 · Bleu Ciel')).toBeInTheDocument()
+    await user.click(
+      shadeRow(PRODUCT_NIVA.id, 'Ciel', '180×200').querySelector(
+        '[data-stock-pill="orders"]',
+      ) as HTMLElement,
+    )
+    expect(
+      Array.from(document.querySelectorAll('p')).some((el) =>
+        plain(el.textContent ?? '').includes('Bleu Ciel'),
+      ),
+    ).toBe(true)
     expect(listRowsText()).toContain('0660 44 55 66')
     expect(listRowsText()).not.toContain('Ali')
     // Still no money anywhere on this sheet.
@@ -774,10 +729,17 @@ describe('counting one shade', () => {
     const user = userEvent.setup()
     renderStock()
 
-    await openShelf(user, PRODUCT_NIVA)
-    // The Sable line, not the size chip: the count is per variant.
-    await user.click(shadeRow(PRODUCT_NIVA.id, 'Sable'))
-    await user.click(screen.getByRole('button', { name: fr('stock.count') }))
+    // The Sable shelf pill, not the size: the count is per variant.
+    await user.click(
+      shadeRow(PRODUCT_NIVA.id, 'Sable', '160×200').querySelector(
+        '[data-stock-pill="shelf"]',
+      ) as HTMLElement,
+    )
+    await user.click(
+      screen.getByRole('button', {
+        name: new RegExp(fr('stock.countShelfIn', { stock: fr('stock.tab1') })),
+      }),
+    )
     await pressKey(user, '5')
     await user.click(screen.getByRole('button', { name: fr('stock.saveCount') }))
 
@@ -793,7 +755,14 @@ describe('counting one shade', () => {
 
     // The neighbouring shades keep their own truth: the action was scoped to the
     // tapped variant, not to the size or the model.
-    expect(shadeQuantities(PRODUCT_NIVA.id)).toEqual(['3', '0', 'uncounted'])
+    expect(shadeQuantities(PRODUCT_NIVA.id)).toEqual([
+      '3',
+      '0',
+      'uncounted',
+      '2',
+      'uncounted',
+      'uncounted',
+    ])
   })
 })
 
@@ -810,20 +779,17 @@ describe('eight shades on one size', () => {
       products: [PRODUCT_HUIT],
       variants: HUIT_VARIANTS,
     })
-    const user = userEvent.setup()
     renderStock()
 
-    const row = await openShelf(user, PRODUCT_HUIT)
-    expect(row.querySelectorAll('[data-stock-size]')).toHaveLength(0)
-    expect(row.querySelector('[data-stock-shelf] .overflow-x-auto')).toBeNull()
-
+    // No rail anywhere; all eight lines on the one product card, catalogue
+    // order: two counted, six À compter.
+    expect(document.querySelectorAll('[data-stock-size]')).toHaveLength(0)
     const rows = shadeRows(PRODUCT_HUIT.id)
     expect(rows).toHaveLength(8)
     expect(rows.map((element) => element.getAttribute('data-stock-shade'))).toEqual([
       ...HUIT_LABELS,
     ])
-    // The first two shades are counted, the other six were never touched.
-    expect(shadeQuantities(PRODUCT_HUIT.id)).toEqual([
+    expect(rows.map((element) => pillQty(element, 'shelf'))).toEqual([
       '2',
       '0',
       'uncounted',
@@ -840,6 +806,8 @@ describe('eight shades on one size', () => {
     const name = last.querySelector('bdi')
     expect(name?.textContent).toBe('Sable aux reflets dorés')
     expect(name?.className ?? '').not.toContain('truncate')
-    expect(last.getAttribute('aria-label')).toBe('Beige Sable aux reflets dorés — Non compté')
+    expect(last.querySelector('[data-stock-pill="shelf"]')?.getAttribute('aria-label')).toContain(
+      'Beige Sable aux reflets dorés',
+    )
   })
 })

@@ -49,3 +49,6 @@ supabase/.temp/
 
 # Sauvegardes locales de la base de production (jamais commitées)
 .backups/
+
+.vercel
+.env*

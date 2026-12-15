@@ -93,7 +93,7 @@ L'employé qui tient une **Boutique liée**. Il vend, reçoit des **Avances** et
 ## Le stock
 
 **Stock** :
-Deux choses suivies par **stock** et par variante — une **Taille**, ou une **Nuance** quand le modèle a des couleurs — en quantités entières. Un matelas **En stock** y est une **pièce physique** (la vente la fait sortir). Un lit **Sur Commande** y est une **Commande en attente** (la vente le fait entrer, la livraison le fait sortir). Le stock vit dans l'application propriétaire et couvre les deux boutiques : les deux magasins puisent dans les deux stocks. Le stock ne contient jamais de montant.
+Deux choses suivies par **stock** et par variante — une **Taille**, ou une **Nuance** quand le modèle a des couleurs — en quantités entières. Un matelas **En stock** y est une **pièce physique** (la vente la fait sortir). Un lit **Sur Commande** y est une **Commande en attente** (la vente le fait entrer, la livraison le fait sortir). Le stock vit dans l'application propriétaire et couvre les deux boutiques : les deux magasins puisent dans les deux stocks. Le stock ne contient jamais de montant. À l'écran (ADR 0015/0016), l'accueil montre **une réserve à la fois** : une seule liste, produit par produit, groupée par **Catégorie** ; chaque ligne porte ses deux compteurs en pastilles libellées (« En stock : N », « Sur commande : N », « À compter »), et les contrôles (réserve, recherche, mode Tout/type/Sur commande) restent visibles pendant le scroll. Un produit sans aucun compteur actif dans la réserve est masqué de la liste mais reste trouvable par la recherche.
 
 **Stock 1 / Stock 2** :
 Les deux stocks de la boutique. Pour un matelas, c'est la réserve physique d'où sortent les pièces ; pour un lit Sur Commande, c'est le stock auquel la commande est rattachée. Le choix est **toujours** fait par celui qui vend.
@@ -129,7 +129,7 @@ Le choix fait **à chaque ligne de vente** au comptoir (ADR 0014) : **En stock**
 La remarque libre saisie pour une ligne de vente au comptoir (couleur voulue par le client, pieds en bois…) : elle s'affiche sur la **Carte de commande** du Stock et sur le ticket. Une note par ligne, pas par vente. Elle ne bloque jamais la vente.
 
 **Premier comptage** :
-Le parcours guidé qui compte, une cellule à la fois, les articles **En stock** jamais comptés, depuis le bouton « N à compter » de l'accueil Stock. Il remplace le compteur permanent par cellule : il décroît jusqu'à disparaître. Les lits n'y figurent jamais — leur quantité est le carnet de commandes, connu sans comptage.
+Le parcours guidé qui compte, une cellule à la fois, les pièces jamais comptées **de la réserve affichée** (ADR 0015), lancé depuis la section repliée « Pas encore compté » de l'accueil Stock. Il remplace le compteur permanent par cellule : il décroît jusqu'à disparaître. Il compte des **pièces**, jamais des commandes — y compris pour un lit acheté fini dont le défaut est **Sur Commande** ; la file des commandes en attente (les cartes) est connue sans comptage.
 
 ## Termes évités
 

@@ -43,6 +43,18 @@ export interface StockReserveView {
   counted: boolean
   /** Pending orders of this reserve: cards + anonymous baseline. */
   orderQty: number
+  /**
+   * ADR 0017: active shelf movements stamped BEFORE the latest shelf count
+   * but first RECEIVED on this device after it (late sync, skewed phone
+   * clock). The baseline projection excludes them by design; this signed
+   * sum makes the exclusion visible instead of silent. 0 when no receipt
+   * times exist (legacy rows, own-device rows).
+   */
+  lateShelfQty: number
+  /** Same detection against the orders baseline, summed over order cards. */
+  lateOrderQty: number
+  /** How many movements are flagged late (either counter). */
+  lateCount: number
 }
 
 export interface StockLineView {
@@ -220,6 +232,76 @@ export function orderQtyOf(
   )
 }
 
+/**
+ * ADR 0017 — movements RECEIVED after a count but stamped before it. The
+ * baseline projection excludes them (a count is an absolute fact at its
+ * instant); without receipt times that exclusion is silent when the stamp
+ * lied (behind-clock phone) or the row simply synced late. Receipt order is
+ * only known for mirror rows (`receivedAt`, fallback `createdAt` — which can
+ * never be later than a baseline it precedes, so legacy/own rows never flag).
+ */
+function lateAfterCount(
+  index: StockIndex,
+  variant: VariantLike,
+  stockId: StockId,
+): { lateShelfQty: number; lateOrderQty: number; lateCount: number } {
+  const receivedOf = (movement: StockMovement): string => movement.receivedAt ?? movement.createdAt
+  const shelfBaseline = latestScopedInventory(
+    index.movements,
+    variant.id,
+    stockId,
+    'shelf',
+    variant.availability,
+  )
+  const ordersBaseline = latestScopedInventory(
+    index.movements,
+    variant.id,
+    stockId,
+    'orders',
+    variant.availability,
+  )
+  const isLate = (movement: StockMovement, baseline: StockMovement | null): boolean =>
+    baseline !== null &&
+    movement.id !== baseline.id &&
+    receivedOf(movement) > receivedOf(baseline) &&
+    !isAfter(movement, baseline)
+
+  let lateShelfQty = 0
+  let lateOrderQty = 0
+  let lateCount = 0
+  for (const movement of index.movements) {
+    if (!movement.active || movement.variantId !== variant.id) continue
+    const touchesShelf = movement.stockId === stockId || movement.toStockId === stockId
+    if (touchesShelf && isLate(movement, shelfBaseline)) {
+      if (
+        movement.kind === 'vente' ||
+        movement.kind === 'reception' ||
+        movement.kind === 'transfert'
+      ) {
+        lateShelfQty += contributionTo(movement, stockId)
+        lateCount += 1
+      } else if (
+        movement.kind === 'inventaire' &&
+        countScopeOf(movement, variant.availability) === 'shelf'
+      ) {
+        lateCount += 1
+      }
+    }
+    if (movement.stockId === stockId && isLate(movement, ordersBaseline)) {
+      if (movement.kind === 'commande') {
+        lateOrderQty += movement.deltaQty
+        lateCount += 1
+      } else if (
+        movement.kind === 'inventaire' &&
+        countScopeOf(movement, variant.availability) === 'orders'
+      ) {
+        lateCount += 1
+      }
+    }
+  }
+  return { lateShelfQty, lateOrderQty, lateCount }
+}
+
 function reserveView(index: StockIndex, variant: VariantLike, stockId: StockId): StockReserveView {
   const shelf = shelfQtyOf(index.movements, variant.id, stockId, variant.availability)
   return {
@@ -227,6 +309,7 @@ function reserveView(index: StockIndex, variant: VariantLike, stockId: StockId):
     raw: shelf.qty,
     counted: shelf.counted,
     orderQty: orderQtyOf(index, variant.id, stockId, variant.availability),
+    ...lateAfterCount(index, variant, stockId),
   }
 }
 
@@ -327,6 +410,86 @@ export function buildStockBoard(index: StockIndex, variants: readonly VariantLik
   }
 }
 
+/** One variant read inside ONE reserve, for the simple Stock home (ADR 0015). */
+export interface StockSectionEntry {
+  variantId: string
+  productId: string
+  /** Shelf quantity in the chosen reserve when counted, else null (never invented). */
+  shelfQty: number | null
+  shelfCounted: boolean
+  /** Pending orders in the chosen reserve (cards + anonymous baseline). */
+  orderQty: number
+  /** The other reserve, so a home row can say "in Stock 2: 3" instead of hiding it. */
+  otherShelfQty: number | null
+  otherShelfCounted: boolean
+  otherOrderQty: number
+  /** ADR 0017: late-after-count flags for the CHOSEN reserve (see StockReserveView). */
+  lateShelfQty: number
+  lateOrderQty: number
+  lateCount: number
+}
+
+/** The three boxes of one reserve: at home, customers' orders, never counted. */
+export interface StockSections {
+  reserve: StockId
+  /** Shelf counted in this reserve (any quantity, rupture included). */
+  inStock: StockSectionEntry[]
+  /** Pending orders in this reserve. A variant may also be in `inStock`. */
+  onOrder: StockSectionEntry[]
+  /** Shelf never counted in this reserve and no order here. */
+  notCounted: StockSectionEntry[]
+  /** Counted shelf pieces in this reserve; null when nothing was counted. */
+  pieces: number | null
+  onOrderTotal: number
+}
+
+/**
+ * Classify every variant for ONE reserve (ADR 0015): the Stock home answers
+ * "which stock?" first, then "at home or on order?". Caller order is kept.
+ * Pure projection over an already-built board — no ledger change.
+ */
+export function sectionsOfReserve(
+  lines: ReadonlyMap<string, StockLineView>,
+  variants: readonly VariantLike[],
+  reserve: StockId,
+): StockSections {
+  const other: StockId = reserve === 'stock1' ? 'stock2' : 'stock1'
+  const inStock: StockSectionEntry[] = []
+  const onOrder: StockSectionEntry[] = []
+  const notCounted: StockSectionEntry[] = []
+  let pieces: number | null = null
+  let onOrderTotal = 0
+  for (const variant of variants) {
+    const line = lines.get(variant.id)
+    if (!line) continue
+    const view = line.reserves[reserve]
+    const otherView = line.reserves[other]
+    const entry: StockSectionEntry = {
+      variantId: variant.id,
+      productId: variant.productId,
+      shelfQty: view.qty,
+      shelfCounted: view.counted,
+      orderQty: view.orderQty,
+      otherShelfQty: otherView.qty,
+      otherShelfCounted: otherView.counted,
+      otherOrderQty: otherView.orderQty,
+      lateShelfQty: view.lateShelfQty,
+      lateOrderQty: view.lateOrderQty,
+      lateCount: view.lateCount,
+    }
+    if (view.counted) {
+      inStock.push(entry)
+      pieces = (pieces ?? 0) + (view.qty ?? 0)
+    }
+    if (view.orderQty > 0) {
+      onOrder.push(entry)
+      onOrderTotal += view.orderQty
+    }
+    if (!view.counted && view.orderQty === 0) notCounted.push(entry)
+  }
+  return { reserve, inStock, onOrder, notCounted, pieces, onOrderTotal }
+}
+
 export interface FirstCountCell {
   variantId: string
   stockId: StockId
@@ -335,22 +498,34 @@ export interface FirstCountCell {
 }
 
 /**
- * The guided first-count queue: shelf cells never counted, for variants whose
- * default nature is `stock` (the normal shelf assortment), variant order
- * first, Stock 1 before Stock 2 inside one variant.
+ * The guided first-count queue: shelf cells never counted. Without a reserve
+ * it keeps its historical meaning (variants whose default nature is `stock`,
+ * Stock 1 before Stock 2). With a reserve (ADR 0015 home), it queues every
+ * never-counted shelf cell of that reserve, whatever the default nature —
+ * a finished bed must be countable as a shelf piece the first time.
  */
 export function firstCountQueue(
   variants: readonly VariantLike[],
   index: StockIndex,
+  reserve?: StockId,
 ): FirstCountCell[] {
   const queue: FirstCountCell[] = []
   for (const variant of variants) {
-    if (variant.availability !== 'stock') continue
-    for (const stockId of STOCK_IDS) {
+    if (!reserve && variant.availability !== 'stock') continue
+    for (const stockId of reserve ? [reserve] : STOCK_IDS) {
       const shelf = shelfQtyOf(index.movements, variant.id, stockId, variant.availability)
       if (shelf.counted) continue
       const movements = index.historyByVariant.get(variant.id) ?? []
-      const hasRows = movements.some((m) => m.stockId === stockId || m.toStockId === stockId)
+      // Only shelf-moving rows make an expected shelf quantity: a pending
+      // order on the cell must not read as "expected 0" when counting pieces.
+      const hasRows = movements.some(
+        (m) =>
+          (m.stockId === stockId || m.toStockId === stockId) &&
+          (m.kind === 'vente' ||
+            m.kind === 'reception' ||
+            m.kind === 'transfert' ||
+            countScopeOf(m, variant.availability) === 'shelf'),
+      )
       queue.push({
         variantId: variant.id,
         stockId,

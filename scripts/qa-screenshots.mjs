@@ -236,9 +236,9 @@ async function runPass(browser, options) {
     await shot(page, `20-stock-${width}`)
     await measure(page, `stock-${width}`)
     if (!demo) {
-      // A device that never counted: the empty state must be the first thing
-      // the owner sees, never a grid of invented zeros.
-      const empty = page.locator('[data-stock-empty]')
+      // A device that never counted (ADR 0015): the En stock section says so
+      // plainly — never a grid of invented zeros.
+      const empty = page.getByText('Rien compté ici pour l’instant').first()
       results.push({ label: 'stock-empty-visible', height: (await empty.count()) > 0 ? 1 : 0 })
       await shot(page, '20d-stock-empty')
       await page.evaluate(() => window.scrollTo(0, 0))
@@ -364,14 +364,26 @@ async function runPass(browser, options) {
     await page.keyboard.press('Escape')
     await page.waitForTimeout(5200)
 
-    // Stock (ADR 0013): one combined total per variant — there are no reserve
-    // tabs any more, so the first-count CTA and the item sheet are reached
-    // directly from the dock while no overlay is open.
+    // Stock (ADR 0016): product-first list; the reserve/search/mode bar is
+    // sticky, so orders are one tap away from anywhere in the list.
     await page.getByRole('button', { name: 'Stock', exact: true }).click()
     await page.waitForTimeout(900)
     await shot(page, '20-stock-light')
     await measure(page, 'stock-390-light')
-    // ADR 0013/0014: the guided first count opens from the home CTA.
+    await page.evaluate(() => window.scrollTo(0, 700))
+    await page.waitForTimeout(400)
+    await shot(page, '20f-stock-scrolled')
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await page.waitForTimeout(300)
+    const ordersMode = page.getByRole('button', { name: /Sur commande/ }).first()
+    if ((await ordersMode.count()) > 0) {
+      await ordersMode.click()
+      await page.waitForTimeout(500)
+      await shot(page, '20g-stock-orders-mode')
+      await page.getByRole('button', { name: 'Tout', exact: true }).first().click()
+      await page.waitForTimeout(400)
+    }
+    // ADR 0016: the guided first count opens from the sticky bar button.
     const firstCountCta = page.locator('[data-stock-first-count]')
     if ((await firstCountCta.count()) > 0) {
       await firstCountCta.first().click()
@@ -380,6 +392,12 @@ async function runPass(browser, options) {
       await page.getByRole('button', { name: 'Fermer', exact: true }).first().click()
       await page.waitForTimeout(400)
     }
+    // The other reserve answers the same two questions, separately.
+    await page.getByRole('button', { name: 'Stock 2', exact: true }).first().click()
+    await page.waitForTimeout(500)
+    await shot(page, '20e-stock2-light')
+    await page.getByRole('button', { name: 'Stock 1', exact: true }).first().click()
+    await page.waitForTimeout(400)
     const stockChip = page.locator('[data-stock-row] button').first()
     if ((await stockChip.count()) > 0) {
       await stockChip.click()

@@ -37,7 +37,16 @@ function appendDigit(digits: string, digit: string): string {
  * number only ever goes down, and beds are never queued (their quantity is the
  * order cards, known without counting).
  */
-export function FirstCountSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function FirstCountSheet({
+  open,
+  onClose,
+  reserve,
+}: {
+  open: boolean
+  onClose: () => void
+  /** ADR 0015: the guided count walks ONE reserve — the one on screen. */
+  reserve: StockId
+}) {
   const { t, lang } = useI18n()
   const variants = useAppStore((state) => state.variants)
   const products = useAppStore((state) => state.products)
@@ -54,12 +63,12 @@ export function FirstCountSheet({ open, onClose }: { open: boolean; onClose: () 
   // queue, and the operator must walk the list he started, not a moving one.
   useEffect(() => {
     if (!open) return
-    setSteps(firstCountQueue(variants, stockIndex))
+    setSteps(firstCountQueue(variants, stockIndex, reserve))
     setIndex(0)
     setDigits('')
     // Snapshot semantics are deliberate: variants/index at open time only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open])
+  }, [open, reserve])
 
   const step = steps[index]
   const variant = step ? variants.find((item) => item.id === step.variantId) : undefined

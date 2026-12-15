@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react'
-import { XIcon } from 'lucide-react'
+import { ChevronDownIcon, XIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { ProductEmblem } from '@/components/brand'
@@ -21,6 +21,7 @@ import { rememberStockSource } from '@/lib/stock-source'
 import type { StockId } from '@/domain/types'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
+import { anonymousQtyOf } from '@/domain/stock-view'
 import { useStockIndex, useVariantOrders } from '@/state/hooks'
 import { useAppStore } from '@/state/store'
 
@@ -34,6 +35,9 @@ import {
 } from './stock-ui'
 
 type Panel = 'count' | 'receive' | 'remove' | 'move'
+
+/** Which counter the sheet acts on: shelf pieces or pending orders (ADR 0015). */
+export type StockSheetScope = 'shelf' | 'orders'
 
 /** Stock is whole pieces: a typed field can never exceed this. */
 const MAX_QTY = 9999
@@ -72,11 +76,13 @@ export function StockItemSheet({
   onClose,
   variantId,
   stockId: initialStockId,
+  initialScope = 'shelf',
 }: {
   open: boolean
   onClose: () => void
   variantId: string | null
   stockId: StockId
+  initialScope?: StockSheetScope
 }) {
   const { t, lang } = useI18n()
   const variants = useAppStore((state) => state.variants)
@@ -97,6 +103,9 @@ export function StockItemSheet({
   const [panel, setPanel] = useState<Panel | null>(null)
   // ADR 0014: which counter a count panel writes — shelf pieces or orders.
   const [countScope, setCountScope] = useState<'shelf' | 'orders'>('shelf')
+  // ADR 0015: the card the operator tapped decides what the footer offers.
+  const [scope, setScope] = useState<StockSheetScope>(initialScope)
+  const [detailsOpen, setDetailsOpen] = useState(false)
   // Reserve the operator was on when opening Déplacer: an inline count of the
   // OTHER reserve must not silently reverse the transfer direction (E2E bug).
   const [moveSource, setMoveSource] = useState<StockId | null>(null)
@@ -142,17 +151,18 @@ export function StockItemSheet({
     setReconcileNamed(null)
     setMoveSource(null)
     setActiveReserve(initialStockId)
-  }, [open, variantId, initialStockId])
+    setScope(initialScope)
+    setDetailsOpen(false)
+  }, [open, variantId, initialStockId, initialScope])
 
   const qty = digitToQuantity(digits)
 
   if (!variant || !line) return null
 
+  // Legacy interpreter only: unmarked historical counts keep their old meaning.
   const madeToOrder = variant.availability === 'commande'
   const activeView = line.reserves[activeReserve]
   const otherView = line.reserves[otherReserve]
-  const displayedQty = madeToOrder ? line.orderTotal : line.shelfTotal
-  const displayedKnown = madeToOrder ? true : line.shelfState !== 'inconnu'
   const moveReady = activeView.counted && otherView.counted
   // The count panel speaks about the ACTIVE reserve AND the chosen scope
   // (ADR 0014): its expected quantity and gap, never the combined total.
@@ -161,8 +171,10 @@ export function StockItemSheet({
   const activeQty = panelQty
   const activeKnown = panelKnown
   const difference = qty === null ? null : qty - activeQty
-  const showOrders = madeToOrder || line.hasOrderActivity
-  const showShelfActions = !madeToOrder || line.hasShelfActivity
+  // ADR 0015: both counters always exist; the tapped card decides the actions.
+  // The shelf is actionable for EVERY variant (a finished bed bought to sell
+  // counts as pieces even when its catalogue default is Sur Commande).
+  const showOrders = scope === 'orders'
 
   const canSubmit =
     panel !== null &&
@@ -221,6 +233,11 @@ export function StockItemSheet({
     setDigits('')
     setReconcileNamed(null)
     setMoveSource(null)
+  }
+
+  const pickScope = (next: StockSheetScope) => {
+    setScope(next)
+    if (panel !== null) closePanel()
   }
 
   const onDigit = (digit: string) => setDigits((current) => appendDigit(current, digit))
@@ -327,9 +344,17 @@ export function StockItemSheet({
     : !otherView.counted
       ? otherReserve
       : null
-  const countNamedHere = madeToOrder
-    ? orders.filter((order) => order.stockId === activeReserve).length
-    : 0
+  const countNamedHere = orders.filter((order) => order.stockId === activeReserve).length
+  // ADR 0015: the buyer cards follow the chosen reserve (the home row that
+  // was tapped). The other reserve's orders stay visible as a count on the
+  // orders card, never as another man's card in the wrong stock.
+  const visibleOrders = orders.filter((order) => order.stockId === activeReserve)
+  const activeAnonymousQty = anonymousQtyOf(
+    stockIndex,
+    variant.id,
+    activeReserve,
+    variant.availability,
+  )
 
   const productName = product ? (lang === 'ar' ? product.nameAr : product.nameFr) : ''
   const variantShade = hasOptions(variant) ? shadeLabel(variant, lang) : ''
@@ -367,6 +392,12 @@ export function StockItemSheet({
                       <bdi>{variantShade}</bdi>
                     </>
                   )}
+                  {' · '}
+                  <bdi>{t(stockLabelKey(activeReserve))}</bdi>
+                  {' · '}
+                  <bdi>
+                    {scope === 'shelf' ? t('stock.inStockSection') : t('stock.onOrderSection')}
+                  </bdi>
                 </p>
               </div>
             </div>
@@ -377,77 +408,12 @@ export function StockItemSheet({
               <XIcon className="size-4.5" aria-hidden="true" />
             </DrawerClose>
           </div>
-        </DrawerHeader>
-
-        <DrawerPanel className="flex flex-col gap-4 px-5 pb-28 pt-0">
-          {/* The ONE number: both reserves together. A bed always shows it. */}
-          <div className="rounded-2xl bg-secondary/60 px-4 py-3.5">
-            <div className="flex items-center justify-between gap-3">
-              <p className="text-[0.6875rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                {madeToOrder ? t('stock.ordersTitle') : t('stock.pieces')}
-              </p>
-              {activeView.counted && (
-                <span className="rounded-full bg-card px-2 py-0.5 text-[0.5625rem] font-bold uppercase tracking-[0.06em] text-muted-foreground">
-                  {t('stock.countedAt')}
-                </span>
-              )}
-            </div>
-            <div className="mt-1.5 flex items-baseline gap-2">
-              {displayedKnown ? (
-                <span
-                  dir="ltr"
-                  className="text-[2.375rem] font-bold leading-none tracking-[-0.04em] tabular-nums"
-                >
-                  {formatNumber(displayedQty)}
-                </span>
-              ) : (
-                <span className="text-h2 font-semibold leading-none text-muted-foreground">
-                  {t('stock.notCounted')}
-                </span>
-              )}
-            </div>
-            {madeToOrder && (
-              <p className="mt-1.5 text-caption font-medium leading-snug text-muted-foreground">
-                {t('stock.orderSheetHint')}
-              </p>
-            )}
-            {/* ADR 0014: the other counter, when this variant lives both lives. */}
-            {!madeToOrder && line.orderTotal > 0 && (
-              <p className="mt-1.5 text-caption font-medium leading-snug text-muted-foreground">
-                {t('stock.onOrderTotal', { n: quantityText(line.orderTotal) })}
-              </p>
-            )}
-            {madeToOrder && line.hasShelfActivity && (
-              <p className="mt-1.5 text-caption font-medium tabular-nums leading-snug text-muted-foreground">
-                {line.shelfState === 'inconnu'
-                  ? t('stock.notCounted')
-                  : `${formatNumber(line.shelfTotal)} ${t('stock.pieces')}`}
-              </p>
-            )}
-            {!madeToOrder && line.shelfState === 'partiel' && (
-              <p className="mt-1.5 text-caption font-medium leading-snug text-muted-foreground">
-                {t('stock.partialHint', {
-                  stock: t(stockLabelKey(line.reserves.stock1.counted ? 'stock2' : 'stock1')),
-                })}
-              </p>
-            )}
-            {madeToOrder && line.unexplainedQty > 0 && (
-              <p className="mt-1.5 text-caption font-medium leading-snug text-capital">
-                {t('stock.ordersToCheck', { n: quantityText(line.unexplainedQty) })}
-              </p>
-            )}
-          </div>
-
-          {/* The two reserves: small rows, tap = the reserve the actions use. */}
-          <div className="grid grid-cols-2 gap-2" role="group" aria-label={t('stock.source')}>
+          {/* ADR 0016: which reserve? In the FIXED header, labels only — the
+              numbers live in the two counter cards below, so a pill can
+              never be misread and never scrolls away. */}
+          <div className="mt-3 grid grid-cols-2 gap-2" role="group" aria-label={t('stock.source')}>
             {(['stock1', 'stock2'] as const).map((reserve) => {
-              const view = line.reserves[reserve]
               const active = reserve === activeReserve
-              const value = madeToOrder
-                ? formatNumber(view.orderQty)
-                : view.counted
-                  ? formatNumber(view.qty ?? 0)
-                  : t('stock.notCountedShort')
               return (
                 <button
                   key={reserve}
@@ -456,19 +422,121 @@ export function StockItemSheet({
                   data-stock-reserve={reserve}
                   onClick={() => pickReserve(reserve)}
                   className={cn(
-                    'flex min-h-12 flex-col items-center justify-center rounded-xl px-2 py-1.5 transition-transform active:scale-[0.98]',
+                    'flex min-h-12 items-center justify-center rounded-xl px-2 text-caption font-semibold transition-transform active:scale-[0.98]',
                     active ? 'bg-foreground text-background' : 'bg-secondary/60 text-foreground',
                   )}
                 >
-                  <span className="text-[0.625rem] font-semibold uppercase tracking-[0.08em] opacity-70">
-                    {t(stockLabelKey(reserve))}
-                  </span>
-                  <span dir="ltr" className="text-caption font-bold tabular-nums">
-                    {value}
-                  </span>
+                  {t(stockLabelKey(reserve))}
                 </button>
               )
             })}
+          </div>
+        </DrawerHeader>
+
+        <DrawerPanel className="flex flex-col gap-4 px-5 pb-28 pt-0">
+          {/* The two counters of the ACTIVE reserve, always both visible.
+              Tap a card to act on it: the footer follows the tapped card. */}
+          <div
+            className="flex flex-col gap-2"
+            role="group"
+            aria-label={t(stockLabelKey(activeReserve))}
+          >
+            <button
+              type="button"
+              aria-pressed={scope === 'shelf'}
+              data-stock-scope-card="shelf"
+              onClick={() => pickScope('shelf')}
+              className={cn(
+                'flex min-h-16 w-full items-center justify-between gap-3 rounded-2xl px-4 py-3 text-start transition-transform active:scale-[0.99]',
+                scope === 'shelf'
+                  ? 'bg-foreground text-background shadow-card'
+                  : 'bg-secondary/60 text-foreground',
+              )}
+            >
+              <span className="flex min-w-0 flex-col">
+                <span className="text-body font-semibold">{t('stock.inStockSection')}</span>
+                <span
+                  className={cn(
+                    'text-caption font-medium leading-snug',
+                    scope === 'shelf' ? 'opacity-80' : 'text-muted-foreground',
+                  )}
+                >
+                  {t('stock.inStockSectionSub')}
+                </span>
+                {!activeView.counted && (
+                  <span
+                    className={cn(
+                      'mt-0.5 text-caption font-semibold',
+                      scope === 'shelf' ? 'opacity-90' : 'text-muted-foreground',
+                    )}
+                  >
+                    {t('stock.notCounted')}
+                  </span>
+                )}
+              </span>
+              <span dir="ltr" className="shrink-0 text-[2rem] font-bold leading-none tabular-nums">
+                {activeView.counted ? formatNumber(activeView.qty ?? 0) : '—'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={scope === 'orders'}
+              data-stock-scope-card="orders"
+              onClick={() => pickScope('orders')}
+              className={cn(
+                'flex min-h-16 w-full items-center justify-between gap-3 rounded-2xl px-4 py-3 text-start transition-transform active:scale-[0.99]',
+                scope === 'orders'
+                  ? 'bg-foreground text-background shadow-card'
+                  : 'bg-secondary/60 text-foreground',
+              )}
+            >
+              <span className="flex min-w-0 flex-col">
+                <span className="text-body font-semibold">{t('stock.onOrderSection')}</span>
+                <span
+                  className={cn(
+                    'text-caption font-medium leading-snug',
+                    scope === 'orders' ? 'opacity-80' : 'text-muted-foreground',
+                  )}
+                >
+                  {t('stock.orderSheetHint')}
+                </span>
+                {otherView.orderQty > 0 && (
+                  <span
+                    className={cn(
+                      'mt-0.5 text-caption font-semibold tabular-nums',
+                      scope === 'orders' ? 'opacity-90' : 'text-muted-foreground',
+                    )}
+                  >
+                    {t('stock.otherReserve', {
+                      stock: t(stockLabelKey(otherReserve)),
+                      n: quantityText(otherView.orderQty),
+                    })}
+                  </span>
+                )}
+              </span>
+              <span dir="ltr" className="shrink-0 text-[2rem] font-bold leading-none tabular-nums">
+                {formatNumber(activeView.orderQty)}
+              </span>
+            </button>
+
+            {line.unexplainedQty > 0 && (
+              <p className="text-caption font-medium leading-snug text-capital">
+                {t('stock.ordersToCheck', { n: quantityText(line.unexplainedQty) })}
+              </p>
+            )}
+            {/* ADR 0017: a movement received after the count but stamped
+                before it must never stay silent — recount to resettle. */}
+            {activeView.lateCount > 0 && (
+              <div className="rounded-xl bg-capital-soft px-3 py-2.5" data-stock-late-warning="">
+                <p className="text-caption font-semibold tabular-nums text-capital">
+                  {t('stock.lateAfterCount', { n: quantityText(activeView.lateCount) })}
+                </p>
+                <p className="mt-1 text-caption leading-snug text-muted-foreground">
+                  {t('stock.lateHint')}
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Pending beds: WHO each bed belongs to, first. Never money.
@@ -478,22 +546,22 @@ export function StockItemSheet({
             <div className="flex flex-col gap-2">
               <SectionLabel
                 trailing={
-                  orders.length > 0 ? (
+                  visibleOrders.length > 0 ? (
                     <span className="text-[0.625rem] tabular-nums text-faint-foreground">
-                      {orders.length}
+                      {visibleOrders.length}
                     </span>
                   ) : undefined
                 }
               >
                 {t('stock.ordersTitle')}
               </SectionLabel>
-              {orders.length === 0 && line.anonymousQty === 0 ? (
+              {visibleOrders.length === 0 && activeAnonymousQty === 0 ? (
                 <p className="rounded-xl bg-secondary/40 px-3 py-2.5 text-caption text-muted-foreground">
                   {t('common.none')}
                 </p>
               ) : (
                 <ul className="flex flex-col gap-1.5">
-                  {orders.map((order) => (
+                  {visibleOrders.map((order) => (
                     <li key={order.saleLineId} className="rounded-xl bg-secondary/50 px-3 py-2">
                       <div className="flex items-start justify-between gap-3">
                         <span className="min-w-0 flex-1">
@@ -567,42 +635,18 @@ export function StockItemSheet({
                       </div>
                     </li>
                   ))}
-                  {line.anonymousQty > 0 && (
+                  {activeAnonymousQty > 0 && (
                     <li className="rounded-xl bg-secondary/40 px-3 py-2 text-caption text-muted-foreground">
-                      {t('stock.orderBaseline', { n: quantityText(line.anonymousQty) })}
+                      {t('stock.orderBaseline', { n: quantityText(activeAnonymousQty) })}
                     </li>
                   )}
                 </ul>
               )}
-              {orders.some((order) => order.shop === 'linked') && (
+              {visibleOrders.some((order) => order.shop === 'linked') && (
                 <p className="text-[0.6875rem] leading-snug text-muted-foreground">
                   {t('stock.orderLinkedHint')}
                 </p>
               )}
-              {orphanLineIds.length > 0 && (
-                <div className="rounded-xl bg-secondary/40 px-3 py-2.5">
-                  <p className="text-caption leading-snug text-muted-foreground">
-                    {t('stock.orphanHint', { n: quantityText(orphanLineIds.length) })}
-                  </p>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void repairOrphans()}
-                    className="mt-2 flex min-h-11 w-full items-center justify-center rounded-xl bg-card px-3 text-caption font-semibold text-foreground disabled:opacity-50"
-                  >
-                    {t('stock.repairOrphans', { n: quantityText(orphanLineIds.length) })}
-                  </button>
-                </div>
-              )}
-              {/* ADR 0014: counting the orders queue is its own action, next to
-                  the cards it reconciles — distinct from counting the shelf. */}
-              <button
-                type="button"
-                onClick={() => void openPanel('count', 'orders')}
-                className="flex min-h-12 w-full items-center justify-center rounded-xl bg-secondary px-3 text-caption font-semibold text-foreground transition-transform active:scale-[0.99]"
-              >
-                {t('stock.countOrders')}
-              </button>
             </div>
           )}
 
@@ -740,103 +784,138 @@ export function StockItemSheet({
 
           {panel === null && (
             <div className="flex flex-col gap-2">
-              <SectionLabel
-                trailing={
-                  history.length > 0 ? (
-                    <span className="text-[0.625rem] tabular-nums text-faint-foreground">
-                      {history.length}
-                    </span>
-                  ) : undefined
-                }
+              {/* ADR 0015: traceability stays one tap away, never in the face
+                  of the daily counting / ordering work above. */}
+              <button
+                type="button"
+                aria-expanded={detailsOpen}
+                onClick={() => setDetailsOpen((current) => !current)}
+                className="flex min-h-12 w-full items-center justify-between gap-3 rounded-xl bg-secondary/50 px-3 text-caption font-semibold text-foreground transition-transform active:scale-[0.99]"
               >
-                {t('stock.history')}
-              </SectionLabel>
-              {history.length === 0 ? (
-                <p className="rounded-xl bg-secondary/40 px-3 py-2.5 text-caption text-muted-foreground">
-                  {t('common.none')}
-                </p>
-              ) : (
-                <ul className="flex flex-col gap-1.5">
-                  {history.map((movement) => {
-                    const releasedByDelivery =
-                      !movement.active && movement.deactivatedBy === 'delivered'
-                    const bedBaselineRow =
-                      movement.kind === 'inventaire' &&
-                      (movement.countScope === 'orders' ||
-                        (movement.countScope == null && madeToOrder))
-                    const shownQty =
-                      movement.kind === 'transfert' ? movement.deltaQty : movement.deltaQty
-                    return (
-                      <li
-                        key={movement.id}
-                        className="flex items-center justify-between gap-3 rounded-xl bg-secondary/50 px-3 py-2"
-                      >
-                        <span className="min-w-0">
-                          <span className="block truncate text-caption font-semibold">
-                            {t(movementLabelKey(movement.kind, movement.deltaQty))}
-                            {!movement.active && (
-                              <span className="ms-1.5 text-[0.625rem] font-medium text-muted-foreground">
-                                {movement.deactivatedBy === 'delivered'
-                                  ? t('stock.deliveredTag')
-                                  : movement.saleId == null
-                                    ? // Manual undo (ADR 0013): not a canceled sale.
-                                      t('stock.undoneAction')
-                                    : t('stock.canceledSale')}
+                <span>
+                  {t('stock.details')}
+                  {history.length > 0 && (
+                    <span className="ms-1.5 tabular-nums text-faint-foreground">
+                      {formatNumber(history.length)}
+                    </span>
+                  )}
+                </span>
+                <ChevronDownIcon
+                  className={cn(
+                    'size-5 shrink-0 text-muted-foreground transition-transform duration-200',
+                    detailsOpen && 'rotate-180',
+                  )}
+                  aria-hidden="true"
+                />
+              </button>
+              {detailsOpen && (
+                <div className="flex flex-col gap-2">
+                  <SectionLabel>{t('stock.history')}</SectionLabel>
+                  {history.length === 0 ? (
+                    <p className="rounded-xl bg-secondary/40 px-3 py-2.5 text-caption text-muted-foreground">
+                      {t('common.none')}
+                    </p>
+                  ) : (
+                    <ul className="flex flex-col gap-1.5">
+                      {history.map((movement) => {
+                        const releasedByDelivery =
+                          !movement.active && movement.deactivatedBy === 'delivered'
+                        const bedBaselineRow =
+                          movement.kind === 'inventaire' &&
+                          (movement.countScope === 'orders' ||
+                            (movement.countScope == null && madeToOrder))
+                        const shownQty =
+                          movement.kind === 'transfert' ? movement.deltaQty : movement.deltaQty
+                        return (
+                          <li
+                            key={movement.id}
+                            className="flex items-center justify-between gap-3 rounded-xl bg-secondary/50 px-3 py-2"
+                          >
+                            <span className="min-w-0">
+                              <span className="block truncate text-caption font-semibold">
+                                {t(movementLabelKey(movement.kind, movement.deltaQty))}
+                                {!movement.active && (
+                                  <span className="ms-1.5 text-[0.625rem] font-medium text-muted-foreground">
+                                    {movement.deactivatedBy === 'delivered'
+                                      ? t('stock.deliveredTag')
+                                      : movement.saleId == null
+                                        ? // Manual undo (ADR 0013): not a canceled sale.
+                                          t('stock.undoneAction')
+                                        : t('stock.canceledSale')}
+                                  </span>
+                                )}
                               </span>
-                            )}
-                          </span>
-                          <span className="block truncate text-[0.625rem] tabular-nums text-faint-foreground">
-                            {formatDateShort(movement.businessDate, lang)}
-                            {` · ${t(stockLabelKey(movement.stockId))}`}
-                            {bedBaselineRow && (
-                              <>
-                                {' · '}
-                                {t('stock.orderBaseline', {
-                                  n: quantityText(Math.max(0, movement.deltaQty)),
-                                })}
-                              </>
-                            )}
-                            {movement.toStockId && (
-                              <>
-                                {' · '}
-                                {t('stock.moveTitle', {
-                                  stock: t(stockLabelKey(movement.toStockId)),
-                                })}
-                              </>
-                            )}
-                          </span>
-                        </span>
-                        <span
-                          dir="ltr"
-                          className={cn(
-                            'shrink-0 text-caption font-semibold tabular-nums',
-                            movement.active
-                              ? 'text-foreground'
-                              : releasedByDelivery
-                                ? 'text-muted-foreground'
-                                : 'text-faint-foreground line-through',
-                          )}
-                        >
-                          {bedBaselineRow
-                            ? '—'
-                            : movement.kind === 'inventaire'
-                              ? quantityText(movement.deltaQty)
-                              : signedQuantityText(movement.active ? shownQty : movement.deltaQty)}
-                        </span>
-                      </li>
-                    )
-                  })}
-                </ul>
-              )}
-              {undoableId && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void undoLast()}
-                  className="flex min-h-12 w-full items-center justify-center rounded-xl bg-secondary px-3 text-caption font-semibold text-foreground disabled:opacity-50"
-                >
-                  {t('stock.undoLast')}
-                </button>
+                              <span className="block truncate text-[0.625rem] tabular-nums text-faint-foreground">
+                                {formatDateShort(movement.businessDate, lang)}
+                                {` · ${t(stockLabelKey(movement.stockId))}`}
+                                {bedBaselineRow && (
+                                  <>
+                                    {' · '}
+                                    {t('stock.orderBaseline', {
+                                      n: quantityText(Math.max(0, movement.deltaQty)),
+                                    })}
+                                  </>
+                                )}
+                                {movement.toStockId && (
+                                  <>
+                                    {' · '}
+                                    {t('stock.moveTitle', {
+                                      stock: t(stockLabelKey(movement.toStockId)),
+                                    })}
+                                  </>
+                                )}
+                              </span>
+                            </span>
+                            <span
+                              dir="ltr"
+                              className={cn(
+                                'shrink-0 text-caption font-semibold tabular-nums',
+                                movement.active
+                                  ? 'text-foreground'
+                                  : releasedByDelivery
+                                    ? 'text-muted-foreground'
+                                    : 'text-faint-foreground line-through',
+                              )}
+                            >
+                              {bedBaselineRow
+                                ? '—'
+                                : movement.kind === 'inventaire'
+                                  ? quantityText(movement.deltaQty)
+                                  : signedQuantityText(
+                                      movement.active ? shownQty : movement.deltaQty,
+                                    )}
+                            </span>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )}
+                  {orphanLineIds.length > 0 && (
+                    <div className="rounded-xl bg-secondary/40 px-3 py-2.5">
+                      <p className="text-caption leading-snug text-muted-foreground">
+                        {t('stock.orphanHint', { n: quantityText(orphanLineIds.length) })}
+                      </p>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void repairOrphans()}
+                        className="mt-2 flex min-h-11 w-full items-center justify-center rounded-xl bg-card px-3 text-caption font-semibold text-foreground disabled:opacity-50"
+                      >
+                        {t('stock.repairOrphans', { n: quantityText(orphanLineIds.length) })}
+                      </button>
+                    </div>
+                  )}
+                  {undoableId && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void undoLast()}
+                      className="flex min-h-12 w-full items-center justify-center rounded-xl bg-secondary px-3 text-caption font-semibold text-foreground disabled:opacity-50"
+                    >
+                      {t('stock.undoLast')}
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )}
@@ -847,44 +926,46 @@ export function StockItemSheet({
           className="flex flex-col border-t border-hairline bg-card px-5 pb-[calc(env(safe-area-inset-bottom)+1rem)] pt-3"
         >
           {panel === null ? (
-            !showShelfActions ? (
+            scope === 'orders' ? (
               <button
                 type="button"
                 onClick={() => void openPanel('count', 'orders')}
-                className="flex min-h-12 w-full items-center justify-center rounded-xl bg-primary text-caption font-semibold text-primary-foreground transition-transform active:scale-[0.99]"
+                className="flex min-h-12 w-full items-center justify-center rounded-xl bg-secondary px-3 text-caption font-semibold text-foreground transition-transform active:scale-[0.99]"
               >
-                {t('stock.count')}
+                {t('stock.countOrdersIn', { stock: t(stockLabelKey(activeReserve)) })}
               </button>
             ) : (
-              <div className="grid grid-cols-4 gap-2">
+              <div className="flex flex-col gap-2">
                 <button
                   type="button"
-                  onClick={() => void openPanel('count')}
-                  className="flex min-h-12 items-center justify-center rounded-xl bg-primary px-1 text-caption font-semibold text-primary-foreground transition-transform active:scale-[0.99]"
+                  onClick={() => void openPanel('count', 'shelf')}
+                  className="flex h-16 w-full items-center justify-center rounded-2xl bg-primary px-3 text-body-lg font-semibold text-primary-foreground shadow-card transition-transform active:scale-[0.99]"
                 >
-                  {t('stock.count')}
+                  {t('stock.countShelfIn', { stock: t(stockLabelKey(activeReserve)) })}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => void openPanel('receive')}
-                  className="flex min-h-12 items-center justify-center rounded-xl bg-secondary px-1 text-caption font-semibold text-foreground transition-transform active:scale-[0.99]"
-                >
-                  {t('common.add')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void openPanel('remove')}
-                  className="flex min-h-12 items-center justify-center rounded-xl bg-secondary px-1 text-caption font-semibold text-foreground transition-transform active:scale-[0.99]"
-                >
-                  {t('stock.remove')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void openPanel('move')}
-                  className="flex min-h-12 items-center justify-center rounded-xl bg-secondary px-1 text-caption font-semibold text-foreground transition-transform active:scale-[0.99]"
-                >
-                  {t('stock.move')}
-                </button>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void openPanel('receive')}
+                    className="flex min-h-12 items-center justify-center rounded-xl bg-secondary px-1 text-caption font-semibold text-foreground transition-transform active:scale-[0.99]"
+                  >
+                    {t('common.add')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void openPanel('move')}
+                    className="flex min-h-12 items-center justify-center rounded-xl bg-secondary px-1 text-caption font-semibold text-foreground transition-transform active:scale-[0.99]"
+                  >
+                    {t('stock.move')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void openPanel('remove')}
+                    className="flex min-h-12 items-center justify-center rounded-xl bg-secondary px-1 text-caption font-semibold text-foreground transition-transform active:scale-[0.99]"
+                  >
+                    {t('stock.remove')}
+                  </button>
+                </div>
               </div>
             )
           ) : (

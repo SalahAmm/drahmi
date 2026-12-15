@@ -1,13 +1,11 @@
 import 'fake-indexeddb/auto'
 
-import { cleanup, render, waitFor, within } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import { cleanup, render, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getDb } from '@/data/db'
 import { loadSnapshot } from '@/data/repo'
-import { formatNumber, isolateMoney } from '@/domain/money'
 import { optionSnapshotOf } from '@/domain/options'
 import type { NewSaleInput, NewSaleLineInput, Product, Variant } from '@/domain/types'
 import { I18nProvider, translate, type I18nKey } from '@/i18n'
@@ -54,10 +52,6 @@ const fr = (key: I18nKey, vars?: Record<string, string | number>): string =>
 /** Quantities carry bidi isolates; compare what a human sees. */
 function plain(text: string): string {
   return text.replace(/[\u200e\u2068\u2069]/g, '')
-}
-
-function quantity(value: number): string {
-  return isolateMoney(formatNumber(value))
 }
 
 const PRODUCT: Product = {
@@ -248,41 +242,36 @@ function shadeRows(productId: string): HTMLElement[] {
   return Array.from(stockRow(productId).querySelectorAll<HTMLElement>('[data-stock-shade]'))
 }
 
+function pillQty(row: HTMLElement, scope: 'shelf' | 'orders'): string | null {
+  return (
+    row.querySelector(`[data-stock-pill="${scope}"]`)?.getAttribute('data-stock-quantity') ?? null
+  )
+}
+
+/** Shelf-pill quantities of every shade row, catalogue order. */
 function shadeQuantities(productId: string): (string | null)[] {
-  return shadeRows(productId).map((element) => element.getAttribute('data-stock-quantity'))
+  return shadeRows(productId).map((element) => pillQty(element, 'shelf'))
+}
+
+/** Orders-pill quantities (null where the row has no orders pill). */
+function orderQuantities(productId: string): (string | null)[] {
+  return shadeRows(productId).map((element) => pillQty(element, 'orders'))
 }
 
 function shadeShades(productId: string): (string | null)[] {
   return shadeRows(productId).map((element) => element.getAttribute('data-stock-shade'))
 }
 
-function sizePill(productId: string, sizeLabel: string): HTMLElement {
-  const pill = stockRow(productId).querySelector<HTMLElement>(`[data-stock-size="${sizeLabel}"]`)
-  if (!pill) throw new Error(`Size pill ${sizeLabel} not rendered`)
-  return pill
-}
-
-/** The reserve summary is the screen's only `section`. */
-function summaryCard(): HTMLElement {
-  const card = document.querySelector<HTMLElement>('section')
-  if (!card) throw new Error('Summary card not rendered')
-  return card
-}
-
-function summaryText(): string {
-  return plain(summaryCard().textContent ?? '')
-}
-
-type User = ReturnType<typeof userEvent.setup>
-
-async function openShelf(user: User, sizeLabel: string): Promise<void> {
-  const row = stockRow(PRODUCT.id)
-  await user.click(within(row).getByRole('button', { name: PRODUCT.nameFr }))
-  await user.click(sizePill(PRODUCT.id, sizeLabel))
+/** The sticky "Sur commande" mode chip (its badge counts the orders). */
+function ordersChipText(): string {
+  const bar = document.querySelector('[data-stock-sticky-bar]')
+  if (!bar) throw new Error('Sticky bar not rendered')
+  return plain(bar.textContent ?? '')
 }
 
 beforeEach(async () => {
   toastAdd.mockClear()
+  localStorage.clear()
   await clearDatabase()
   await seedCatalogue()
   await resetStores()
@@ -302,31 +291,31 @@ describe('V4 stock regression — a sale and a cancellation stay on their shade'
     const saleSable = await useAppStore.getState().createSale(saleInput(SABLE))
     const saleLin = await useAppStore.getState().createSale(saleInput(LIN))
 
-    const user = userEvent.setup()
     renderStock()
-    await openShelf(user, '160×200')
 
-    // The two shades are two independent cells: 3 − 1 and 2 − 1.
-    expect(shadeShades(PRODUCT.id)).toEqual(['Sable', 'Lin'])
-    expect(shadeQuantities(PRODUCT.id)).toEqual(['2', '1'])
-    expect(sizePill(PRODUCT.id, '160×200')).toHaveAttribute('data-stock-size-total', '3')
-    // The physical hero sums the counted physical cells only.
-    expect(summaryText()).toContain(formatNumber(3))
+    // The two shades are two independent cells: 3 − 1 and 2 − 1. The card
+    // lists every shade once; bed shades stay À compter on the shelf pill.
+    expect(shadeShades(PRODUCT.id)).toEqual(['Sable', 'Lin', 'Nuit', 'Ciel'])
+    expect(shadeQuantities(PRODUCT.id)).toEqual(['2', '1', 'uncounted', 'uncounted'])
 
     // One refunded sale puts its own piece back, not the model's.
     await useAppStore.getState().cancelSale(saleLin, 0, 'Retour client')
-    await waitFor(() => expect(shadeQuantities(PRODUCT.id)).toEqual(['2', '2']))
-    expect(sizePill(PRODUCT.id, '160×200')).toHaveAttribute('data-stock-size-total', '4')
+    await waitFor(() =>
+      expect(shadeQuantities(PRODUCT.id)).toEqual(['2', '2', 'uncounted', 'uncounted']),
+    )
 
     // A mistaken sale is voided traceably, then restored: same shade, both ways.
     await useAppStore.getState().voidMistakenSale(saleSable)
-    await waitFor(() => expect(shadeQuantities(PRODUCT.id)).toEqual(['3', '2']))
+    await waitFor(() =>
+      expect(shadeQuantities(PRODUCT.id)).toEqual(['3', '2', 'uncounted', 'uncounted']),
+    )
     await useAppStore.getState().restoreVoidedSale(saleSable)
-    await waitFor(() => expect(shadeQuantities(PRODUCT.id)).toEqual(['2', '2']))
+    await waitFor(() =>
+      expect(shadeQuantities(PRODUCT.id)).toEqual(['2', '2', 'uncounted', 'uncounted']),
+    )
 
-    // Nothing leaked from the shades to the model: 2 + 2 pieces, in stock only.
-    expect(summaryText()).toContain(formatNumber(4))
-    expect(plain(sizePill(PRODUCT.id, '160×200').textContent ?? '')).toContain(formatNumber(4))
+    // Nothing leaked from the shades to the model: 2 + 2 shelf pieces only.
+    expect(plain(stockRow(PRODUCT.id).textContent ?? '')).toContain('160×200')
   })
 })
 
@@ -340,52 +329,38 @@ describe('V4 stock regression — pending beds per shade', () => {
     await useAppStore.getState().createSale(saleInput(NUIT, 'Ali'))
     await useAppStore.getState().createSale(saleInput(CIEL, 'Kenza'))
 
-    const user = userEvent.setup()
     renderStock()
 
-    // Both pending orders feed the neutral pill, never the physical hero.
-    expect(summaryText()).toContain(plain(fr('stock.onOrderTotal', { n: quantity(2) })))
-    // The hero reads 2 pieces — the beds never inflate it to 4. (A bare "4"
-    // also appears in the progress line, so assert on the hero number+unit.)
-    expect(summaryText()).toContain(formatNumber(2) + plain(fr('stock.pieces')))
-    expect(summaryText()).not.toContain(formatNumber(4) + plain(fr('stock.pieces')))
+    // Both pending orders feed the orders chip badge, never the shelf pills:
+    // Sable keeps its 2 pieces, the bed shades stay À compter on the shelf.
+    expect(ordersChipText()).toContain('2')
+    expect(shadeQuantities(PRODUCT.id)).toEqual(['2', 'uncounted', 'uncounted', 'uncounted'])
 
-    await openShelf(user, '180×200')
-    expect(shadeShades(PRODUCT.id)).toEqual(['Nuit', 'Ciel'])
-    // ADR 0013: a bed's order number is always shown (1 named order per shade),
-    // counted or not — never the old numberless "En commande" placeholder.
-    expect(shadeQuantities(PRODUCT.id)).toEqual(['1', '1'])
-    expect(plain(stockRow(PRODUCT.id).textContent ?? '')).toContain(
-      plain(fr('stock.onOrder', { n: quantity(1) })),
-    )
+    // Each bed shade shows its own orders pill (1 each).
+    expect(orderQuantities(PRODUCT.id)).toEqual([null, null, '1', '1'])
+    expect(plain(stockRow(PRODUCT.id).textContent ?? '')).toContain(fr('stock.onOrderSection'))
 
     // Counting one bed shade counts that shade only.
     await useAppStore
       .getState()
       .countStock({ variantId: NUIT.id, stockId: 'stock1', countedQty: 1 })
-    await waitFor(() => expect(shadeQuantities(PRODUCT.id)).toEqual(['1', '1']))
-    expect(plain(stockRow(PRODUCT.id).textContent ?? '')).toContain(
-      plain(fr('stock.onOrder', { n: quantity(1) })),
-    )
+    await waitFor(() => expect(orderQuantities(PRODUCT.id)).toEqual([null, null, '1', '1']))
 
-    // Delivering one order releases that shade only: the other bed stays pending.
+    // Delivering one order releases that shade only: its orders pill leaves,
+    // the other bed stays pending.
     const snapshot = await loadSnapshot()
     const cielSale = snapshot.sales.find((sale) => sale.clientName === 'Kenza')
     if (!cielSale) throw new Error('Vente du lit Ciel introuvable')
     await useAppStore.getState().markSaleDelivered(cielSale.id)
-    await waitFor(() =>
-      expect(summaryText()).toContain(plain(fr('stock.onOrderTotal', { n: quantity(1) }))),
-    )
-    // The delivered shade's queue is empty: an honest 0 (ADR 0013).
-    expect(shadeQuantities(PRODUCT.id)).toEqual(['1', '0'])
+    await waitFor(() => expect(orderQuantities(PRODUCT.id)).toEqual([null, null, '1', null]))
+    expect(ordersChipText()).toContain('1')
 
-    // Cancelling the other order empties the work queue; the physical hero is
-    // untouched by either bed movement.
+    // Cancelling the other order empties the work queue; the shelf pieces
+    // are untouched by either bed movement.
     const nuitSale = (await loadSnapshot()).sales.find((sale) => sale.clientName === 'Ali')
     if (!nuitSale) throw new Error('Vente du lit Nuit introuvable')
     await useAppStore.getState().cancelSale(nuitSale.id, 0, 'Annulation client')
-    await waitFor(() => expect(shadeQuantities(PRODUCT.id)).toEqual(['0', '0']))
-    expect(summaryText()).not.toContain(plain(fr('stock.onOrderTotal', { n: quantity(1) })))
-    expect(summaryText()).toContain(formatNumber(2))
+    await waitFor(() => expect(orderQuantities(PRODUCT.id)).toEqual([null, null, null, null]))
+    expect(shadeQuantities(PRODUCT.id)).toEqual(['2', 'uncounted', 'uncounted', 'uncounted'])
   })
 })

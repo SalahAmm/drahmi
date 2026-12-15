@@ -316,6 +316,17 @@ export interface StockMovement {
    * historiques : la portée se déduit de la nature historique de la variante.
    */
   countScope?: StockCountScope | null
+  /**
+   * LOCAL ONLY (ADR 0017) — never pushed to the server (the adapter builds
+   * its payload field by field): the instant THIS device first persisted the
+   * row. The server's `created_at` is the originating device's clock (the
+   * push payload sends it), so receipt order across shops is otherwise
+   * unknowable. The projection compares it against a count baseline's own
+   * receipt time to flag movements that arrived after the count although
+   * stamped before it. Absent on own-device and legacy rows: own rows are
+   * received at creation by definition, and the fallback is `createdAt`.
+   */
+  receivedAt?: string
 }
 
 /** What an inventory row counted (ADR 0014). */
